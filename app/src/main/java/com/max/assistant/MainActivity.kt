@@ -501,11 +501,12 @@ class MainActivity : ComponentActivity() {
         }
 
         isRunningState.value = prefs.isServiceEnabled
-        isDarkModeState.value = prefs.isDarkMode
+        prefs.isDarkMode = true
+        isDarkModeState.value = true
 
         setContent {
             var appLanguage by remember { mutableStateOf(prefs.language.ifBlank { "English" }) }
-            com.max.assistant.theme.NovaTheme(darkTheme = isDarkModeState.value) {
+            com.max.assistant.theme.NovaTheme(darkTheme = true) {
                 CompositionLocalProvider(LocalAppLanguage provides appLanguage) {
                     AppRoot(
                         messages       = messagesState,
@@ -514,8 +515,8 @@ class MainActivity : ComponentActivity() {
                         onStartStop    = { handleStartStop() },
                         onClearHistory = { db.clearAll(); messagesState.clear() },
                         onToggleDarkMode = {
-                            prefs.isDarkMode = !prefs.isDarkMode
-                            isDarkModeState.value = prefs.isDarkMode
+                            prefs.isDarkMode = true
+                            isDarkModeState.value = true
                         },
                         onLanguageChanged = { newLang ->
                             appLanguage = newLang
@@ -817,20 +818,25 @@ fun MainShell(
         navigateToTab(2)
     }
 
+    val shimmerInf = rememberInfiniteTransition(label = "global_shimmer_clock")
+    val sharedShimmer by shimmerInf.animateFloat(
+        initialValue = -0.35f,
+        targetValue = 1.35f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(4200, easing = EaseInOutSine),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "shared_sheen_x"
+    )
+
     LiquidGlassBackground {
+        CompositionLocalProvider(LocalNovaShimmer provides sharedShimmer) {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f)) {
-                AnimatedContent(
+                // Fast, zero-lag tab transition (no heavy simultaneous slide+scale overdraw)
+                Crossfade(
                     targetState = selectedTab,
-                    transitionSpec = {
-                        val dir = if (targetState > initialState) 1 else -1
-                        (slideInHorizontally(tween(340, easing = FastOutSlowInEasing)) { dir * it / 6 } +
-                                scaleIn(initialScale = 0.965f, animationSpec = tween(340, easing = FastOutSlowInEasing)) +
-                                fadeIn(tween(260))) togetherWith
-                                (slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { -dir * it / 8 } +
-                                        scaleOut(targetScale = 0.98f, animationSpec = tween(260, easing = FastOutSlowInEasing)) +
-                                        fadeOut(tween(200)))
-                    },
+                    animationSpec = tween(140, easing = FastOutSlowInEasing),
                     label = "tab_anim"
                 ) { tab ->
                     when (tab) {
@@ -884,6 +890,7 @@ fun MainShell(
                 },
                 onCenterOrbClick = handleHomeStartStop
             )
+        }
         }
 
         if (showSubscriptionDialog) {
@@ -1284,7 +1291,8 @@ fun BottomNav(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                val barColor = if (isRunning) Color(0xFF4ADE80) else goldAccent
+                val silverIdle = if (isDark) Color(0xFFE2E8F0) else Color(0xFF64748B)
+                val barColor = if (isRunning) goldAccent else silverIdle
                 val baseHeights = listOf(10f, 18f, 26f, 34f, 24f, 16f, 9f)
                 val waveT = masterPhase * (if (isRunning) 7f else 3.5f)
                 baseHeights.forEachIndexed { idx, baseH ->

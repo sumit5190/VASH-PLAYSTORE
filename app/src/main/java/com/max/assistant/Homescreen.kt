@@ -202,7 +202,7 @@ fun HomeContent(
 
     val goldAccent = if (isDark) Color(0xFFF3C64F) else colors.glowColor
     val silverAccent = if (isDark) Color(0xFFE2E8F0) else Color(0xFF8B7355)
-    val liveGreen = Color(0xFF4ADE80)
+    val liveGreen = goldAccent // Pure Gold/Silver luxury palette — zero green
     val convState by ConversationalStateManager.state.collectAsState()
     val orbState = when {
         convState == ConversationalState.SPEAKING -> NovaOrbState.SPEAKING
@@ -279,7 +279,7 @@ fun HomeContent(
                                 )
                                 .border(
                                     0.8.dp,
-                                    if (isSubscribed) Color(0xFF4ADE80).copy(alpha = 0.72f)
+                                    if (isSubscribed) goldAccent.copy(alpha = 0.85f)
                                     else goldAccent.copy(alpha = 0.85f),
                                     RoundedCornerShape(12.dp)
                                 )
@@ -289,7 +289,7 @@ fun HomeContent(
                                 text = if (isSubscribed) "👑 Pro" else "Free • Upgrade",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (isSubscribed) Color(0xFF4ADE80)
+                                color = if (isSubscribed) goldAccent
                                 else if (isDark) Color(0xFFFDE68A) else Color(0xFF6B4E00)
                             )
                         }
@@ -314,11 +314,6 @@ fun HomeContent(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                HeaderGlassCircleButton(
-                    icon = if (isDark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
-                    tint = goldAccent,
-                    onClick = onToggleDarkMode
-                )
                 HeaderGlassCircleButton(
                     icon = Icons.Outlined.Notifications,
                     tint = colors.textDark,
@@ -391,10 +386,13 @@ fun HomeContent(
             }
         }
 
-        // ── 4. QUICK ACTION BAR ─────────────────────────────────
+        // ── 4. QUICK ACTION BAR (3 LINES × 5 WORKING BUTTONS) ───
+        val flashlightMgr = remember { FlashlightManager(context) }
+        var torchOn by remember { mutableStateOf(false) }
         QuickActionBar(
             goldAccent = goldAccent,
             silverAccent = silverAccent,
+            torchOn = torchOn,
             onCall = { runCatching { context.startActivity(Intent(Intent.ACTION_DIAL)) } },
             onWhatsApp = {
                 runCatching {
@@ -409,6 +407,66 @@ fun HomeContent(
                 runCatching {
                     val i = Intent(Intent.ACTION_VIEW).apply { type = "image/*" }
                     context.startActivity(i)
+                }
+            },
+            onYouTube = {
+                runCatching {
+                    val i = context.packageManager.getLaunchIntentForPackage("com.google.android.youtube")
+                        ?: Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/"))
+                    context.startActivity(i)
+                }
+            },
+            onMaps = {
+                runCatching {
+                    val i = context.packageManager.getLaunchIntentForPackage("com.google.android.apps.maps")
+                        ?: Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0"))
+                    context.startActivity(i)
+                }
+            },
+            onSpotify = {
+                runCatching {
+                    val i = context.packageManager.getLaunchIntentForPackage("com.spotify.music")
+                        ?: Intent(Intent.ACTION_VIEW, Uri.parse("https://open.spotify.com/"))
+                    context.startActivity(i)
+                }
+            },
+            onBrowser = {
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/")))
+                }
+            },
+            onAlarm = {
+                runCatching {
+                    context.startActivity(Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS))
+                }
+            },
+            onCalculator = {
+                runCatching {
+                    val i = Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_APP_CALCULATOR) }
+                    context.startActivity(i)
+                }
+            },
+            onCalendar = {
+                runCatching {
+                    val i = Intent(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_APP_CALENDAR) }
+                    context.startActivity(i)
+                }
+            },
+            onContacts = {
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, android.provider.ContactsContract.Contacts.CONTENT_URI))
+                }
+            },
+            onSettings = { onNavigateTab(2) },
+            onTorch = {
+                runCatching {
+                    flashlightMgr.toggle()
+                    torchOn = flashlightMgr.isFlashlightOn()
+                }
+            },
+            onSearch = {
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_WEB_SEARCH))
                 }
             }
         )
@@ -507,56 +565,43 @@ fun HomeContent(
             )
         }
 
-        // ── 6. PANORAMIC SYSTEM TELEMETRY CAPSULE ───────────────
+        // ── 6. 3-TILE VERTICAL GLASS DEVICE STATS (NO GREEN!) ──
+        val stPct = (storage.first.toFloat() / storage.second.coerceAtLeast(1L)).coerceIn(0.06f, 1f)
+        val ramPct = (ram.first.toFloat() / ram.second.coerceAtLeast(1L)).coerceIn(0.06f, 1f)
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(78.dp)
-                .novaInteractiveTouch { showTelemetryModal = true }
-                .novaPrecisionTelemetryPanel(radius = 24.dp, accent = goldAccent)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
         ) {
-            Box(
-                modifier = Modifier.size(52.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Canvas(Modifier.fillMaxSize()) {
-                    drawArc(
-                        color = colors.lineCol,
-                        startAngle = -90f,
-                        sweepAngle = 360f,
-                        useCenter = false,
-                        style = Stroke(width = 4.5.dp.toPx(), cap = StrokeCap.Round)
-                    )
-                    drawArc(
-                        brush = Brush.sweepGradient(listOf(liveGreen, Color(0xFF86EFAC), liveGreen)),
-                        startAngle = -90f,
-                        sweepAngle = 360f * animatedBatteryPct,
-                        useCenter = false,
-                        style = Stroke(width = 4.5.dp.toPx(), cap = StrokeCap.Round)
-                    )
-                }
-                Text("$battery%", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = colors.textDark)
-            }
-
-            val stPct = (storage.first.toFloat() / storage.second.coerceAtLeast(1L)).coerceIn(0.05f, 1f)
-            val ramPct = (ram.first.toFloat() / ram.second.coerceAtLeast(1L)).coerceIn(0.05f, 1f)
-            Row(
+            VerticalGlassStatCard(
                 modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Box(Modifier.weight(1f)) {
-                    MiniStatBar("Battery", if (charging) "Charging" else "Optimal", animatedBatteryPct, liveGreen)
-                }
-                Box(Modifier.weight(1f)) {
-                    MiniStatBar("Storage", "${storage.first}/${storage.second}G", stPct, goldAccent)
-                }
-                Box(Modifier.weight(1f)) {
-                    MiniStatBar("RAM", "${ram.first}/${ram.second}G", ramPct, silverAccent)
-                }
-            }
+                icon = if (charging) Icons.Outlined.BatteryChargingFull else Icons.Outlined.BatteryStd,
+                title = "Battery",
+                value = "$battery%",
+                subtext = if (charging) "Charging" else "Optimal",
+                progress = animatedBatteryPct,
+                accent = goldAccent,
+                onClick = { showTelemetryModal = true }
+            )
+            VerticalGlassStatCard(
+                modifier = Modifier.weight(1f),
+                icon = Icons.Outlined.Storage,
+                title = "Storage",
+                value = "${storage.first}G",
+                subtext = "of ${storage.second}G",
+                progress = stPct,
+                accent = Color(0xFFF5D07A),
+                onClick = { showTelemetryModal = true }
+            )
+            VerticalGlassStatCard(
+                modifier = Modifier.weight(1f),
+                icon = Icons.Outlined.Memory,
+                title = "RAM",
+                value = "${ram.first}G",
+                subtext = "of ${ram.second}G",
+                progress = ramPct,
+                accent = silverAccent,
+                onClick = { showTelemetryModal = true }
+            )
         }
     }
 
@@ -726,7 +771,7 @@ private fun WeatherDetailModal(
         ) {
             WeatherInfoPill(Modifier.weight(1f), Icons.Outlined.WaterDrop, "Humidity", "58%", Color(0xFF60A5FA))
             WeatherInfoPill(Modifier.weight(1f), Icons.Outlined.Air, "Wind", "12 km/h", goldAccent)
-            WeatherInfoPill(Modifier.weight(1f), Icons.Outlined.Thermostat, "Feels", "25°C", Color(0xFF4ADE80))
+            WeatherInfoPill(Modifier.weight(1f), Icons.Outlined.Thermostat, "Feels", "25°C", Color(0xFFF5D07A))
         }
 
         Box(
@@ -1000,7 +1045,7 @@ private fun TelemetryDetailModal(
                     style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round)
                 )
                 drawArc(
-                    brush = Brush.sweepGradient(listOf(liveGreen, Color(0xFF86EFAC), liveGreen)),
+                    brush = Brush.sweepGradient(listOf(goldAccent, Color(0xFFFDE68A), goldAccent)),
                     startAngle = -90f,
                     sweepAngle = 360f * animBatt,
                     useCenter = false,
@@ -1029,8 +1074,8 @@ fun VoiceInteractionButton(
     onClick: () -> Unit
 ) {
     val colors = LocalAppColors.current
-    val activeGreen = Color(0xFF4ADE80)
-    val accent = if (isListening) activeGreen else goldAccent
+    val silverIdle = if (colors.isDark) Color(0xFFE2E8F0) else Color(0xFF64748B)
+    val accent = if (isListening) goldAccent else silverIdle
     val bgAlpha = if (colors.isDark) 0.85f else 0.92f
 
     Box(
@@ -1043,12 +1088,12 @@ fun VoiceInteractionButton(
                 RoundedCornerShape(NovaTokens.Radius.Pill)
             )
             .border(
-                width = if (isListening) 1.1.dp else 0.85.dp,
+                width = if (isListening) 1.2.dp else 0.85.dp,
                 brush = Brush.horizontalGradient(
                     listOf(
-                        accent.copy(alpha = if (isListening) 0.75f else 0.45f),
-                        Color.White.copy(alpha = if (colors.isDark) 0.30f else 0.80f),
-                        accent.copy(alpha = if (isListening) 0.75f else 0.45f)
+                        accent.copy(alpha = if (isListening) 0.92f else 0.50f),
+                        Color.White.copy(alpha = if (colors.isDark) 0.45f else 0.85f),
+                        accent.copy(alpha = if (isListening) 0.92f else 0.50f)
                     )
                 ),
                 shape = RoundedCornerShape(NovaTokens.Radius.Pill)
@@ -1070,7 +1115,7 @@ fun VoiceInteractionButton(
                 text = if (isListening) "Listening..." else "Tap to Talk",
                 fontSize = 13.5.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = colors.textDark,
+                color = if (isListening) goldAccent else colors.textDark,
                 letterSpacing = 0.2.sp
             )
         }
@@ -1081,21 +1126,141 @@ fun VoiceInteractionButton(
 fun QuickActionBar(
     goldAccent: Color,
     silverAccent: Color,
+    torchOn: Boolean = false,
     onCall: () -> Unit,
     onWhatsApp: () -> Unit,
     onMessage: () -> Unit,
     onCamera: () -> Unit,
-    onGallery: () -> Unit
+    onGallery: () -> Unit,
+    onYouTube: () -> Unit = {},
+    onMaps: () -> Unit = {},
+    onSpotify: () -> Unit = {},
+    onBrowser: () -> Unit = {},
+    onAlarm: () -> Unit = {},
+    onCalculator: () -> Unit = {},
+    onCalendar: () -> Unit = {},
+    onContacts: () -> Unit = {},
+    onSettings: () -> Unit = {},
+    onTorch: () -> Unit = {},
+    onSearch: () -> Unit = {}
 ) {
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(7.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        QuickActionGlassTile(Modifier.weight(1f), Icons.Outlined.Call, "Call", goldAccent, onCall)
-        QuickActionGlassTile(Modifier.weight(1f), Icons.Outlined.Chat, "WhatsApp", silverAccent, onWhatsApp)
-        QuickActionGlassTile(Modifier.weight(1f), Icons.Outlined.Sms, "Message", goldAccent, onMessage)
-        QuickActionGlassTile(Modifier.weight(1f), Icons.Outlined.PhotoCamera, "Camera", silverAccent, onCamera)
-        QuickActionGlassTile(Modifier.weight(1f), Icons.Outlined.PhotoLibrary, "Gallery", goldAccent, onGallery)
+        // Row 1 (4)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            QuickActionGlassTile(Modifier.weight(1f), Icons.Outlined.Call, "Call", goldAccent, onCall)
+            QuickActionGlassTile(Modifier.weight(1f), Icons.Outlined.Chat, "WhatsApp", silverAccent, onWhatsApp)
+            QuickActionGlassTile(Modifier.weight(1f), Icons.Outlined.Sms, "Message", goldAccent, onMessage)
+            QuickActionGlassTile(Modifier.weight(1f), Icons.Outlined.PhotoCamera, "Camera", silverAccent, onCamera)
+        }
+        // Row 2 (4)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            QuickActionGlassTile(Modifier.weight(1f), Icons.Outlined.PhotoLibrary, "Gallery", silverAccent, onGallery)
+            QuickActionGlassTile(Modifier.weight(1f), Icons.Outlined.PlayCircle, "YouTube", goldAccent, onYouTube)
+            QuickActionGlassTile(Modifier.weight(1f), Icons.Outlined.Map, "Maps", silverAccent, onMaps)
+            QuickActionGlassTile(Modifier.weight(1f), Icons.Outlined.MusicNote, "Spotify", goldAccent, onSpotify)
+        }
+        // Row 3 (4)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            QuickActionGlassTile(Modifier.weight(1f), Icons.Outlined.Language, "Chrome", goldAccent, onBrowser)
+            QuickActionGlassTile(Modifier.weight(1f), Icons.Outlined.Alarm, "Alarm", silverAccent, onAlarm)
+            QuickActionGlassTile(Modifier.weight(1f), Icons.Outlined.Calculate, "Calc", goldAccent, onCalculator)
+            QuickActionGlassTile(Modifier.weight(1f), Icons.Outlined.CalendarMonth, "Calendar", silverAccent, onCalendar)
+        }
+        // Row 4 (4)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            QuickActionGlassTile(Modifier.weight(1f), Icons.Outlined.Contacts, "Contacts", silverAccent, onContacts)
+            QuickActionGlassTile(Modifier.weight(1f), Icons.Outlined.Settings, "Settings", goldAccent, onSettings)
+            QuickActionGlassTile(
+                Modifier.weight(1f),
+                if (torchOn) Icons.Outlined.FlashlightOn else Icons.Outlined.FlashlightOff,
+                if (torchOn) "Torch On" else "Torch",
+                if (torchOn) goldAccent else silverAccent,
+                onTorch
+            )
+            QuickActionGlassTile(Modifier.weight(1f), Icons.Outlined.Search, "Search", goldAccent, onSearch)
+        }
+    }
+}
+
+@Composable
+private fun VerticalGlassStatCard(
+    modifier: Modifier = Modifier,
+    icon: ImageVector,
+    title: String,
+    value: String,
+    subtext: String,
+    progress: Float,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    val colors = LocalAppColors.current
+    Column(
+        modifier = modifier
+            .height(92.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .novaInteractiveTouch { onClick() }
+            .novaBrushedTile(radius = 20.dp, identityTint = accent)
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(imageVector = icon, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+            Text(
+                text = title,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textMuted,
+                maxLines = 1
+            )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                text = value,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = colors.textDark,
+                letterSpacing = (-0.5).sp
+            )
+            Text(
+                text = subtext,
+                fontSize = 9.5.sp,
+                color = colors.textMuted,
+                maxLines = 1
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(colors.lineCol)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(progress.coerceIn(0.06f, 1f))
+                    .fillMaxHeight()
+                    .background(accent, RoundedCornerShape(4.dp))
+            )
+        }
     }
 }
 

@@ -1,4 +1,4 @@
-﻿package com.max.assistant
+package com.max.assistant
 
 import android.R
 import android.app.AlarmManager
@@ -70,9 +70,10 @@ class ReminderReceiver : BroadcastReceiver() {
         }
 
         val notif = NotificationCompat.Builder(context, channelId)
-            .setContentTitle("⏰ MJ Reminder")
+            .setContentTitle("⏰ Vash Reminder")
             .setContentText(message)
-            .setSmallIcon(R.drawable.ic_lock_idle_alarm)
+            .setSmallIcon(com.max.assistant.R.mipmap.ic_launcher)
+            .setLargeIcon(android.graphics.BitmapFactory.decodeResource(context.resources, com.max.assistant.R.drawable.app_logo))
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setDefaults(NotificationCompat.DEFAULT_ALL)

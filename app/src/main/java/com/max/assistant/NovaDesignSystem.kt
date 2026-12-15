@@ -30,6 +30,12 @@ import androidx.compose.ui.unit.dp
 import com.max.assistant.theme.LocalAppColors
 
 /**
+ * Unified shared shimmer clock so every card/button animates smoothly
+ * with only ONE animation loop across the whole app (zero lag!).
+ */
+val LocalNovaShimmer = compositionLocalOf { 0.5f }
+
+/**
  * Unified NOVA Design System Tokens
  */
 object NovaTokens {
@@ -307,16 +313,7 @@ fun Modifier.novaBrushedTile(
     val shape = RoundedCornerShape(radius)
     val top = if (colors.isDark) Color(0xBF1C212D) else Color(0xDBFFFFFF)
     val bot = if (colors.isDark) Color(0xBA0C0E14) else Color(0xBAFAF5EA)
-    val inf = rememberInfiniteTransition(label = "tile_glow")
-    val sheenX by inf.animateFloat(
-        initialValue = -0.35f,
-        targetValue = 1.35f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(3900, easing = EaseInOutSine),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "tile_x"
-    )
+    val sheenX = LocalNovaShimmer.current
 
     this
         .shadow(
@@ -329,7 +326,7 @@ fun Modifier.novaBrushedTile(
         .background(Brush.verticalGradient(listOf(top, bot)), shape)
         .drawWithContent {
             drawContent()
-            // Living identity-tinted shimmer sweep inside every tile/button
+            // Living identity-tinted shimmer sweep driven by single shared clock (zero lag!)
             val sx = size.width * sheenX
             drawRect(
                 brush = Brush.linearGradient(

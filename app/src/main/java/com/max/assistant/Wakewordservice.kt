@@ -1910,10 +1910,11 @@ class WakeWordService : Service(),
             )
 
             val notif = NotificationCompat.Builder(this, channelId)
-                .setContentTitle("MAX AI Assistant 💬")
+                .setContentTitle("Vash AI")
                 .setContentText(message)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(message))
-                .setSmallIcon(R.drawable.ic_btn_speak_now)
+                .setSmallIcon(com.max.assistant.R.mipmap.ic_launcher)
+                .setLargeIcon(android.graphics.BitmapFactory.decodeResource(resources, com.max.assistant.R.drawable.app_logo))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setDefaults(NotificationCompat.DEFAULT_ALL)
                 .setAutoCancel(true)
@@ -2896,9 +2897,10 @@ class WakeWordService : Service(),
 
     fun startForegroundNotification() {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("MAX AI Assistant")
+            .setContentTitle("Vash AI")
             .setContentText("Say 'Max' to activate")
-            .setSmallIcon(R.drawable.ic_btn_speak_now)
+            .setSmallIcon(com.max.assistant.R.mipmap.ic_launcher)
+            .setLargeIcon(android.graphics.BitmapFactory.decodeResource(resources, com.max.assistant.R.drawable.app_logo))
             .setOngoing(true)
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)

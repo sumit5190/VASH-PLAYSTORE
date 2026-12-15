@@ -1301,8 +1301,8 @@ fun SettingsScreen(
                 val isExpanded = expandedSection == 10
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     AccordionHeader(
-                        title = "Voice & Wake Word",
-                        subtitle = "Calibrate 'Vash' wake word & proactive check-in",
+                        title = "Voice & Interaction",
+                        subtitle = "Configure proactive check-in preferences",
                         icon = Icons.Outlined.Mic,
                         accentColor = HeroPurple,
                         isExpanded = isExpanded,
@@ -1318,69 +1318,6 @@ fun SettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.padding(vertical = 4.dp)
                         ) {
-                            // Trained Wake Words Card
-                            SettingsCard(accentColor = HeroPurple) {
-                                CardHeader(
-                                    label = "Trained Wake Words",
-                                    subtitle = "Vash in shabdon ko sunte hi turant activate ho jayega",
-                                    accentColor = HeroPurple
-                                )
-
-                                // Wake words chips
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    customWakeWords.forEach { word ->
-                                        Box(
-                                            modifier = Modifier
-                                                .background(HeroPurple.copy(alpha = 0.15f), RoundedCornerShape(10.dp))
-                                                .border(1.dp, HeroPurple.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
-                                                .padding(horizontal = 12.dp, vertical = 6.dp)
-                                        ) {
-                                            Text(
-                                                text = "✓ $word",
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = W100
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Spacer(Modifier.height(8.dp))
-
-                                // Re-train button
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(HeroPurple.copy(alpha = 0.18f), RoundedCornerShape(14.dp))
-                                        .border(1.dp, HeroPurple.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .clickable { showTrainingDialog = true }
-                                        .padding(vertical = 12.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Mic,
-                                            contentDescription = null,
-                                            tint = HeroPurple,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Text(
-                                            text = "Re-Train Voice (Say 'Vash' 3 Times)",
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = HeroPurple
-                                        )
-                                    }
-                                }
-                            }
-
                             // Proactive Idle Check-in Card (Swiggy-style)
                             SettingsCard(accentColor = HeroCyan) {
                                 Row(
