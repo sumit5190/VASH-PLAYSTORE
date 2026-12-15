@@ -1,0 +1,588 @@
+﻿package com.max.assistant
+
+import android.app.KeyguardManager
+import android.app.Notification
+import android.app.RemoteInput
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.os.Bundle
+import android.os.PowerManager
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import android.util.Log
+import java.util.concurrent.ConcurrentHashMap
+
+class MJNotificationListener : NotificationListenerService() {
+
+    companion object {
+        private const val TAG = "MJNotificationListener"
+
+        var instance: MJNotificationListener? = null
+        var onNotificationReceived: ((appName: String, title: String, body: String) -> Unit)? = null
+        var activeWhatsAppCallNotification: StatusBarNotification? = null
+        var activePhoneCallNotification: StatusBarNotification? = null
+        var onWhatsAppCallIncoming: ((callerName: String, isVideo: Boolean) -> Unit)? = null
+        var onWhatsAppCallEnded: (() -> Unit)? = null
+
+        fun answerWhatsAppCall(): Boolean {
+            val sbn = activeWhatsAppCallNotification ?: instance?.activeNotifications?.firstOrNull {
+                (it.packageName == "com.whatsapp" || it.packageName == "com.whatsapp.w4b") &&
+                (it.notification.category == Notification.CATEGORY_CALL ||
+                 it.notification.actions?.any { a ->
+                     val t = a.title?.toString()?.lowercase() ?: ""
+                     t.contains("answer") || t.contains("accept") || t.contains("receive") || t.contains("join") || t.contains("उत्तर")
+                 } == true)
+            } ?: return false
+
+            val actions = sbn.notification.actions ?: return false
+            for (action in actions) {
+                val title = action.title?.toString()?.lowercase() ?: ""
+                if (title.contains("answer") || title.contains("accept") || title.contains("receive") || title.contains("join") || title.contains("उत्तर")) {
+                    return try {
+                        action.actionIntent.send()
+                        Log.d(TAG, "✅ WhatsApp call answered via Notification Action ($title)")
+                        activeWhatsAppCallNotification = null
+                        true
+                    } catch (e: Exception) {
+                        Log.e(TAG, "❌ Failed to send WhatsApp answer PendingIntent: ${e.message}")
+                        false
+                    }
+                }
+            }
+            if (actions.size >= 2) {
+                return try {
+                    actions[1].actionIntent.send()
+                    Log.d(TAG, "✅ WhatsApp call answered via 2nd Notification Action")
+                    activeWhatsAppCallNotification = null
+                    true
+                } catch (e: Exception) {
+                    Log.e(TAG, "❌ Failed to send WhatsApp 2nd action PendingIntent: ${e.message}")
+                    false
+                }
+            }
+            return false
+        }
+
+        fun declineWhatsAppCall(): Boolean {
+            val sbn = activeWhatsAppCallNotification ?: instance?.activeNotifications?.firstOrNull {
+                (it.packageName == "com.whatsapp" || it.packageName == "com.whatsapp.w4b") &&
+                (it.notification.category == Notification.CATEGORY_CALL ||
+                 it.notification.actions?.any { a ->
+                     val t = a.title?.toString()?.lowercase() ?: ""
+                     t.contains("decline") || t.contains("reject") || t.contains("dismiss") || t.contains("cancel") || t.contains("काटें") || t.contains("अस्वीकार")
+                 } == true)
+            } ?: return false
+
+            val actions = sbn.notification.actions ?: return false
+            for (action in actions) {
+                val title = action.title?.toString()?.lowercase() ?: ""
+                if (title.contains("decline") || title.contains("reject") || title.contains("dismiss") || title.contains("cancel") || title.contains("काटें") || title.contains("अस्वीकार")) {
+                    return try {
+                        action.actionIntent.send()
+                        Log.d(TAG, "✅ WhatsApp call declined via Notification Action ($title)")
+                        activeWhatsAppCallNotification = null
+                        true
+                    } catch (e: Exception) {
+                        Log.e(TAG, "❌ Failed to send WhatsApp decline PendingIntent: ${e.message}")
+                        false
+                    }
+                }
+            }
+            if (actions.isNotEmpty()) {
+                return try {
+                    actions[0].actionIntent.send()
+                    Log.d(TAG, "✅ WhatsApp call declined via 1st Notification Action")
+                    activeWhatsAppCallNotification = null
+                    true
+                } catch (e: Exception) {
+                    Log.e(TAG, "❌ Failed to send WhatsApp 1st action PendingIntent: ${e.message}")
+                    false
+                }
+            }
+            return false
+        }
+
+        private fun isAnswerActionTitle(t: String): Boolean {
+            val lower = t.lowercase()
+            return lower.contains("answer") || lower.contains("accept") || lower.contains("receive") ||
+                    lower.contains("uthao") || lower.contains("उत्तर") || lower.contains("उठाएं") ||
+                    lower.contains("स्वीकार") || lower.contains("pick up")
+        }
+
+        private fun isDeclineActionTitle(t: String): Boolean {
+            val lower = t.lowercase()
+            return lower.contains("decline") || lower.contains("reject") || lower.contains("dismiss") ||
+                    lower.contains("cancel") || lower.contains("hang up") || lower.contains("काटें") ||
+                    lower.contains("अस्वीकार") || lower.contains("end") || lower.contains("मना")
+        }
+
+        fun answerRegularCall(): Boolean {
+            val candidates = mutableListOf<StatusBarNotification>()
+            activePhoneCallNotification?.let { candidates.add(it) }
+            instance?.activeNotifications?.let { list ->
+                candidates.addAll(list.filter { sbn ->
+                    val pkg = sbn.packageName ?: ""
+                    pkg != "com.whatsapp" && pkg != "com.whatsapp.w4b" &&
+                    (sbn.notification.category == Notification.CATEGORY_CALL ||
+                     pkg in MJAccessibilityService.DIALER_PACKAGES ||
+                     sbn.notification.actions?.any { isAnswerActionTitle(it.title?.toString() ?: "") } == true)
+                })
+            }
+
+            for (sbn in candidates) {
+                val actions = sbn.notification.actions ?: continue
+                for (action in actions) {
+                    val title = action.title?.toString() ?: ""
+                    if (isAnswerActionTitle(title)) {
+                        return try {
+                            action.actionIntent.send()
+                            Log.d(TAG, "✅ Regular call answered via Notification Action ($title)")
+                            activePhoneCallNotification = null
+                            true
+                        } catch (e: Exception) {
+                            Log.e(TAG, "❌ Failed to send Regular call answer PendingIntent: ${e.message}")
+                            false
+                        }
+                    }
+                }
+            }
+            return false
+        }
+
+        fun declineRegularCall(): Boolean {
+            val candidates = mutableListOf<StatusBarNotification>()
+            activePhoneCallNotification?.let { candidates.add(it) }
+            instance?.activeNotifications?.let { list ->
+                candidates.addAll(list.filter { sbn ->
+                    val pkg = sbn.packageName ?: ""
+                    pkg != "com.whatsapp" && pkg != "com.whatsapp.w4b" &&
+                    (sbn.notification.category == Notification.CATEGORY_CALL ||
+                     pkg in MJAccessibilityService.DIALER_PACKAGES ||
+                     sbn.notification.actions?.any { isDeclineActionTitle(it.title?.toString() ?: "") } == true)
+                })
+            }
+
+            for (sbn in candidates) {
+                val actions = sbn.notification.actions ?: continue
+                for (action in actions) {
+                    val title = action.title?.toString() ?: ""
+                    if (isDeclineActionTitle(title)) {
+                        return try {
+                            action.actionIntent.send()
+                            Log.d(TAG, "✅ Regular call declined via Notification Action ($title)")
+                            activePhoneCallNotification = null
+                            true
+                        } catch (e: Exception) {
+                            Log.e(TAG, "❌ Failed to send Regular call decline PendingIntent: ${e.message}")
+                            false
+                        }
+                    }
+                }
+            }
+            return false
+        }
+
+        private val IGNORED_PACKAGES = setOf(
+            "com.example.nova",
+            "com.max.assistant",
+            "android",
+            "com.android.systemui",
+            "com.android.phone",
+            "com.google.android.gms",
+            "com.android.vending",
+            "com.miui.securitycenter",
+            "com.android.providers.downloads",
+            "com.vivo.pushclient",
+            "com.bbk.account",
+            "com.google.android.googlequicksearchbox",
+            "com.oppo.market",
+            "com.heytap.market",
+            "com.heytap.browser",
+            "com.heytap.pictorial",
+            "com.heytap.usercenter",
+            "com.coloros.safecenter",
+            "com.coloros.oshare",
+            "com.vivo.appstore",
+            "com.vivo.browser",
+            "com.vivo.space",
+            "com.bbk.theme",
+            "com.bbk.cloud",
+            "com.bbk.appstore",
+            "com.xiaomi.market",
+            "com.mi.globalbrowser",
+            "com.miui.analytics",
+            "com.miui.msa.global",
+            "com.miui.weather2"
+        )
+
+        private data class NotificationRecord(
+            val title: String,
+            val text: String,
+            val timestamp: Long
+        )
+
+        private val recentNotifications = mutableMapOf<String, NotificationRecord>()
+        private const val DEDUP_WINDOW_MS = 25_000L
+
+        private val whatsAppAutoReplyTimes = ConcurrentHashMap<String, Long>()
+        private const val WHATSAPP_AUTO_REPLY_COOLDOWN_MS = 5 * 60 * 1000L
+        @Volatile private var lastSentWhatsAppReply: String = ""
+    }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        sbn ?: return
+
+        val key = sbn.key ?: return
+        val pkg = sbn.packageName ?: return
+
+        // Intercept regular call notifications for instant accept/reject capability
+        val isCallCategory = sbn.notification.category == Notification.CATEGORY_CALL
+        val isDialerPkg = pkg in MJAccessibilityService.DIALER_PACKAGES
+        val hasCallActions = sbn.notification.actions?.any { a ->
+            val t = a.title?.toString() ?: ""
+            isAnswerActionTitle(t) || isDeclineActionTitle(t)
+        } == true
+
+        if ((isCallCategory || isDialerPkg || hasCallActions) && pkg != "com.whatsapp" && pkg != "com.whatsapp.w4b") {
+            Log.d(TAG, "📞 Regular Incoming Call Notification Detected: pkg=$pkg, key=$key")
+            activePhoneCallNotification = sbn
+        }
+
+        if (pkg in IGNORED_PACKAGES) return
+
+        // ── WHATSAPP CALL INTERCEPTOR ──
+        if (pkg == "com.whatsapp" || pkg == "com.whatsapp.w4b") {
+            val category = sbn.notification.category ?: ""
+            val extras = sbn.notification.extras
+            val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
+            val text = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim() ?: ""
+            val subText = extras?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim() ?: ""
+            val convTitle = extras?.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim() ?: ""
+            val bigTitle = extras?.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString()?.trim() ?: ""
+            val bigText = extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim() ?: ""
+            val channelId = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                sbn.notification.channelId?.lowercase() ?: ""
+            } else ""
+            val actions = sbn.notification.actions
+
+            val isMissed = category == Notification.CATEGORY_MISSED_CALL ||
+                    title.contains("missed", ignoreCase = true) ||
+                    text.contains("missed", ignoreCase = true) ||
+                    title.contains("छूटी", ignoreCase = true) ||
+                    text.contains("छूटी", ignoreCase = true)
+
+            if (!isMissed) {
+                val hasCallAction = actions?.any { action ->
+                    val at = action.title?.toString()?.lowercase() ?: ""
+                    at.contains("decline") || at.contains("reject") || at.contains("dismiss") ||
+                    at.contains("cancel") || at.contains("answer") || at.contains("accept") ||
+                    at.contains("receive") || at.contains("join") || at.contains("उत्तर") ||
+                    at.contains("काटें") || at.contains("अस्वीकार")
+                } ?: false
+
+                val combinedContent = "$title $text $subText $convTitle $bigTitle $bigText".lowercase()
+                val isCallCategory = category == Notification.CATEGORY_CALL || category == "call"
+                val isCallChannel = channelId.contains("call")
+                val isCallText = combinedContent.contains("call") ||
+                        combinedContent.contains("incoming") ||
+                        combinedContent.contains("ringing") ||
+                        combinedContent.contains("video call") ||
+                        combinedContent.contains("audio call") ||
+                        combinedContent.contains("vc") ||
+                        combinedContent.contains("वीडियो") ||
+                        combinedContent.contains("कॉल")
+
+                if (isCallCategory || isCallChannel || hasCallAction || isCallText) {
+                    val isVideo = combinedContent.contains("video") ||
+                            combinedContent.contains("vc") ||
+                            combinedContent.contains("वीडियो") ||
+                            channelId.contains("video") ||
+                            actions?.any { it.title?.toString()?.contains("video", ignoreCase = true) == true } == true
+
+                    var callerName = extractWhatsAppCallerName(title, text, convTitle, bigTitle)
+                    if (isPhoneNumber(callerName)) {
+                        val resolvedName = CallReceiver.getContactName(this, callerName)
+                        callerName = resolvedName ?: callerName
+                    }
+
+                    Log.d(TAG, "📞 WhatsApp Call Detected: Caller='$callerName', isVideo=$isVideo, key=$key")
+                    activeWhatsAppCallNotification = sbn
+                    onWhatsAppCallIncoming?.invoke(callerName, isVideo)
+                    return
+                }
+            }
+        }
+
+        if (sbn.isOngoing) return
+        if (!sbn.isClearable) return
+        if (sbn.notification.flags and Notification.FLAG_FOREGROUND_SERVICE != 0) return
+        if (sbn.notification.flags and Notification.FLAG_NO_CLEAR != 0) return
+        if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+
+        val earlyExtras: Bundle = sbn.notification.extras ?: return
+        val earlyTitle = earlyExtras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
+        val earlyText = earlyExtras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim() ?: ""
+
+        // ── WHATSAPP AWAY AUTO-REPLY (runs even on Silent/DND or Screen Off) ──
+        if (pkg == "com.whatsapp" || pkg == "com.whatsapp.w4b") {
+            trySendWhatsAppAwayAutoReply(sbn, earlyTitle, earlyText)
+        }
+
+        // 1. Sirf total Silent / DND mode mein notification mat batao (Vibrate mode mein batao)
+        val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
+        val ringerMode = audioManager.ringerMode
+        if (ringerMode == AudioManager.RINGER_MODE_SILENT) {
+            Log.d(TAG, "🔕 Phone completely silent — skipping notification")
+            return
+        }
+
+        // 2. Check importance level to filter background/silent alerts (Android Oreo+)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            val rankingMap = currentRanking
+            if (rankingMap != null) {
+                val ranking = NotificationListenerService.Ranking()
+                if (rankingMap.getRanking(sbn.key, ranking)) {
+                    if (ranking.importance < android.app.NotificationManager.IMPORTANCE_DEFAULT) {
+                        Log.d(TAG, "🤫 Low importance notification skipped: ${sbn.key}")
+                        return
+                    }
+                }
+            }
+        }
+
+        val extras: Bundle = sbn.notification.extras ?: return
+
+        // 3. Extract title and text to filter sync/background spam
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
+        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim() ?: ""
+
+        // ── Emergency 'help max' trigger check ──
+        if (HelpMaxEmergencyManager.isHelpMaxCommand(this, text)) {
+            var senderNum = title.replace(Regex("[^0-9+]"), "").trim()
+            if (senderNum.length < 7) {
+                val contacts = ContactManager.searchContacts(this, title)
+                if (contacts.isNotEmpty()) {
+                    senderNum = contacts[0].number
+                }
+            }
+            if (senderNum.isNotBlank()) {
+                Log.i(TAG, "🚨 Emergency trigger detected from notification of $pkg: $title ($senderNum) - executing direct local tools only (NO Gemini)")
+                HelpMaxEmergencyManager.processIncomingMessage(applicationContext, senderNum, text)
+            }
+            // CRITICAL: Return immediately! Do not announce or connect to Gemini!
+            return
+        }
+
+        if (title.isBlank() && text.isBlank()) return
+        if (title.length < 2) return
+
+        val combined = "$title $text".lowercase()
+        if (combined.contains("checking for new messages") ||
+            combined.contains("syncing") ||
+            combined.contains("running in the background") ||
+            combined.contains("backup") ||
+            combined.contains("transferring") ||
+            combined.contains("downloading") ||
+            combined.contains("uploading") ||
+            combined.contains("connecting") ||
+            combined.contains("is active") ||
+            combined.contains("quick settings")
+        ) {
+            Log.d(TAG, "🤫 Sync/Background notification skipped: $title - $text")
+            return
+        }
+
+        // 4. Key-based and Content-based deduplication to prevent double/multiple voice callouts
+        val now = System.currentTimeMillis()
+        val existing = recentNotifications[key]
+        if (existing != null && existing.title == title && existing.text == text && (now - existing.timestamp) < DEDUP_WINDOW_MS) {
+            Log.d(TAG, "🔁 Duplicate notification update skipped: $key")
+            return
+        }
+        recentNotifications[key] = NotificationRecord(title, text, now)
+
+        if (recentNotifications.size > 100) {
+            val cutoff = now - DEDUP_WINDOW_MS
+            recentNotifications.entries.removeAll { it.value.timestamp < cutoff }
+        }
+
+        val appName = try {
+            val info = packageManager.getApplicationInfo(pkg, PackageManager.GET_META_DATA)
+            packageManager.getApplicationLabel(info).toString()
+        } catch (e: Exception) {
+            pkg.substringAfterLast(".")
+        }
+
+        Log.d(TAG, "📬 Notification from $appName: $title - $text")
+        onNotificationReceived?.invoke(appName, title, text)
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        if (activePhoneCallNotification?.key == sbn?.key) {
+            activePhoneCallNotification = null
+        }
+        val pkg = sbn?.packageName ?: return
+        if (pkg == "com.whatsapp" || pkg == "com.whatsapp.w4b") {
+            if (activeWhatsAppCallNotification?.key == sbn.key) {
+                Log.d(TAG, "📞 WhatsApp Call Ended/Removed: ${sbn.key}")
+                activeWhatsAppCallNotification = null
+                onWhatsAppCallEnded?.invoke()
+            }
+        }
+    }
+
+    override fun onListenerConnected() {
+        instance = this
+        Log.d(TAG, "✅ Notification Listener connected — seeding existing notifications")
+        try {
+            val now = System.currentTimeMillis()
+            activeNotifications?.forEach { sbn ->
+                val key = sbn.key ?: return@forEach
+                val extras = sbn.notification.extras
+                val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
+                val text = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim() ?: ""
+                recentNotifications[key] = NotificationRecord(title, text, now)
+            }
+            Log.d(TAG, "✅ Seeded ${recentNotifications.size} existing notifications, will not announce these")
+        } catch (e: Exception) {
+            Log.e(TAG, "❌ Seeding failed: ${e.message}")
+        }
+    }
+
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        instance = null
+        Log.d(TAG, "❌ Notification Listener disconnected")
+    }
+
+    private fun extractWhatsAppCallerName(title: String, text: String, convTitle: String, bigTitle: String): String {
+        val candidates = listOf(convTitle, title, bigTitle, text).filter { it.isNotBlank() }
+        for (cand in candidates) {
+            val cleaned = cand
+                .replace(Regex("(?i)^(incoming\\s+)?(video\\s+)?(audio\\s+)?(whatsapp\\s+)?call(\\s+from)?\\s*:?\\s*"), "")
+                .replace(Regex("(?i)\\s+(is\\s+)?calling.*$"), "")
+                .replace(Regex("(?i)^(इनकमिंग\\s+)?(वीडियो|ऑडियो)?\\s*कॉल\\s*(से)?\\s*:?\\s*"), "")
+                .replace(Regex("(?i)^whatsapp\\s*:?\\s*"), "")
+                .replace(Regex("(?i)video\\s+call"), "")
+                .replace(Regex("(?i)audio\\s+call"), "")
+                .replace(Regex("(?i)incoming\\s+call"), "")
+                .replace(Regex("(?i)वीडियो\\s+कॉल"), "")
+                .trim()
+            if (cleaned.isNotBlank() &&
+                !cleaned.equals("whatsapp", ignoreCase = true) &&
+                !cleaned.equals("call", ignoreCase = true) &&
+                !cleaned.equals("video", ignoreCase = true)
+            ) {
+                return cleaned
+            }
+        }
+        return "WhatsApp Contact"
+    }
+
+    private fun trySendWhatsAppAwayAutoReply(sbn: StatusBarNotification, title: String, text: String) {
+        try {
+            val prefs = AppPreferences.getInstance(applicationContext)
+            if (!prefs.isServiceEnabled || !prefs.whatsAppAwayAutoReply) return
+
+            // Only auto-reply when user is NOT actively using the phone (screen off OR locked)
+            val powerManager = getSystemService(POWER_SERVICE) as PowerManager
+            val keyguardManager = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
+            val isPhoneInUse = powerManager.isInteractive && !keyguardManager.isKeyguardLocked
+            if (isPhoneInUse) {
+                Log.d(TAG, "📱 User is actively using phone — skipping WhatsApp away auto-reply")
+                return
+            }
+
+            if (title.isBlank() || text.isBlank() || title.length < 2) return
+            if (text == lastSentWhatsAppReply) return
+
+            val lowerCombined = "$title $text".lowercase()
+            if (lowerCombined.contains("checking for new messages") ||
+                lowerCombined.contains("syncing") ||
+                lowerCombined.contains("backup") ||
+                lowerCombined.contains("missed") ||
+                lowerCombined.contains("छूटी") ||
+                lowerCombined.contains("deleted") ||
+                lowerCombined.contains("you:")
+            ) {
+                return
+            }
+
+            // Skip group conversations so we don't spam group chats
+            val extras = sbn.notification.extras
+            val isGroup = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                extras?.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false) == true
+            } else false
+            val convTitle = extras?.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim() ?: ""
+            if (isGroup || (convTitle.isNotBlank() && !convTitle.equals(title, ignoreCase = true))) {
+                Log.d(TAG, "👥 Group chat detected ($convTitle) — skipping WhatsApp away auto-reply")
+                return
+            }
+
+            // Find inline RemoteInput reply action
+            val actions = sbn.notification.actions ?: return
+            val replyAction = actions.firstOrNull { action ->
+                val hasRemoteInput = action.remoteInputs != null && action.remoteInputs.isNotEmpty()
+                val actionTitle = action.title?.toString()?.lowercase() ?: ""
+                hasRemoteInput && action.actionIntent != null &&
+                    (actionTitle.contains("reply") || actionTitle.contains("उत्तर") || actionTitle.contains("जवाब"))
+            } ?: actions.firstOrNull { action ->
+                action.remoteInputs != null && action.remoteInputs.isNotEmpty() && action.actionIntent != null
+            } ?: return
+
+            // Cooldown per sender to avoid replying repeatedly in a short window
+            val senderKey = title.lowercase().trim()
+            val now = System.currentTimeMillis()
+            val lastReplyTime = whatsAppAutoReplyTimes[senderKey] ?: 0L
+            if (now - lastReplyTime < WHATSAPP_AUTO_REPLY_COOLDOWN_MS) {
+                Log.d(TAG, "⏳ WhatsApp auto-reply cooldown active for '$title' — skipping")
+                return
+            }
+
+            val callName = prefs.callName
+            val customMsg = prefs.whatsAppAwayCustomMessage.trim()
+            val replyMessage = if (customMsg.isNotBlank()) {
+                customMsg
+            } else {
+                "$callName abhi phone nahi use kar rahe hain, main yeh message unko bata dunga."
+            }
+
+            // Acquire short partial wake lock so reply succeeds reliably even when screen is off
+            val wakeLock = powerManager.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "Max::WhatsAppAwayReplyWakeLock"
+            )
+            wakeLock.acquire(5_000L)
+            try {
+                val remoteInputs = replyAction.remoteInputs
+                val resultsBundle = Bundle().apply {
+                    for (ri in remoteInputs) {
+                        putCharSequence(ri.resultKey, replyMessage)
+                    }
+                }
+                val replyIntent = Intent()
+                RemoteInput.addResultsToIntent(remoteInputs, replyIntent, resultsBundle)
+
+                lastSentWhatsAppReply = replyMessage
+                whatsAppAutoReplyTimes[senderKey] = now
+                if (whatsAppAutoReplyTimes.size > 100) {
+                    val cutoff = now - WHATSAPP_AUTO_REPLY_COOLDOWN_MS
+                    whatsAppAutoReplyTimes.entries.removeAll { it.value < cutoff }
+                }
+
+                replyAction.actionIntent.send(applicationContext, 0, replyIntent)
+                Log.i(TAG, "✅ Sent WhatsApp away auto-reply to '$title': \"$replyMessage\"")
+            } finally {
+                if (wakeLock.isHeld) wakeLock.release()
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "❌ Failed to send WhatsApp away auto-reply: ${e.message}")
+        }
+    }
+
+    private fun isPhoneNumber(text: String): Boolean {
+        val phoneRegex = Regex("^[+]?[0-9\\s\\-()]{7,20}$")
+        return phoneRegex.matches(text.trim())
+    }
+}

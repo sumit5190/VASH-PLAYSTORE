@@ -1,0 +1,3176 @@
+package com.max.assistant
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.media.AudioManager
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.ContactsContract
+import android.provider.Settings
+import android.util.Log
+import android.widget.Toast
+import kotlinx.coroutines.launch
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DirectionsCar
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Phone
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.Lightbulb
+import androidx.compose.material.icons.outlined.Chat
+import androidx.compose.material.icons.outlined.Sms
+import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.WbSunny
+import androidx.compose.material.icons.outlined.Wifi
+import androidx.compose.material.icons.outlined.AccessTime
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.max.assistant.theme.GoogleGIcon
+import com.max.assistant.theme.LocalAppColors
+import com.max.assistant.theme.YouTubeIcon
+import com.max.assistant.theme.neonGlassCard
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.nativeCanvas
+import kotlinx.coroutines.delay
+
+// ─────────────────────────────────────────────────────────────
+//  COLOR TOKENS
+// ─────────────────────────────────────────────────────────────
+
+private val BgDeep: Color @Composable get() = LocalAppColors.current.bgDeep
+private val GlowPurple: Color @Composable get() = if (LocalAppColors.current.isDark) Color(0xFFF3C64F) else LocalAppColors.current.glowColor
+private val GlowBlue: Color @Composable get() = LocalAppColors.current.accentSecondary
+private val GlowPink: Color @Composable get() = if (LocalAppColors.current.isDark) Color(0xFFF3C64F) else LocalAppColors.current.glowColor
+private val GlowGreen   = Color(0xFF34D399)
+private val HeroPurple: Color @Composable get() = if (LocalAppColors.current.isDark) Color(0xFFF3C64F) else LocalAppColors.current.glowColor
+private val HeroBlue: Color @Composable get() = LocalAppColors.current.accentSecondary
+private val HeroPink: Color @Composable get() = if (LocalAppColors.current.isDark) Color(0xFFF3C64F) else LocalAppColors.current.glowColor
+private val HeroGreen   = Color(0xFF34D399)
+private val HeroOrange: Color @Composable get() = if (LocalAppColors.current.isDark) Color(0xFFF3C64F) else LocalAppColors.current.glowColor
+private val HeroYellow: Color @Composable get() = LocalAppColors.current.accentSecondary
+private val HeroCyan: Color @Composable get() = if (LocalAppColors.current.isDark) Color(0xFFF3C64F) else LocalAppColors.current.glowColor
+private val SavedGreen  = Color(0xFF34D399)
+private val W100: Color @Composable get() = LocalAppColors.current.textDark
+private val W30: Color @Composable get() = LocalAppColors.current.textMuted
+private val W25: Color @Composable get() = LocalAppColors.current.textMuted
+private val W20: Color @Composable get() = LocalAppColors.current.textMuted
+private val W12: Color @Composable get() = LocalAppColors.current.lineCol
+private val W10: Color @Composable get() = LocalAppColors.current.lineCol
+private val W08: Color @Composable get() = LocalAppColors.current.lineCol
+private val W07: Color @Composable get() = LocalAppColors.current.lineCol
+private val W06: Color @Composable get() = LocalAppColors.current.lineCol
+private val W04: Color @Composable get() = LocalAppColors.current.inputBg
+private val W03: Color @Composable get() = LocalAppColors.current.cardBg
+
+// ─────────────────────────────────────────────────────────────
+//  HELPERS
+// ─────────────────────────────────────────────────────────────
+
+@Composable
+private fun Modifier.neumorphicCard(r: Int = 24): Modifier {
+    val colors = LocalAppColors.current
+    val goldAccent = if (colors.isDark) Color(0xFFF3C64F) else colors.glowColor
+    return this.novaSmokedGlass(radius = r.dp, accent = goldAccent)
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text.uppercase(),
+        fontSize = 10.sp,
+        fontWeight = FontWeight.Medium,
+        color = W20,
+        letterSpacing = 1.4.sp,
+        modifier = Modifier.padding(start = 2.dp)
+    )
+}
+
+@Composable
+private fun FadeSlideIn(delayMs: Int = 0, content: @Composable () -> Unit) {
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(delayMs.toLong())
+        visible = true
+    }
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(500)) + slideInVertically(tween(500)) { (it * 0.15f).toInt() }
+    ) {
+        content()
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  GLASS TEXT FIELD
+// ─────────────────────────────────────────────────────────────
+
+@Composable
+private fun GlassTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    trailingIcon: @Composable (() -> Unit)? = null
+) {
+    val colors = LocalAppColors.current
+    val isDark = colors.isDark
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(
+                brush = Brush.linearGradient(
+                    colors = if (isDark) {
+                        listOf(Color(0xFF090D16), Color(0xFF1E293B))
+                    } else {
+                        listOf(Color(0xFFE2E8F0), Color(0xFFF8FAFC))
+                    }
+                ),
+                shape = RoundedCornerShape(14.dp)
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    colors = if (isDark) {
+                        listOf(Color(0x3F000000), Color(0x1AFFFFFF))
+                    } else {
+                        listOf(Color(0x1F000000), Color(0x80FFFFFF))
+                    }
+                ),
+                shape = RoundedCornerShape(14.dp)
+            )
+    ) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = {
+                Text(placeholder, fontSize = 13.sp, color = W20)
+            },
+            visualTransformation = visualTransformation,
+            keyboardOptions = keyboardOptions,
+            singleLine = true,
+            trailingIcon = trailingIcon,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = Color.Transparent,
+                unfocusedBorderColor = Color.Transparent,
+                focusedTextColor = W100,
+                unfocusedTextColor = W100.copy(.85f),
+                cursorColor = HeroPurple,
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent,
+                focusedLabelColor = HeroPurple
+            ),
+            shape = RoundedCornerShape(14.dp),
+            textStyle = TextStyle(fontSize = 14.sp, color = W100)
+        )
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  SAVE BUTTON
+// ─────────────────────────────────────────────────────────────
+
+@Composable
+private fun SaveButton(
+    saved: Boolean,
+    label: String,
+    savedLabel: String = "Saved",
+    onClick: () -> Unit
+) {
+    val colors = LocalAppColors.current
+    val goldAccent = if (colors.isDark) Color(0xFFF3C64F) else colors.glowColor
+    val textColor = if (saved) SavedGreen else W100
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .novaInteractiveTouch { onClick() }
+            .novaSmokedGlass(radius = 14.dp, accent = if (saved) SavedGreen else goldAccent)
+            .padding(vertical = 14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        AnimatedContent(
+            targetState = saved,
+            transitionSpec = {
+                (fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.85f))
+                    .togetherWith(fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.85f))
+            },
+            label = "save_anim"
+        ) { isSaved ->
+            Text(
+                if (isSaved) savedLabel else label,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = textColor,
+                letterSpacing = 0.5.sp
+            )
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  NEUMORPHIC SWITCH
+// ─────────────────────────────────────────────────────────────
+
+@Composable
+private fun NeumorphicSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalAppColors.current
+    val isDark = colors.isDark
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) 24.dp else 0.dp,
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "thumb_offset"
+    )
+    
+    val goldAccent = if (isDark) Color(0xFFF3C64F) else colors.glowColor
+    val trackBgColor = if (checked) {
+        goldAccent
+    } else {
+        if (isDark) Color(0xFF181C26) else Color(0xFFCBD5E1)
+    }
+
+    Box(
+        modifier = modifier
+            .width(54.dp)
+            .height(30.dp)
+            .background(trackBgColor, RoundedCornerShape(15.dp))
+            .border(
+                width = 1.dp,
+                color = if (checked) Color.White.copy(alpha = 0.55f) else (if (isDark) Color(0xFF2E3442) else Color(0x22000000)),
+                shape = RoundedCornerShape(15.dp)
+            )
+            .clip(RoundedCornerShape(15.dp))
+            .clickable(remember { MutableInteractionSource() }, null) { onCheckedChange(!checked) }
+            .padding(3.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Box(
+            modifier = Modifier
+                .offset(x = thumbOffset)
+                .size(24.dp)
+                .shadow(elevation = 3.dp, shape = CircleShape)
+                .background(if (checked && isDark) Color(0xFF0A0B10) else Color.White, CircleShape)
+                .border(0.6.dp, if (checked) goldAccent else Color(0x1F000000), CircleShape)
+        )
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  ICON BOX
+// ─────────────────────────────────────────────────────────────
+
+@Composable
+private fun IconBox(icon: ImageVector, onClick: () -> Unit) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(50.dp)
+            .neumorphicCard(14)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(remember { MutableInteractionSource() }, null) { onClick() }
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = W100,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  SETTINGS CARD WRAPPER
+// ─────────────────────────────────────────────────────────────
+
+@Composable
+private fun SettingsCard(
+    accentColor: Color = HeroPurple,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .neumorphicCard(22)
+            .clip(RoundedCornerShape(22.dp))
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color.Transparent,
+                            accentColor.copy(.25f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+        Column(
+            Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            content = content
+        )
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  CARD HEADER
+// ─────────────────────────────────────────────────────────────
+
+@Composable
+private fun CardHeader(label: String, subtitle: String, accentColor: Color = HeroPurple) {
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                label.uppercase(),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = accentColor.copy(.75f),
+                letterSpacing = 1.4.sp
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(subtitle, fontSize = 12.sp, color = W25, lineHeight = 17.sp)
+        }
+        Box(
+            Modifier
+                .padding(top = 2.dp)
+                .size(6.dp)
+                .background(accentColor.copy(.4f), CircleShape)
+        )
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  LANGUAGE CHIP ROW
+// ─────────────────────────────────────────────────────────────
+
+@Composable
+private fun LanguageChipRow(
+    languages: List<Pair<String, String>>, // (displayName, code)
+    selectedLanguage: String,
+    onLanguageSelected: (String) -> Unit,
+    accentColor: Color = HeroCyan
+) {
+    val colors = LocalAppColors.current
+    val isDark = colors.isDark
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        languages.chunked(3).forEach { row ->
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                row.forEach { (displayName, code) ->
+                    val isSelected = selectedLanguage == code
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .drawBehind {
+                                val rPx = 12.dp.toPx()
+                                drawIntoCanvas { canvas ->
+                                    if (isSelected) {
+                                        // Sunken shadow
+                                        val paintDark = android.graphics.Paint().apply {
+                                            color = (if (isDark) Color(0xFF030712).copy(alpha = 0.8f) else Color(0xFFB8C0CC).copy(alpha = 0.5f)).toArgb()
+                                            isAntiAlias = true
+                                            maskFilter = android.graphics.BlurMaskFilter(4.dp.toPx(), android.graphics.BlurMaskFilter.Blur.NORMAL)
+                                        }
+                                        canvas.nativeCanvas.drawRoundRect(
+                                            2.dp.toPx(), 2.dp.toPx(), size.width + 2.dp.toPx(), size.height + 2.dp.toPx(),
+                                            rPx, rPx, paintDark
+                                        )
+                                    } else {
+                                        // Raised shadow
+                                        val paintDark = android.graphics.Paint().apply {
+                                            color = (if (isDark) Color(0xFF030712).copy(alpha = 0.8f) else Color(0xFFB8C0CC).copy(alpha = 0.8f)).toArgb()
+                                            isAntiAlias = true
+                                            maskFilter = android.graphics.BlurMaskFilter(5.dp.toPx(), android.graphics.BlurMaskFilter.Blur.NORMAL)
+                                        }
+                                        val paintLight = android.graphics.Paint().apply {
+                                            color = (if (isDark) Color(0xFF1E293B).copy(alpha = 0.4f) else Color.White.copy(alpha = 0.9f)).toArgb()
+                                            isAntiAlias = true
+                                            maskFilter = android.graphics.BlurMaskFilter(5.dp.toPx(), android.graphics.BlurMaskFilter.Blur.NORMAL)
+                                        }
+                                        
+                                        canvas.nativeCanvas.drawRoundRect(
+                                            3.dp.toPx(), 3.dp.toPx(), size.width + 3.dp.toPx(), size.height + 3.dp.toPx(),
+                                            rPx, rPx, paintDark
+                                        )
+                                        canvas.nativeCanvas.drawRoundRect(
+                                            -3.dp.toPx(), -3.dp.toPx(), size.width - 3.dp.toPx(), size.height - 3.dp.toPx(),
+                                            rPx, rPx, paintLight
+                                        )
+                                    }
+                                }
+                            }
+                            .background(colors.cardBg, RoundedCornerShape(12.dp))
+                            .border(
+                                width = 1.dp,
+                                brush = Brush.verticalGradient(
+                                    colors = if (isSelected) {
+                                        if (isDark) listOf(Color(0xFF334155).copy(alpha = 0.15f), colors.cardBorder) else listOf(Color(0x1F000000), Color(0x80FFFFFF))
+                                    } else {
+                                        if (isDark) listOf(colors.cardBorder, Color(0xFF334155).copy(alpha = 0.15f)) else listOf(Color.White.copy(alpha = 0.9f), Color(0x1F000000))
+                                    }
+                                ),
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(remember { MutableInteractionSource() }, null) {
+                                onLanguageSelected(code)
+                            }
+                            .padding(vertical = 12.dp)
+                    ) {
+                        Text(
+                            displayName,
+                            fontSize = 13.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected) accentColor else W100.copy(.70f)
+                        )
+                    }
+                }
+                // Fill empty slots
+                repeat(3 - row.size) {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  CALL CONTROL TOGGLE ROW
+// ─────────────────────────────────────────────────────────────
+
+@Composable
+private fun CallControlToggleRow(
+    checked: Boolean,
+    onToggle: (Boolean) -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(40.dp)
+                    .neumorphicCard(12)
+            ) {
+                Icon(
+                    imageVector = if (checked) Icons.Outlined.Phone else Icons.Outlined.Notifications,
+                    contentDescription = null,
+                    tint = W100,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Column {
+                Text(
+                    if (checked) "Receive / Reject Mode" else "Announce Only",
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = W100
+                )
+            }
+        }
+        NeumorphicSwitch(
+            checked = checked,
+            onCheckedChange = onToggle
+        )
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  TOOL TOGGLE ROW
+// ─────────────────────────────────────────────────────────────
+
+@Composable
+private fun ToolToggleRow(
+    icon: ImageVector,
+    label: String,
+    description: String = "",
+    checked: Boolean,
+    onToggle: (Boolean) -> Unit,
+    accentColor: Color = HeroPurple
+) {
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(36.dp)
+                    .background(W04, RoundedCornerShape(10.dp))
+                    .border(0.5.dp, Color(0x33000000), RoundedCornerShape(10.dp))
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = W100,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = W100)
+        }
+        NeumorphicSwitch(
+            checked = checked,
+            onCheckedChange = onToggle
+        )
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  FAVORITE CONTACT ROW
+// ─────────────────────────────────────────────────────────────
+
+@Composable
+private fun FavoriteContactRow(
+    contact: AppPreferences.FavoriteContact,
+    onRemove: () -> Unit
+) {
+    val colors = LocalAppColors.current
+    val isDark = colors.isDark
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(colors.cardBg, RoundedCornerShape(12.dp))
+            .border(
+                width = 1.dp,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        if (isDark) Color(0xFF334155).copy(alpha = 0.15f) else Color.White.copy(alpha = 0.9f),
+                        colors.cardBorder
+                    )
+                ),
+                shape = RoundedCornerShape(12.dp)
+            )
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(36.dp)
+                    .background(W04, CircleShape)
+                    .border(0.5.dp, Color(0x1F000000), CircleShape)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Star,
+                    contentDescription = null,
+                    tint = W100,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            Text(contact.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = W100)
+        }
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(32.dp)
+                .neumorphicCard(10)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(remember { MutableInteractionSource() }, null) { onRemove() }
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Delete,
+                contentDescription = "Remove",
+                tint = Color(0xFFEF4444),
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmergencyContactRow(
+    contact: AppPreferences.FavoriteContact,
+    onRemove: () -> Unit
+) {
+    val colors = LocalAppColors.current
+    val isDark = colors.isDark
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(colors.cardBg, RoundedCornerShape(12.dp))
+            .border(
+                width = 1.dp,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        if (isDark) Color(0xFF334155).copy(alpha = 0.15f) else Color.White.copy(alpha = 0.9f),
+                        colors.cardBorder
+                    )
+                ),
+                shape = RoundedCornerShape(12.dp)
+            )
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(36.dp)
+                    .background(Color(0xFFEF4444).copy(0.12f), CircleShape)
+                    .border(0.5.dp, Color(0xFFEF4444).copy(0.3f), CircleShape)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Phone,
+                    contentDescription = null,
+                    tint = Color(0xFFEF4444),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            Text(contact.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = W100)
+        }
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(32.dp)
+                .neumorphicCard(10)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(remember { MutableInteractionSource() }, null) { onRemove() }
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Delete,
+                contentDescription = "Remove",
+                tint = Color(0xFFEF4444),
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun AccordionHeader(
+    title: String,
+    subtitle: String = "",
+    icon: ImageVector,
+    accentColor: Color,
+    isExpanded: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .neumorphicCard(16)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(remember { MutableInteractionSource() }, null) { onClick() }
+            .padding(horizontal = 14.dp, vertical = 13.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(36.dp)
+                    .background(accentColor.copy(.10f), CircleShape)
+                    .border(0.5.dp, accentColor.copy(.20f), CircleShape)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            
+            Text(
+                text = title,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = W100,
+                modifier = Modifier.weight(1f)
+            )
+            
+            val arrowRotation by animateFloatAsState(
+                targetValue = if (isExpanded) 180f else 0f,
+                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                label = "arrow_rot"
+            )
+            Text(
+                text = "▼",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (isExpanded) accentColor else W20,
+                modifier = Modifier
+                    .padding(end = 4.dp)
+                    .graphicsLayer { rotationZ = arrowRotation }
+            )
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  SETTINGS SCREEN
+// ─────────────────────────────────────────────────────────────
+
+@Composable
+fun SettingsScreen(
+    prefs: AppPreferences,
+    onLanguageChanged: (String) -> Unit,
+    onOpenSubscription: () -> Unit = {},
+    onLoggedOut: () -> Unit = {},
+    highlightGeminiSetup: Boolean = false,
+    onGeminiKeySaved: () -> Unit = {}
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val isSubscribed by SubscriptionManager.isSubscribed.collectAsState()
+    val yearlyPrice by SubscriptionManager.yearlyPrice.collectAsState()
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var deleteError by remember { mutableStateOf<String?>(null) }
+
+    var apiKey by remember { mutableStateOf(prefs.googleApiKey) }
+    var userName by remember { mutableStateOf(prefs.userName) }
+    var selectedLanguage by remember { mutableStateOf(prefs.language.ifBlank { "Hinglish" }) }
+    var showKey by remember { mutableStateOf(false) }
+    var apiSaved by remember { mutableStateOf(false) }
+    var nameSaved by remember { mutableStateOf(false) }
+    var languageSaved by remember { mutableStateOf(false) }
+    var callControl by remember { mutableStateOf(prefs.callControlEnabled) }
+    var maxActiveTimeout by remember { mutableStateOf(prefs.maxActiveTimeout) }
+    var timeoutSaved by remember { mutableStateOf(false) }
+    var visionApiKey by remember { mutableStateOf(prefs.llamaVisionApiKey) }
+    var visionApiSaved by remember { mutableStateOf(false) }
+    var showVisionKey by remember { mutableStateOf(false) }
+    var expandedSection by remember(highlightGeminiSetup) {
+        mutableStateOf<Int?>(if (highlightGeminiSetup) 3 else null)
+    }
+    val listState = rememberLazyListState()
+    LaunchedEffect(highlightGeminiSetup) {
+        if (highlightGeminiSetup) {
+            listState.animateScrollToItem(1)
+        }
+    }
+
+    var screenAwarenessEnabled by remember { mutableStateOf(prefs.screenAwarenessEnabled) }
+    var adaptiveSamplingEnabled by remember { mutableStateOf(prefs.adaptiveSamplingEnabled) }
+    var screenMonitorQuality by remember { mutableStateOf(prefs.screenMonitorQuality) }
+    var selectedDisplayId by remember { mutableStateOf(prefs.selectedDisplayId) }
+    var qualitySaved by remember { mutableStateOf(true) }
+    var displaySaved by remember { mutableStateOf(true) }
+
+
+    // Tool toggles
+    var toolCallAnnounce by remember { mutableStateOf(prefs.toolCallAnnounce) }
+    var toolNotifications by remember { mutableStateOf(prefs.toolNotifications) }
+    var toolCamera by remember { mutableStateOf(prefs.toolCamera) }
+    var toolFlashlight by remember { mutableStateOf(prefs.toolFlashlight) }
+    var toolWhatsApp by remember { mutableStateOf(prefs.toolWhatsApp) }
+    var toolSMS by remember { mutableStateOf(prefs.toolSMS) }
+    var toolMaps by remember { mutableStateOf(prefs.toolMaps) }
+    var toolYouTube by remember { mutableStateOf(prefs.toolYouTube) }
+    var toolVolumeControl by remember { mutableStateOf(prefs.toolVolumeControl) }
+    var toolBrightnessControl by remember { mutableStateOf(prefs.toolBrightnessControl) }
+    var toolNetworkToggles by remember { mutableStateOf(prefs.toolNetworkToggles) }
+    var toolReminders by remember { mutableStateOf(prefs.toolReminders) }
+    var toolSpotify by remember { mutableStateOf(prefs.toolSpotify) }
+    var toolPhoneCalls by remember { mutableStateOf(prefs.toolPhoneCalls) }
+    var toolSystemInfo by remember { mutableStateOf(prefs.toolSystemInfo) }
+    var toolWeather by remember { mutableStateOf(prefs.toolWeather) }
+    var toolLocation by remember { mutableStateOf(prefs.toolLocation) }
+    var toolAppLauncher by remember { mutableStateOf(prefs.toolAppLauncher) }
+    var toolDrivingMode by remember { mutableStateOf(prefs.toolDrivingMode) }
+
+    // Driving Mode states
+    var isDrivingModeActive by remember { mutableStateOf(prefs.isDrivingModeActive) }
+    var drivingModeAutoReply by remember { mutableStateOf(prefs.drivingModeAutoReply) }
+    var drivingModeCustomMsg by remember { mutableStateOf(prefs.drivingModeCustomMessage) }
+    var drivingModeMsgSaved by remember { mutableStateOf(false) }
+    var drivingMissedCallsJson by remember { mutableStateOf(prefs.drivingModeMissedCalls) }
+
+    // WhatsApp Away Auto-Reply states
+    var whatsAppAwayAutoReply by remember { mutableStateOf(prefs.whatsAppAwayAutoReply) }
+    var whatsAppAwayCustomMsg by remember { mutableStateOf(prefs.whatsAppAwayCustomMessage) }
+    var whatsAppAwayMsgSaved by remember { mutableStateOf(false) }
+
+    var toolsExpanded by remember { mutableStateOf(false) }
+
+    // Favorites & Emergency state
+    var favoriteContacts by remember { mutableStateOf(prefs.getFavoriteContacts()) }
+    var emergencyContacts by remember { mutableStateOf(prefs.getEmergencyContacts()) }
+
+    // Find My Device state
+    var findMyDeviceEnabled by remember { mutableStateOf(prefs.findMyDeviceEnabled) }
+    var findMyDeviceCustomPhrase by remember { mutableStateOf(prefs.findMyDeviceCustomPhrase) }
+    var findMyDevicePhraseSaved by remember { mutableStateOf(false) }
+
+    // Language Dialog state
+    var showLanguageDialog by remember { mutableStateOf(false) }
+
+    // Custom Wake Words & Proactive Idle Chat states
+    var isProactiveIdleChatEnabled by remember { mutableStateOf(prefs.isProactiveIdleChatEnabled) }
+    var customWakeWords by remember { mutableStateOf(prefs.getCustomWakeWords()) }
+    var showTrainingDialog by remember { mutableStateOf(false) }
+    var newWakeWordText by remember { mutableStateOf("") }
+
+    // Emergency Contact picker launcher
+    val emergencyContactPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            result.data?.data?.let { uri ->
+                try {
+                    val cursor = context.contentResolver.query(uri, null, null, null, null)
+                    cursor?.use {
+                        if (it.moveToFirst()) {
+                            val nameIdx = it.getColumnIndex(ContactsContract.Contacts.DISPLAY_NAME)
+                            val idIdx = it.getColumnIndex(ContactsContract.Contacts._ID)
+                            val name = if (nameIdx >= 0) it.getString(nameIdx) else ""
+                            val contactId = if (idIdx >= 0) it.getString(idIdx) else ""
+
+                            val phoneCursor = context.contentResolver.query(
+                                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                                null,
+                                "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ?",
+                                arrayOf(contactId),
+                                null
+                            )
+
+                            phoneCursor?.use { pc ->
+                                if (pc.moveToFirst()) {
+                                    val numberIdx = pc.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                                    val number = if (numberIdx >= 0) pc.getString(numberIdx) else ""
+
+                                    if (name.isNotBlank() && number.isNotBlank()) {
+                                        val contact = AppPreferences.FavoriteContact(name, number, "Emergency")
+                                        prefs.addEmergencyContact(contact)
+                                        emergencyContacts = prefs.getEmergencyContacts()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.e("SettingsScreen", "Emergency Contact picker error: ${e.message}")
+                }
+            }
+        }
+    }
+
+    // Contact picker launcher
+    val contactPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            result.data?.data?.let { uri ->
+                try {
+                    val cursor = context.contentResolver.query(
+                        uri,
+                        null, null, null, null
+                    )
+                    cursor?.use {
+                        if (it.moveToFirst()) {
+                            val nameIdx = it.getColumnIndex(ContactsContract.Contacts.DISPLAY_NAME)
+                            val idIdx = it.getColumnIndex(ContactsContract.Contacts._ID)
+                            val name = if (nameIdx >= 0) it.getString(nameIdx) else ""
+                            val contactId = if (idIdx >= 0) it.getString(idIdx) else ""
+
+                            val phoneCursor = context.contentResolver.query(
+                                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                                null,
+                                "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ?",
+                                arrayOf(contactId),
+                                null
+                            )
+
+                            phoneCursor?.use { pc ->
+                                if (pc.moveToFirst()) {
+                                    val numberIdx = pc.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                                    val typeIdx = pc.getColumnIndex(ContactsContract.CommonDataKinds.Phone.TYPE)
+                                    val number = if (numberIdx >= 0) pc.getString(numberIdx) else ""
+                                    val type = if (typeIdx >= 0) pc.getInt(typeIdx) else 0
+
+                                    val label = when (type) {
+                                        ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE -> "Mobile"
+                                        ContactsContract.CommonDataKinds.Phone.TYPE_HOME -> "Home"
+                                        ContactsContract.CommonDataKinds.Phone.TYPE_WORK -> "Work"
+                                        else -> ""
+                                    }
+
+                                    if (name.isNotBlank() && number.isNotBlank()) {
+                                        val fav = AppPreferences.FavoriteContact(name, number, label)
+                                        prefs.addFavoriteContact(fav)
+                                        favoriteContacts = prefs.getFavoriteContacts()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.e("SettingsScreen", "Contact picker error: ${e.message}")
+                }
+            }
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        if (showTrainingDialog) {
+            WakeWordTrainingDialog(
+                onDismiss = { showTrainingDialog = false },
+                onCompleted = {
+                    customWakeWords = prefs.getCustomWakeWords()
+                    showTrainingDialog = false
+                }
+            )
+        }
+
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // HEADER
+            item {
+                FadeSlideIn(0) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(top = 24.dp, bottom = 28.dp)
+                    ) {
+                        Text(
+                            "SETTINGS",
+                            fontSize = 10.sp,
+                            color = W20,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 2.sp
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Customize Vash",
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = W100,
+                            letterSpacing = (-0.8).sp
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Personalize your AI assistant experience",
+                            fontSize = 12.sp,
+                            color = W25
+                        )
+                    }
+                }
+            }
+
+            // PERMANENT GOOGLE GEMINI API KEY SETUP CARD (TOP OF SETTINGS)
+            item {
+                GeminiKeySetupSectionCard(
+                    apiKey = apiKey,
+                    onApiKeyChange = { apiKey = it; apiSaved = false },
+                    showKey = showKey,
+                    onToggleShowKey = { showKey = !showKey },
+                    apiSaved = apiSaved,
+                    hasSavedKey = prefs.googleApiKey.isNotBlank(),
+                    isHighlighted = highlightGeminiSetup && prefs.googleApiKey.isBlank(),
+                    onWatchYouTube = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(AppConfig.GEMINI_KEY_TUTORIAL_YOUTUBE_URL))
+                            )
+                        }
+                    },
+                    onOpenAiStudio = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(AppConfig.GOOGLE_AI_STUDIO_URL))
+                            )
+                        }
+                    },
+                    onSaveKey = {
+                        if (apiKey.isNotBlank()) {
+                            prefs.googleApiKey = apiKey.trim()
+                            apiKey = prefs.googleApiKey
+                            apiSaved = true
+                            onGeminiKeySaved()
+                        }
+                    }
+                )
+            }
+
+            // ACCOUNT & SUBSCRIPTION CARD
+            item {
+                val colors = LocalAppColors.current
+                val accent = colors.glowColor
+                val green = Color(0xFF10B981)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.cardBg, RoundedCornerShape(20.dp))
+                        .border(1.dp, colors.cardBorder, RoundedCornerShape(20.dp))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = prefs.accountName.ifBlank { prefs.userName.ifBlank { "Vash AI User" } },
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.textDark
+                            )
+                            if (prefs.userEmail.isNotBlank()) {
+                                Text(
+                                    text = prefs.userEmail,
+                                    fontSize = 12.sp,
+                                    color = colors.textMuted
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .background(
+                                    (if (isSubscribed) green else accent).copy(alpha = 0.14f),
+                                    RoundedCornerShape(20.dp)
+                                )
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = if (isSubscribed) "PRO • 1 Year" else "Free Plan",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isSubscribed) green else accent
+                            )
+                        }
+                    }
+
+                    if (!isSubscribed) {
+                        Button(
+                            onClick = onOpenSubscription,
+                            modifier = Modifier.fillMaxWidth().height(42.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = accent)
+                        ) {
+                            Text(
+                                text = "Unlock Max Full Power",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.onAccent
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            AuthManager.signOut(context)
+                            onLoggedOut()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Logout", fontSize = 12.sp, color = colors.textDark)
+                    }
+                }
+            }
+
+            // SECTION 1: Profile & Language
+            item {
+                val isExpanded = expandedSection == 0
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AccordionHeader(
+                        title = "Profile & Language",
+                        subtitle = "Manage your name and assistant language",
+                        icon = Icons.Outlined.Person,
+                        accentColor = HeroBlue,
+                        isExpanded = isExpanded,
+                        onClick = { expandedSection = if (isExpanded) null else 0 }
+                    )
+                    
+                    AnimatedVisibility(
+                        visible = isExpanded,
+                        enter = fadeIn(tween(300)) + expandVertically(tween(300)),
+                        exit = fadeOut(tween(250)) + shrinkVertically(tween(250))
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        ) {
+                            // Nickname Card
+                            SettingsCard(accentColor = HeroBlue) {
+                                CardHeader(
+                                    label = "Your Nickname",
+                                    subtitle = "Vash will address you by this nickname instead of Boss",
+                                    accentColor = HeroBlue
+                                )
+                                GlassTextField(
+                                    value = userName,
+                                    onValueChange = { userName = it; nameSaved = false },
+                                    placeholder = "e.g. Ankit, Boss, Bhai, Sir"
+                                )
+                                SaveButton(
+                                    saved = nameSaved,
+                                    label = "Save Nickname",
+                                    savedLabel = "✓  Nickname Saved",
+                                    onClick = {
+                                        prefs.userName = userName.trim()
+                                        nameSaved = true
+                                    }
+                                )
+                            }
+                            
+                            // Language Card
+                            SettingsCard(accentColor = HeroCyan) {
+                                CardHeader(
+                                    label = "Assistant Language",
+                                    subtitle = "Vash will respond in this language for prompts, tools, and notifications",
+                                    accentColor = HeroCyan
+                                )
+                                val currentLangObj = INDIAN_LANGUAGES.find { it.name.equals(selectedLanguage, ignoreCase = true) }
+                                    ?: LanguageInfo(selectedLanguage, selectedLanguage, "Custom Language")
+                                
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(W04, RoundedCornerShape(14.dp))
+                                        .border(0.5.dp, W08, RoundedCornerShape(14.dp))
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable(remember { MutableInteractionSource() }, null) {
+                                            showLanguageDialog = true
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .size(32.dp)
+                                                    .background(HeroCyan.copy(.10f), CircleShape)
+                                                    .border(0.5.dp, HeroCyan.copy(.20f), CircleShape)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Language,
+                                                    contentDescription = null,
+                                                    tint = HeroCyan,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                            Column {
+                                                Text(
+                                                    text = "${currentLangObj.name} (${currentLangObj.nativeName})",
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = W100
+                                                )
+                                                Text(
+                                                    text = currentLangObj.region,
+                                                    fontSize = 10.sp,
+                                                    color = W25
+                                                )
+                                            }
+                                        }
+                                        Text("Change ❯", fontSize = 11.sp, color = HeroCyan.copy(.85f), fontWeight = FontWeight.Medium)
+                                    }
+                                }
+                            }
+
+                            SaveButton(
+                                saved = languageSaved,
+                                label = "Save Language",
+                                savedLabel = "✓  Language Saved",
+                                onClick = {
+                                    prefs.language = selectedLanguage
+                                    languageSaved = true
+                                    onLanguageChanged(selectedLanguage)
+                                }
+                            )
+
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .background(HeroCyan.copy(.05f), RoundedCornerShape(12.dp))
+                                    .border(0.5.dp, HeroCyan.copy(.12f), RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                            ) {
+                                Text(
+                                    "🌐 Vash ki saari responses is language mein hongi — system prompts, tool messages, notifications, call announcements, sab kuch!",
+                                    fontSize = 11.sp,
+                                    color = HeroCyan.copy(.65f),
+                                    lineHeight = 18.sp
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(4.dp))
+                    }
+                }
+            }
+
+            // SECTION: Voice & Wake Word (Wake Word Training & Proactive Interaction)
+            item {
+                val isExpanded = expandedSection == 10
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AccordionHeader(
+                        title = "Voice & Wake Word",
+                        subtitle = "Calibrate 'Vash' wake word & proactive check-in",
+                        icon = Icons.Outlined.Mic,
+                        accentColor = HeroPurple,
+                        isExpanded = isExpanded,
+                        onClick = { expandedSection = if (isExpanded) null else 10 }
+                    )
+
+                    AnimatedVisibility(
+                        visible = isExpanded,
+                        enter = fadeIn(tween(300)) + expandVertically(tween(300)),
+                        exit = fadeOut(tween(250)) + shrinkVertically(tween(250))
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        ) {
+                            // Trained Wake Words Card
+                            SettingsCard(accentColor = HeroPurple) {
+                                CardHeader(
+                                    label = "Trained Wake Words",
+                                    subtitle = "Vash in shabdon ko sunte hi turant activate ho jayega",
+                                    accentColor = HeroPurple
+                                )
+
+                                // Wake words chips
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    customWakeWords.forEach { word ->
+                                        Box(
+                                            modifier = Modifier
+                                                .background(HeroPurple.copy(alpha = 0.15f), RoundedCornerShape(10.dp))
+                                                .border(1.dp, HeroPurple.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                        ) {
+                                            Text(
+                                                text = "✓ $word",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = W100
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Spacer(Modifier.height(8.dp))
+
+                                // Re-train button
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(HeroPurple.copy(alpha = 0.18f), RoundedCornerShape(14.dp))
+                                        .border(1.dp, HeroPurple.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { showTrainingDialog = true }
+                                        .padding(vertical = 12.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Mic,
+                                            contentDescription = null,
+                                            tint = HeroPurple,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = "Re-Train Voice (Say 'Vash' 3 Times)",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = HeroPurple
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Proactive Idle Check-in Card (Swiggy-style)
+                            SettingsCard(accentColor = HeroCyan) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                        Text(
+                                            text = "Proactive Idle Check-in",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = W100
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = "Agar Vash on hai aur 5 min tak koi baat nahi hui, toh Vash sirf ek catchy notification bhejkar aapko yaad dilayega (kuch bolega nahi).",
+                                            fontSize = 12.sp,
+                                            color = W25,
+                                            lineHeight = 16.sp
+                                        )
+                                    }
+                                    NeumorphicSwitch(
+                                        checked = isProactiveIdleChatEnabled,
+                                        onCheckedChange = { checked ->
+                                            isProactiveIdleChatEnabled = checked
+                                            prefs.isProactiveIdleChatEnabled = checked
+                                        }
+                                    )
+                                }
+
+                                Spacer(Modifier.height(8.dp))
+
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .background(HeroCyan.copy(.06f), RoundedCornerShape(12.dp))
+                                        .border(0.5.dp, HeroCyan.copy(.18f), RoundedCornerShape(12.dp))
+                                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                                ) {
+                                    Text(
+                                        "🔔 Jaise Swiggy khane ki yaad dilata hai, waise hi Vash 5 min shaanti rehne par sirf catchy notification bhejega bina aawaaz ke!",
+                                        fontSize = 11.5.sp,
+                                        color = HeroCyan.copy(.85f),
+                                        lineHeight = 17.sp
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(4.dp))
+                    }
+                }
+            }
+
+            // SECTION 2: SOS & Contacts
+            item {
+                val isExpanded = expandedSection == 1
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AccordionHeader(
+                        title = "SOS & Contacts",
+                        subtitle = "Configure emergency contacts and priority list",
+                        icon = Icons.Outlined.Phone,
+                        accentColor = HeroYellow,
+                        isExpanded = isExpanded,
+                        onClick = { expandedSection = if (isExpanded) null else 1 }
+                    )
+                    
+                    AnimatedVisibility(
+                        visible = isExpanded,
+                        enter = fadeIn(tween(300)) + expandVertically(tween(300)),
+                        exit = fadeOut(tween(250)) + shrinkVertically(tween(250))
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        ) {
+                            // Priority Contacts Card
+                            SettingsCard(accentColor = HeroYellow) {
+                                CardHeader(
+                                    label = "Priority Contacts",
+                                    subtitle = "Prioritize contacts when matching duplicate names",
+                                    accentColor = HeroYellow
+                                )
+                                if (favoriteContacts.isNotEmpty()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        favoriteContacts.forEach { fav ->
+                                            FavoriteContactRow(
+                                                contact = fav,
+                                                onRemove = {
+                                                    prefs.removeFavoriteContact(fav.number)
+                                                    favoriteContacts = prefs.getFavoriteContacts()
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(HeroYellow.copy(.12f), RoundedCornerShape(12.dp))
+                                        .border(0.5.dp, HeroYellow.copy(.30f), RoundedCornerShape(12.dp))
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable(remember { MutableInteractionSource() }, null) {
+                                            val intent = Intent(Intent.ACTION_PICK).apply {
+                                                type = ContactsContract.Contacts.CONTENT_TYPE
+                                            }
+                                            contactPickerLauncher.launch(intent)
+                                        }
+                                        .padding(vertical = 10.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Star,
+                                            contentDescription = null,
+                                            tint = HeroYellow.copy(.90f),
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            "Add Favorite Contact",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = HeroYellow.copy(.90f)
+                                        )
+                                    }
+                                }
+                            }
+                            
+                            // Emergency Contacts Card
+                            SettingsCard(accentColor = Color(0xFFEF4444)) {
+                                CardHeader(
+                                    label = "Emergency Contacts",
+                                    subtitle = "SMS alerts containing your location will be sent to these contacts",
+                                    accentColor = Color(0xFFEF4444)
+                                )
+                                if (emergencyContacts.isNotEmpty()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        emergencyContacts.forEach { contact ->
+                                            EmergencyContactRow(
+                                                contact = contact,
+                                                onRemove = {
+                                                    prefs.removeEmergencyContact(contact.number)
+                                                    emergencyContacts = prefs.getEmergencyContacts()
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(Color(0xFFEF4444).copy(.12f), RoundedCornerShape(12.dp))
+                                        .border(0.5.dp, Color(0xFFEF4444).copy(.30f), RoundedCornerShape(12.dp))
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable(remember { MutableInteractionSource() }, null) {
+                                            val intent = Intent(Intent.ACTION_PICK).apply {
+                                                type = ContactsContract.Contacts.CONTENT_TYPE
+                                            }
+                                            emergencyContactPickerLauncher.launch(intent)
+                                        }
+                                        .padding(vertical = 10.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Phone,
+                                            contentDescription = null,
+                                            tint = Color(0xFFEF4444).copy(.90f),
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            "Add Emergency Contact",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFFEF4444).copy(.90f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // SECTION: Find My Device
+            item {
+                val isExpanded = expandedSection == 5
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AccordionHeader(
+                        title = "Find My Device",
+                        subtitle = "Emergency SMS: Live GPS location, battery % & auto speaker call",
+                        icon = Icons.Outlined.LocationOn,
+                        accentColor = HeroGreen,
+                        isExpanded = isExpanded,
+                        onClick = { expandedSection = if (isExpanded) null else 5 }
+                    )
+
+                    AnimatedVisibility(
+                        visible = isExpanded,
+                        enter = fadeIn(tween(300)) + expandVertically(tween(300)),
+                        exit = fadeOut(tween(250)) + shrinkVertically(tween(250))
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        ) {
+                            SettingsCard(accentColor = HeroGreen) {
+                                CardHeader(
+                                    label = "Find My Device Service",
+                                    subtitle = "Trigger location & auto speaker callback via incoming message",
+                                    accentColor = HeroGreen
+                                )
+
+                                // Master On/Off Switch Row
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .neumorphicCard(12)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.LocationOn,
+                                                contentDescription = null,
+                                                tint = if (findMyDeviceEnabled) HeroGreen else W100,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        Column {
+                                            Text(
+                                                if (findMyDeviceEnabled) "Find My Device Enabled" else "Find My Device Off",
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (findMyDeviceEnabled) HeroGreen else W100
+                                            )
+                                            Text(
+                                                if (findMyDeviceEnabled) "Listening for emergency trigger messages" else "Emergency triggers are inactive",
+                                                fontSize = 11.sp,
+                                                color = W25
+                                            )
+                                        }
+                                    }
+                                    NeumorphicSwitch(
+                                        checked = findMyDeviceEnabled,
+                                        onCheckedChange = { active ->
+                                            findMyDeviceEnabled = active
+                                            prefs.findMyDeviceEnabled = active
+                                        }
+                                    )
+                                }
+
+                                Spacer(Modifier.height(4.dp))
+                                Box(Modifier.fillMaxWidth().height(0.5.dp).background(W10))
+                                Spacer(Modifier.height(4.dp))
+
+                                // Explanation: "Kaise Kaam Karta Hai"
+                                CardHeader(
+                                    label = "Kaise Kaam Karta Hai",
+                                    subtitle = "Fast direct on-device response without Gemini AI delay",
+                                    accentColor = HeroCyan
+                                )
+
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .background(HeroCyan.copy(.06f), RoundedCornerShape(14.dp))
+                                        .border(0.5.dp, HeroCyan.copy(.18f), RoundedCornerShape(14.dp))
+                                        .padding(14.dp)
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            "📲 1. Trigger Message\nKoi bhi is phone par SMS ya message me 'help max', 'max help' ya aapka custom keyword bhejta hai.",
+                                            fontSize = 11.5.sp,
+                                            color = W100.copy(alpha = 0.9f),
+                                            lineHeight = 17.sp
+                                        )
+                                        Text(
+                                            "📍 2. Live GPS & Battery SMS\nPhone turant current battery % aur live location link (Google Maps + Area address) sender ko SMS dwara bhej deta hai.",
+                                            fontSize = 11.5.sp,
+                                            color = W100.copy(alpha = 0.9f),
+                                            lineHeight = 17.sp
+                                        )
+                                        Text(
+                                            "📞 3. Automatic Loudspeaker Call\nSMS send hote hi sender ke number par loudspeaker par automatic call connect kar deta hai.",
+                                            fontSize = 11.5.sp,
+                                            color = W100.copy(alpha = 0.9f),
+                                            lineHeight = 17.sp
+                                        )
+                                        Text(
+                                            "🔒 4. Screen Off & Locked Ready\nYeh feature phone locked hone ya screen off hone par bhi direct hardware level par turant execute hota hai.",
+                                            fontSize = 11.5.sp,
+                                            color = HeroGreen,
+                                            fontWeight = FontWeight.Medium,
+                                            lineHeight = 17.sp
+                                        )
+                                    }
+                                }
+
+                                Spacer(Modifier.height(4.dp))
+                                Box(Modifier.fillMaxWidth().height(0.5.dp).background(W10))
+                                Spacer(Modifier.height(4.dp))
+
+                                // Trigger Keywords Card Section
+                                CardHeader(
+                                    label = "Trigger Keywords",
+                                    subtitle = "Permanent fixed commands and optional custom secret keyword",
+                                    accentColor = HeroPurple
+                                )
+
+                                Text(
+                                    "Permanent Built-in Triggers (Always Active):",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = W25
+                                )
+
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .background(HeroPurple.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
+                                            .border(0.5.dp, HeroPurple.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            "help max  🔒 (Fixed)",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = HeroPurple
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .background(HeroPurple.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
+                                            .border(0.5.dp, HeroPurple.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            "max help  🔒 (Fixed)",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = HeroPurple
+                                        )
+                                    }
+                                }
+
+                                Spacer(Modifier.height(2.dp))
+
+                                Text(
+                                    "Custom Trigger Keyword (Optional):",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = W25
+                                )
+
+                                GlassTextField(
+                                    value = findMyDeviceCustomPhrase,
+                                    onValueChange = {
+                                        findMyDeviceCustomPhrase = it
+                                        findMyDevicePhraseSaved = false
+                                    },
+                                    placeholder = "e.g. find my phone, lost device, emergency alert"
+                                )
+
+                                SaveButton(
+                                    saved = findMyDevicePhraseSaved,
+                                    label = "Save Custom Keyword",
+                                    savedLabel = "✓  Custom Keyword Saved",
+                                    onClick = {
+                                        prefs.findMyDeviceCustomPhrase = findMyDeviceCustomPhrase.trim()
+                                        findMyDevicePhraseSaved = true
+                                    }
+                                )
+
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .background(HeroPurple.copy(.05f), RoundedCornerShape(10.dp))
+                                        .border(0.5.dp, HeroPurple.copy(.15f), RoundedCornerShape(10.dp))
+                                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        "💡 'help max' aur 'max help' hamesha active rahenge. Agar aap apna secret keyword set karte hain, toh phone dono par respond karega.",
+                                        fontSize = 10.5.sp,
+                                        color = HeroPurple.copy(.8f),
+                                        lineHeight = 15.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // SECTION 3: Tools & Behavior
+            item {
+                val isExpanded = expandedSection == 2
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AccordionHeader(
+                        title = "Tools & Behavior",
+                        subtitle = "Incoming calls, active timeouts, and tool permissions",
+                        icon = Icons.Outlined.Settings,
+                        accentColor = HeroGreen,
+                        isExpanded = isExpanded,
+                        onClick = { expandedSection = if (isExpanded) null else 2 }
+                    )
+                    
+                    AnimatedVisibility(
+                        visible = isExpanded,
+                        enter = fadeIn(tween(300)) + expandVertically(tween(300)),
+                        exit = fadeOut(tween(250)) + shrinkVertically(tween(250))
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        ) {
+                            // Call & Timeout Card
+                            SettingsCard(accentColor = HeroGreen) {
+                                CardHeader(
+                                    label = "Incoming Call Control",
+                                    subtitle = "Choose how Vash responds to incoming calls",
+                                    accentColor = HeroGreen
+                                )
+                                CallControlToggleRow(
+                                    checked = callControl,
+                                    onToggle = {
+                                        callControl = it
+                                        prefs.callControlEnabled = it
+                                    }
+                                )
+                                
+                                Spacer(Modifier.height(4.dp))
+                                Box(Modifier.fillMaxWidth().height(0.5.dp).background(W10))
+                                Spacer(Modifier.height(4.dp))
+                                
+                                CardHeader(
+                                    label = "Active Timeout",
+                                    subtitle = "Timeout duration for active voice listening",
+                                    accentColor = HeroPurple
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "Active Duration",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = W100.copy(.7f)
+                                    )
+                                    Text(
+                                        "$maxActiveTimeout seconds",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = HeroPurple
+                                    )
+                                }
+                                Slider(
+                                    value = maxActiveTimeout.toFloat(),
+                                    onValueChange = {
+                                        maxActiveTimeout = it.toInt()
+                                        timeoutSaved = false
+                                    },
+                                    valueRange = 10f..60f,
+                                    steps = 50,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = W100,
+                                        activeTrackColor = HeroPurple,
+                                        inactiveTrackColor = W10,
+                                        activeTickColor = Color.Transparent,
+                                        inactiveTickColor = Color.Transparent
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                SaveButton(
+                                    saved = timeoutSaved,
+                                    label = "Save Timeout",
+                                    savedLabel = "✓  Timeout Saved",
+                                    onClick = {
+                                        prefs.maxActiveTimeout = maxActiveTimeout
+                                        timeoutSaved = true
+                                    }
+                                )
+                            }
+
+                            // Smart Driving Mode Card
+                            SettingsCard(accentColor = HeroOrange) {
+                                CardHeader(
+                                    label = "Smart Driving Mode",
+                                    subtitle = "Auto-reject incoming calls and auto-reply via SMS while driving",
+                                    accentColor = HeroOrange
+                                )
+
+                                // Driving Mode Master Toggle
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .neumorphicCard(12)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.DirectionsCar,
+                                                contentDescription = null,
+                                                tint = if (isDrivingModeActive) HeroOrange else W100,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        Column {
+                                            Text(
+                                                if (isDrivingModeActive) "Driving Mode Active" else "Driving Mode Off",
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (isDrivingModeActive) HeroOrange else W100
+                                            )
+                                            Text(
+                                                if (isDrivingModeActive) "Calls auto-rejected, SMS reply enabled" else "Hands-free call silencing during drives",
+                                                fontSize = 11.sp,
+                                                color = W25
+                                            )
+                                        }
+                                    }
+                                    NeumorphicSwitch(
+                                        checked = isDrivingModeActive,
+                                        onCheckedChange = { active ->
+                                            isDrivingModeActive = active
+                                            prefs.isDrivingModeActive = active
+                                            if (active) {
+                                                prefs.drivingModeMissedCalls = "[]"
+                                                drivingMissedCallsJson = "[]"
+                                            }
+                                        }
+                                    )
+                                }
+
+                                Spacer(Modifier.height(4.dp))
+                                Box(Modifier.fillMaxWidth().height(0.5.dp).background(W10))
+                                Spacer(Modifier.height(4.dp))
+
+                                // Auto SMS Reply Toggle
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .background(W04, RoundedCornerShape(10.dp))
+                                                .border(0.5.dp, Color(0x33000000), RoundedCornerShape(10.dp))
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Sms,
+                                                contentDescription = null,
+                                                tint = W100,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                        Column {
+                                            Text("SMS Auto-Reply", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = W100)
+                                            Text("Send SMS informing callers you are driving", fontSize = 10.5.sp, color = W25)
+                                        }
+                                    }
+                                    NeumorphicSwitch(
+                                        checked = drivingModeAutoReply,
+                                        onCheckedChange = {
+                                            drivingModeAutoReply = it
+                                            prefs.drivingModeAutoReply = it
+                                        }
+                                    )
+                                }
+
+                                if (drivingModeAutoReply) {
+                                    Spacer(Modifier.height(4.dp))
+                                    CardHeader(
+                                        label = "Custom Auto-Reply Text",
+                                        subtitle = "Leave blank for smart default emergency reply",
+                                        accentColor = HeroOrange
+                                    )
+                                    GlassTextField(
+                                        value = drivingModeCustomMsg,
+                                        onValueChange = {
+                                            drivingModeCustomMsg = it
+                                            drivingModeMsgSaved = false
+                                        },
+                                        placeholder = "e.g. Boss is driving right now please wait"
+                                    )
+                                    SaveButton(
+                                        saved = drivingModeMsgSaved,
+                                        label = "Save Auto-Reply Message",
+                                        savedLabel = "✓ Message Saved",
+                                        onClick = {
+                                            prefs.drivingModeCustomMessage = drivingModeCustomMsg.trim()
+                                            drivingModeMsgSaved = true
+                                        }
+                                    )
+                                }
+
+                                // Missed calls log during driving
+                                val missedCallsList = remember(drivingMissedCallsJson, isDrivingModeActive) {
+                                    try {
+                                        val json = org.json.JSONArray(prefs.drivingModeMissedCalls)
+                                        val list = mutableListOf<Triple<String, String, Int>>()
+                                        for (i in 0 until json.length()) {
+                                            val obj = json.getJSONObject(i)
+                                            val name = obj.optString("name", "Unknown")
+                                            val num = obj.optString("number", "")
+                                            val count = obj.optInt("count", 1)
+                                            list.add(Triple(name, num, count))
+                                        }
+                                        list
+                                    } catch (e: Exception) {
+                                        emptyList<Triple<String, String, Int>>()
+                                    }
+                                }
+
+                                if (missedCallsList.isNotEmpty()) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Box(Modifier.fillMaxWidth().height(0.5.dp).background(W10))
+                                    Spacer(Modifier.height(4.dp))
+
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            "Missed Calls During Driving (${missedCallsList.size})",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = HeroOrange
+                                        )
+                                        Text(
+                                            "Clear Log",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFFEF4444),
+                                            modifier = Modifier
+                                                .clickable {
+                                                    prefs.drivingModeMissedCalls = "[]"
+                                                    drivingMissedCallsJson = "[]"
+                                                }
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        missedCallsList.forEach { (name, num, count) ->
+                                            Row(
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .background(W04, RoundedCornerShape(10.dp))
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column {
+                                                    Text(name, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = W100)
+                                                    if (num.isNotBlank() && num != name) {
+                                                        Text(num, fontSize = 10.sp, color = W25)
+                                                    }
+                                                }
+                                                Text(
+                                                    "$count call${if (count > 1) "s" else ""}",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = HeroOrange
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // WhatsApp Away Auto-Reply Card
+                            SettingsCard(accentColor = HeroGreen) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .neumorphicCard(12)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Chat,
+                                                contentDescription = null,
+                                                tint = if (whatsAppAwayAutoReply) HeroGreen else W100,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        Column {
+                                            Text(
+                                                if (whatsAppAwayAutoReply) "WhatsApp Away Reply Active" else "WhatsApp Away Reply Off",
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (whatsAppAwayAutoReply) HeroGreen else W100
+                                            )
+                                            Text(
+                                                if (whatsAppAwayAutoReply) "Auto-replies when phone is locked or screen off" else "Reply automatically when you aren't using your phone",
+                                                fontSize = 11.sp,
+                                                color = W25
+                                            )
+                                        }
+                                    }
+                                    NeumorphicSwitch(
+                                        checked = whatsAppAwayAutoReply,
+                                        onCheckedChange = { enabled ->
+                                            whatsAppAwayAutoReply = enabled
+                                            prefs.whatsAppAwayAutoReply = enabled
+                                        }
+                                    )
+                                }
+
+                                if (whatsAppAwayAutoReply) {
+                                    Spacer(Modifier.height(4.dp))
+                                    CardHeader(
+                                        label = "Custom Away Reply Text",
+                                        subtitle = "Leave blank for default: \"${prefs.callName} abhi phone nahi use kar rahe hain, main yeh message unko bata dunga.\"",
+                                        accentColor = HeroGreen
+                                    )
+                                    GlassTextField(
+                                        value = whatsAppAwayCustomMsg,
+                                        onValueChange = {
+                                            whatsAppAwayCustomMsg = it
+                                            whatsAppAwayMsgSaved = false
+                                        },
+                                        placeholder = "e.g. ${prefs.callName} abhi phone nahi use kar rahe hain..."
+                                    )
+                                    SaveButton(
+                                        saved = whatsAppAwayMsgSaved,
+                                        label = "Save Away Reply",
+                                        savedLabel = "✓ Message Saved",
+                                        onClick = {
+                                            prefs.whatsAppAwayCustomMessage = whatsAppAwayCustomMsg.trim()
+                                            whatsAppAwayMsgSaved = true
+                                        }
+                                    )
+                                }
+                            }
+                            
+                            // Tool Permissions Card
+                            SettingsCard(accentColor = HeroOrange) {
+                                CardHeader(
+                                    label = "Control Tools",
+                                    subtitle = "Enable or disable assistant capabilities",
+                                    accentColor = HeroOrange
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    ToolToggleRow(Icons.Outlined.DirectionsCar, "Driving Mode", "Auto-reject calls & SMS reply", toolDrivingMode, { toolDrivingMode = it; prefs.toolDrivingMode = it }, HeroOrange)
+                                    ToolToggleRow(Icons.Outlined.Phone, "Call Announce", "Incoming calls notification", toolCallAnnounce, { toolCallAnnounce = it; prefs.toolCallAnnounce = it }, HeroGreen)
+                                    ToolToggleRow(Icons.Outlined.Notifications, "Notifications", "App notifications reader", toolNotifications, { toolNotifications = it; prefs.toolNotifications = it }, HeroPink)
+                                    ToolToggleRow(Icons.Outlined.CameraAlt, "Camera", "Camera & photo control", toolCamera, { toolCamera = it; prefs.toolCamera = it }, HeroBlue)
+                                    ToolToggleRow(Icons.Outlined.Lightbulb, "Flashlight", "Torch control", toolFlashlight, { toolFlashlight = it; prefs.toolFlashlight = it }, HeroPurple)
+                                    ToolToggleRow(Icons.Outlined.Chat, "WhatsApp", "WhatsApp messages", toolWhatsApp, { toolWhatsApp = it; prefs.toolWhatsApp = it }, HeroGreen)
+                                    ToolToggleRow(Icons.Outlined.Sms, "SMS", "Send text messages", toolSMS, { toolSMS = it; prefs.toolSMS = it }, HeroBlue)
+                                    ToolToggleRow(Icons.Outlined.Map, "Maps", "Navigation & places", toolMaps, { toolMaps = it; prefs.toolMaps = it }, HeroPink)
+                                    ToolToggleRow(Icons.Outlined.PlayArrow, "YouTube", "Video search & play", toolYouTube, { toolYouTube = it; prefs.toolYouTube = it }, Color(0xFFFF0000))
+                                    ToolToggleRow(Icons.Outlined.VolumeUp, "Volume Control", "Audio adjust control", toolVolumeControl, { toolVolumeControl = it; prefs.toolVolumeControl = it }, HeroOrange)
+                                    ToolToggleRow(Icons.Outlined.WbSunny, "Brightness", "Screen brightness", toolBrightnessControl, { toolBrightnessControl = it; prefs.toolBrightnessControl = it }, HeroPurple)
+                                    ToolToggleRow(Icons.Outlined.Wifi, "Network Toggles", "WiFi/Bluetooth controls", toolNetworkToggles, { toolNetworkToggles = it; prefs.toolNetworkToggles = it }, HeroBlue)
+                                    ToolToggleRow(Icons.Outlined.AccessTime, "Reminders", "Time-based alarms", toolReminders, { toolReminders = it; prefs.toolReminders = it }, HeroGreen)
+                                    ToolToggleRow(Icons.Outlined.MusicNote, "Spotify", "Music playback controls", toolSpotify, { toolSpotify = it; prefs.toolSpotify = it }, Color(0xFF1DB954))
+                                    ToolToggleRow(Icons.Outlined.Phone, "Phone Calls", "Make phone calls", toolPhoneCalls, { toolPhoneCalls = it; prefs.toolPhoneCalls = it }, HeroPink)
+                                    ToolToggleRow(Icons.Outlined.Info, "System Info", "Device stats info", toolSystemInfo, { toolSystemInfo = it; prefs.toolSystemInfo = it }, HeroPurple)
+                                    ToolToggleRow(Icons.Outlined.WbSunny, "Weather", "Current weather stats", toolWeather, { toolWeather = it; prefs.toolWeather = it }, HeroBlue)
+                                    ToolToggleRow(Icons.Outlined.Map, "Location", "GPS location query", toolLocation, { toolLocation = it; prefs.toolLocation = it }, HeroOrange)
+                                    ToolToggleRow(Icons.Outlined.Person, "App Launcher", "Launch installed apps", toolAppLauncher, { toolAppLauncher = it; prefs.toolAppLauncher = it }, HeroGreen)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // SECTION 4: Screen Awareness
+            item {
+                val isExpanded = expandedSection == 4
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AccordionHeader(
+                        title = "Screen Awareness",
+                        subtitle = "Continuous visual context and real-time monitoring",
+                        icon = Icons.Outlined.Visibility,
+                        accentColor = HeroGreen,
+                        isExpanded = isExpanded,
+                        onClick = { expandedSection = if (isExpanded) null else 4 }
+                    )
+
+                    AnimatedVisibility(
+                        visible = isExpanded,
+                        enter = fadeIn(tween(300)) + expandVertically(tween(300)),
+                        exit = fadeOut(tween(250)) + shrinkVertically(tween(250))
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        ) {
+                            // Screen Awareness Config Card
+                            SettingsCard(accentColor = HeroGreen) {
+                                CardHeader(
+                                    label = "Continuous Monitoring",
+                                    subtitle = "Allow Vash to read and reason about your screen in real-time",
+                                    accentColor = HeroGreen
+                                )
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("Enable Screen Awareness", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = W100)
+                                    NeumorphicSwitch(
+                                        checked = screenAwarenessEnabled,
+                                        onCheckedChange = {
+                                            screenAwarenessEnabled = it
+                                            prefs.screenAwarenessEnabled = it
+                                            val service = WakeWordService.activeInstance
+                                            if (service != null) {
+                                                if (it) service.startScreenMonitor() else service.stopScreenMonitor()
+                                            }
+                                        }
+                                    )
+                                }
+
+                                Spacer(Modifier.height(4.dp))
+                                Box(Modifier.fillMaxWidth().height(0.5.dp).background(W10))
+                                Spacer(Modifier.height(4.dp))
+
+                                CardHeader(
+                                    label = "Adaptive Sampling",
+                                    subtitle = "Dynamically adjust capturing interval to save battery and network bandwidth",
+                                    accentColor = HeroBlue
+                                )
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("Enable Adaptive Sampling", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = W100)
+                                    NeumorphicSwitch(
+                                        checked = adaptiveSamplingEnabled,
+                                        onCheckedChange = {
+                                            adaptiveSamplingEnabled = it
+                                            prefs.adaptiveSamplingEnabled = it
+                                        }
+                                    )
+                                }
+
+                                Spacer(Modifier.height(4.dp))
+                                Box(Modifier.fillMaxWidth().height(0.5.dp).background(W10))
+                                Spacer(Modifier.height(4.dp))
+
+                                CardHeader(
+                                    label = "Selected Display",
+                                    subtitle = "ID of the screen display to monitor (Default is 0)",
+                                    accentColor = HeroCyan
+                                )
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    GlassTextField(
+                                        modifier = Modifier.weight(1f),
+                                        value = selectedDisplayId.toString(),
+                                        onValueChange = {
+                                            val id = it.toIntOrNull() ?: 0
+                                            selectedDisplayId = id
+                                            displaySaved = false
+                                        },
+                                        placeholder = "e.g. 0",
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                                    )
+                                }
+                                SaveButton(
+                                    saved = displaySaved,
+                                    label = "Save Display",
+                                    savedLabel = "✓ Display Saved",
+                                    onClick = {
+                                        prefs.selectedDisplayId = selectedDisplayId
+                                        displaySaved = true
+                                    }
+                                )
+
+                                Spacer(Modifier.height(4.dp))
+                                Box(Modifier.fillMaxWidth().height(0.5.dp).background(W10))
+                                Spacer(Modifier.height(4.dp))
+
+                                CardHeader(
+                                    label = "JPEG Quality",
+                                    subtitle = "Higher quality sends clearer details but uses more data",
+                                    accentColor = HeroPink
+                                )
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "Compression Quality",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = W100.copy(.7f)
+                                    )
+                                    Text(
+                                        "$screenMonitorQuality%",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = HeroPink
+                                    )
+                                }
+                                Slider(
+                                    value = screenMonitorQuality.toFloat(),
+                                    onValueChange = {
+                                        screenMonitorQuality = it.toInt()
+                                        qualitySaved = false
+                                    },
+                                    valueRange = 10f..100f,
+                                    steps = 9,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = W100,
+                                        activeTrackColor = HeroPink,
+                                        inactiveTrackColor = W10,
+                                        activeTickColor = Color.Transparent,
+                                        inactiveTickColor = Color.Transparent
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                SaveButton(
+                                    saved = qualitySaved,
+                                    label = "Save Quality",
+                                    savedLabel = "✓ Quality Saved",
+                                    onClick = {
+                                        prefs.screenMonitorQuality = screenMonitorQuality
+                                        qualitySaved = true
+                                    }
+                                )
+                            }
+
+                            // Real-time Visual Diagnostics Card
+                            SettingsCard(accentColor = HeroCyan) {
+                                CardHeader(
+                                    label = "Visual Telemetry",
+                                    subtitle = "Live feed diagnostics from background screen pipeline",
+                                    accentColor = HeroCyan
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Status", fontSize = 12.sp, color = W25)
+                                        val isServiceActive = MJAccessibilityService.instance != null
+                                        val statusColor = when {
+                                            !isServiceActive -> Color(0xFFF44336)
+                                            WakeWordService.screenMonitorState.value == "ACTIVE" -> Color(0xFF4CAF50)
+                                            WakeWordService.screenMonitorState.value == "PAUSED" -> Color(0xFFFF9800)
+                                            WakeWordService.screenMonitorState.value == "ERROR" -> Color(0xFFF44336)
+                                            else -> W100
+                                        }
+                                        val statusText = when {
+                                            !isServiceActive -> "ERROR (Accessibility Off)"
+                                            else -> WakeWordService.screenMonitorState.value
+                                        }
+                                        Text(statusText, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = statusColor)
+                                    }
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Active Resolution", fontSize = 12.sp, color = W25)
+                                        Text(WakeWordService.diagnosticsResolution.value, fontSize = 12.sp, color = W100)
+                                    }
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Captured FPS", fontSize = 12.sp, color = W25)
+                                        Text("${WakeWordService.diagnosticsCapturedFps.value}", fontSize = 12.sp, color = W100)
+                                    }
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Sent FPS", fontSize = 12.sp, color = W25)
+                                        Text("${WakeWordService.diagnosticsSentFps.value}", fontSize = 12.sp, color = W100)
+                                    }
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Skipped FPS", fontSize = 12.sp, color = W25)
+                                        Text("${WakeWordService.diagnosticsSkippedFps.value}", fontSize = 12.sp, color = W100)
+                                    }
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Screen Change Score", fontSize = 12.sp, color = W25)
+                                        Text(String.format(java.util.Locale.US, "%.2f%%", WakeWordService.diagnosticsChangeScore.value * 100), fontSize = 12.sp, color = W100)
+                                    }
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Visual Latency", fontSize = 12.sp, color = W25)
+                                        Text("${WakeWordService.diagnosticsLatencyMs.value} ms", fontSize = 12.sp, color = W100)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // SECTION 4.5: Phone & Device Control Hub
+            item {
+                val isExpanded = expandedSection == 6
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AccordionHeader(
+                        title = "Phone & Device Control Hub",
+                        subtitle = "Wi-Fi, Bluetooth, Sound, Brightness, Voice Speed & System Permissions",
+                        icon = Icons.Outlined.Settings,
+                        accentColor = HeroCyan,
+                        isExpanded = isExpanded,
+                        onClick = { expandedSection = if (isExpanded) null else 6 }
+                    )
+
+                    AnimatedVisibility(
+                        visible = isExpanded,
+                        enter = fadeIn(tween(300)) + expandVertically(tween(300)),
+                        exit = fadeOut(tween(250)) + shrinkVertically(tween(250))
+                    ) {
+                        val audioManager = remember {
+                            context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                        }
+                        val maxMediaVol = remember {
+                            audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 15
+                        }
+                        val maxRingVol = remember {
+                            audioManager?.getStreamMaxVolume(AudioManager.STREAM_RING)?.coerceAtLeast(1) ?: 7
+                        }
+
+                        var mediaVolFraction by remember {
+                            mutableFloatStateOf(
+                                (audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC)?.toFloat() ?: 7f) / maxMediaVol.toFloat()
+                            )
+                        }
+                        var ringVolFraction by remember {
+                            mutableFloatStateOf(
+                                (audioManager?.getStreamVolume(AudioManager.STREAM_RING)?.toFloat() ?: 5f) / maxRingVol.toFloat()
+                            )
+                        }
+                        var ringerMode by remember {
+                            mutableIntStateOf(audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL)
+                        }
+                        var torchOn by remember { mutableStateOf(false) }
+                        var brightnessFraction by remember {
+                            val currentB = try {
+                                Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
+                            } catch (_: Exception) { 128 }
+                            mutableFloatStateOf((currentB / 255f).coerceIn(0.05f, 1f))
+                        }
+                        var autoBrightness by remember {
+                            val mode = try {
+                                Settings.System.getInt(
+                                    context.contentResolver,
+                                    Settings.System.SCREEN_BRIGHTNESS_MODE,
+                                    Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+                                )
+                            } catch (_: Exception) { Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC }
+                            mutableStateOf(mode == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC)
+                        }
+                        var ttsSpeed by remember { mutableFloatStateOf(prefs.offlineTtsSpeed) }
+
+                        val isAccessibilityOn = MJAccessibilityService.instance != null
+                        val isNotifAccessOn = MJNotificationListener.instance != null
+                        val isOverlayOn = Settings.canDrawOverlays(context)
+                        val isBatteryUnrestricted = remember(isExpanded) {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
+                                    ?.isIgnoringBatteryOptimizations(context.packageName) == true
+                            } else true
+                        }
+
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        ) {
+                            // 1. Hardware & Connectivity Quick Controls
+                            SettingsCard(accentColor = HeroCyan) {
+                                CardHeader(
+                                    label = "Quick Hardware & Connectivity",
+                                    subtitle = "Control phone hardware & wireless settings directly",
+                                    accentColor = HeroCyan
+                                )
+
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    QuickControlChip(
+                                        label = "Wi-Fi",
+                                        accentColor = HeroBlue,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                                Intent(Settings.Panel.ACTION_WIFI)
+                                            } else {
+                                                Intent(Settings.ACTION_WIFI_SETTINGS)
+                                            }
+                                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            context.startActivity(intent)
+                                        }
+                                    )
+                                    QuickControlChip(
+                                        label = "Bluetooth",
+                                        accentColor = HeroCyan,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            NetworkToggleManager.toggleBluetooth(context) { ok ->
+                                                Toast.makeText(
+                                                    context,
+                                                    if (ok) "Bluetooth toggled" else "Bluetooth settings opened",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
+                                    )
+                                    QuickControlChip(
+                                        label = if (torchOn) "Torch ON" else "Torch OFF",
+                                        accentColor = if (torchOn) HeroYellow else HeroPurple,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            val fm = FlashlightManager(context.applicationContext)
+                                            torchOn = !torchOn
+                                            if (torchOn) fm.turnOn() else fm.turnOff()
+                                        }
+                                    )
+                                }
+
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    QuickControlChip(
+                                        label = "Mobile Data",
+                                        accentColor = HeroGreen,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            val intent = Intent(Settings.ACTION_DATA_ROAMING_SETTINGS).apply {
+                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            }
+                                            try {
+                                                context.startActivity(intent)
+                                            } catch (_: Exception) {
+                                                context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                            }
+                                        }
+                                    )
+                                    QuickControlChip(
+                                        label = "Hotspot",
+                                        accentColor = HeroOrange,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            val intent = Intent(Settings.ACTION_WIRELESS_SETTINGS).apply {
+                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            }
+                                            context.startActivity(intent)
+                                        }
+                                    )
+                                    QuickControlChip(
+                                        label = "Airplane",
+                                        accentColor = HeroPink,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            val intent = Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS).apply {
+                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            }
+                                            context.startActivity(intent)
+                                        }
+                                    )
+                                }
+
+                                // Sound Mode Selector (Normal / Vibrate / Silent)
+                                Text("Sound Profile", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = W100)
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    val modes = listOf(
+                                        Triple("Ring", AudioManager.RINGER_MODE_NORMAL, HeroGreen),
+                                        Triple("Vibrate", AudioManager.RINGER_MODE_VIBRATE, HeroYellow),
+                                        Triple("Silent", AudioManager.RINGER_MODE_SILENT, HeroPink)
+                                    )
+                                    modes.forEach { (title, modeVal, color) ->
+                                        val selected = ringerMode == modeVal
+                                        QuickControlChip(
+                                            label = if (selected) "✓ $title" else title,
+                                            accentColor = if (selected) color else W25,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = {
+                                                try {
+                                                    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+                                                    if (modeVal == AudioManager.RINGER_MODE_SILENT &&
+                                                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                                                        nm != null && !nm.isNotificationPolicyAccessGranted
+                                                    ) {
+                                                        context.startActivity(
+                                                            Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                        )
+                                                        Toast.makeText(context, "Do Not Disturb access allow karein", Toast.LENGTH_SHORT).show()
+                                                    } else {
+                                                        audioManager?.ringerMode = modeVal
+                                                        ringerMode = modeVal
+                                                    }
+                                                } catch (e: Exception) {
+                                                    Toast.makeText(context, "Sound mode change failed: ${e.message}", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            // 2. Live Volume & Display Brightness Card
+                            SettingsCard(accentColor = HeroBlue) {
+                                CardHeader(
+                                    label = "Audio & Display Controls",
+                                    subtitle = "Adjust phone volume & screen brightness in real time",
+                                    accentColor = HeroBlue
+                                )
+
+                                // Media Volume
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Media Volume", fontSize = 13.sp, color = W100)
+                                    Text("${(mediaVolFraction * 100).toInt()}%", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = HeroBlue)
+                                }
+                                Slider(
+                                    value = mediaVolFraction,
+                                    onValueChange = { frac ->
+                                        mediaVolFraction = frac
+                                        val vol = (frac * maxMediaVol).toInt().coerceIn(0, maxMediaVol)
+                                        audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, vol, 0)
+                                    },
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = HeroBlue,
+                                        activeTrackColor = HeroBlue,
+                                        inactiveTrackColor = W25.copy(alpha = 0.2f)
+                                    )
+                                )
+
+                                // Ring Volume
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Ringtone Volume", fontSize = 13.sp, color = W100)
+                                    Text("${(ringVolFraction * 100).toInt()}%", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = HeroGreen)
+                                }
+                                Slider(
+                                    value = ringVolFraction,
+                                    onValueChange = { frac ->
+                                        ringVolFraction = frac
+                                        val vol = (frac * maxRingVol).toInt().coerceIn(0, maxRingVol)
+                                        try {
+                                            audioManager?.setStreamVolume(AudioManager.STREAM_RING, vol, 0)
+                                        } catch (_: Exception) {}
+                                    },
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = HeroGreen,
+                                        activeTrackColor = HeroGreen,
+                                        inactiveTrackColor = W25.copy(alpha = 0.2f)
+                                    )
+                                )
+
+                                // Screen Brightness + Auto Brightness
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column {
+                                        Text("Auto Brightness", fontSize = 13.sp, color = W100)
+                                        Text("Adaptive screen brightness", fontSize = 11.sp, color = W25)
+                                    }
+                                    Switch(
+                                        checked = autoBrightness,
+                                        onCheckedChange = { enabled ->
+                                            if (!Settings.System.canWrite(context)) {
+                                                context.startActivity(
+                                                    Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}"))
+                                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                )
+                                                Toast.makeText(context, "Modify System Settings permission allow karein", Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                autoBrightness = enabled
+                                                Settings.System.putInt(
+                                                    context.contentResolver,
+                                                    Settings.System.SCREEN_BRIGHTNESS_MODE,
+                                                    if (enabled) Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC else Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+                                                )
+                                            }
+                                        },
+                                        colors = SwitchDefaults.colors(checkedThumbColor = HeroYellow, checkedTrackColor = HeroYellow.copy(alpha = 0.4f))
+                                    )
+                                }
+
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Screen Brightness", fontSize = 13.sp, color = W100)
+                                    Text("${(brightnessFraction * 100).toInt()}%", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = HeroYellow)
+                                }
+                                Slider(
+                                    value = brightnessFraction,
+                                    onValueChange = { frac ->
+                                        if (!Settings.System.canWrite(context)) {
+                                            context.startActivity(
+                                                Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}"))
+                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            )
+                                        } else {
+                                            autoBrightness = false
+                                            brightnessFraction = frac
+                                            Settings.System.putInt(
+                                                context.contentResolver,
+                                                Settings.System.SCREEN_BRIGHTNESS_MODE,
+                                                Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+                                            )
+                                            Settings.System.putInt(
+                                                context.contentResolver,
+                                                Settings.System.SCREEN_BRIGHTNESS,
+                                                (frac * 255).toInt().coerceIn(10, 255)
+                                            )
+                                        }
+                                    },
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = HeroYellow,
+                                        activeTrackColor = HeroYellow,
+                                        inactiveTrackColor = W25.copy(alpha = 0.2f)
+                                    )
+                                )
+                            }
+
+                            // 3. Offline Google TTS Voice & System Permissions Hub
+                            SettingsCard(accentColor = HeroPurple) {
+                                CardHeader(
+                                    label = "Offline Voice & System Permissions",
+                                    subtitle = "Tune Indian Google TTS speed & manage phone permissions",
+                                    accentColor = HeroPurple
+                                )
+
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Offline Voice Speed", fontSize = 13.sp, color = W100)
+                                    Text("${String.format(java.util.Locale.US, "%.2fx", ttsSpeed)}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = HeroPurple)
+                                }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(0.85f to "Slow", 1.02f to "Normal", 1.25f to "Fast").forEach { (spd, label) ->
+                                        val selected = kotlin.math.abs(ttsSpeed - spd) < 0.08f
+                                        QuickControlChip(
+                                            label = label,
+                                            accentColor = if (selected) HeroPurple else W25,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = {
+                                                ttsSpeed = spd
+                                                prefs.offlineTtsSpeed = spd
+                                            }
+                                        )
+                                    }
+                                    QuickControlChip(
+                                        label = "Test Voice",
+                                        accentColor = HeroGreen,
+                                        modifier = Modifier.weight(1.2f),
+                                        onClick = {
+                                            OfflineTTS.speak(context, "Namaste ${prefs.callName}, main Vash hoon. Aapki voice speed set ho gayi hai.")
+                                        }
+                                    )
+                                }
+
+                                // Permission & System Shortcuts
+                                PermissionShortcutRow(
+                                    title = "Accessibility Service",
+                                    subtitle = "Required for WhatsApp, Amazon, Rapido & YouTube",
+                                    isGranted = isAccessibilityOn,
+                                    onClick = {
+                                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                    }
+                                )
+                                PermissionShortcutRow(
+                                    title = "Notification Access",
+                                    subtitle = "Required for reading incoming messages & WhatsApp calls",
+                                    isGranted = isNotifAccessOn,
+                                    onClick = {
+                                        context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                    }
+                                )
+                                PermissionShortcutRow(
+                                    title = "Display Over Other Apps",
+                                    subtitle = "Required for Vash floating orb & lock-screen overlay",
+                                    isGranted = isOverlayOn,
+                                    onClick = {
+                                        context.startActivity(
+                                            Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        )
+                                    }
+                                )
+                                PermissionShortcutRow(
+                                    title = "Battery Unrestricted",
+                                    subtitle = "Prevents phone from killing Vash in background",
+                                    isGranted = isBatteryUnrestricted,
+                                    onClick = {
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                            context.startActivity(
+                                                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
+                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            )
+                                        }
+                                    }
+                                )
+                                PermissionShortcutRow(
+                                    title = "Google TTS Voice Settings",
+                                    subtitle = "Download or change Indian/Global offline voice packs",
+                                    isGranted = true,
+                                    actionLabel = "Open",
+                                    onClick = {
+                                        try {
+                                            context.startActivity(Intent("com.android.settings.TTS_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                        } catch (_: Exception) {
+                                            context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // SECTION 5: API & About
+            item {
+                val isExpanded = expandedSection == 3
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AccordionHeader(
+                        title = "API & Intelligence",
+                        subtitle = "Unified Google Gemini API configuration (Voice, Screen & Vision)",
+                        icon = Icons.Outlined.Language,
+                        accentColor = HeroPurple,
+                        isExpanded = isExpanded,
+                        onClick = { expandedSection = if (isExpanded) null else 3 }
+                    )
+                    
+                    AnimatedVisibility(
+                        visible = isExpanded,
+                        enter = fadeIn(tween(300)) + expandVertically(tween(300)),
+                        exit = fadeOut(tween(250)) + shrinkVertically(tween(250))
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        ) {
+                            // Gemini Key Card
+                            GeminiKeySetupSectionCard(
+                                apiKey = apiKey,
+                                onApiKeyChange = { apiKey = it; apiSaved = false },
+                                showKey = showKey,
+                                onToggleShowKey = { showKey = !showKey },
+                                apiSaved = apiSaved,
+                                hasSavedKey = prefs.googleApiKey.isNotBlank(),
+                                onWatchYouTube = {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(AppConfig.GEMINI_KEY_TUTORIAL_YOUTUBE_URL))
+                                        )
+                                    }
+                                },
+                                onOpenAiStudio = {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(AppConfig.GOOGLE_AI_STUDIO_URL))
+                                        )
+                                    }
+                                },
+                                onSaveKey = {
+                                    if (apiKey.isNotBlank()) {
+                                        prefs.googleApiKey = apiKey.trim()
+                                        apiKey = prefs.googleApiKey
+                                        apiSaved = true
+                                        onGeminiKeySaved()
+                                    }
+                                }
+                            )
+                            
+                            // About Card
+                            SettingsCard(accentColor = HeroPink) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text(
+                                            "Vash AI Assistant",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = W100
+                                        )
+                                        Spacer(Modifier.height(1.dp))
+                                        Text("Powered by Gemini", fontSize = 10.sp, color = W25)
+                                    }
+                                    Column(
+                                        Modifier
+                                            .background(W04, RoundedCornerShape(10.dp))
+                                            .border(0.5.dp, W10, RoundedCornerShape(10.dp))
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        horizontalAlignment = Alignment.End
+                                    ) {
+                                        Text(
+                                            "VERSION",
+                                            fontSize = 8.sp,
+                                            color = W25,
+                                            letterSpacing = 1.sp
+                                        )
+                                        Spacer(Modifier.height(1.dp))
+                                        Text(
+                                            "v1.0",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = W100
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showLanguageDialog) {
+        LanguagePickerDialog(
+            selectedLanguage = selectedLanguage,
+            accentColor = HeroCyan,
+            onDismiss = { showLanguageDialog = false },
+            onSelect = {
+                selectedLanguage = it
+                languageSaved = false
+                showLanguageDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun QuickControlChip(
+    label: String,
+    accentColor: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(accentColor.copy(alpha = 0.14f))
+            .border(1.dp, accentColor.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 10.dp, horizontal = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = accentColor,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun PermissionShortcutRow(
+    title: String,
+    subtitle: String,
+    isGranted: Boolean,
+    actionLabel: String? = null,
+    onClick: () -> Unit
+) {
+    val badgeColor = if (isGranted) HeroGreen else HeroOrange
+    val badgeText = actionLabel ?: if (isGranted) "ON" else "Enable"
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(W100.copy(alpha = 0.04f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(title, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = W100)
+            Text(subtitle, fontSize = 11.sp, color = W25, lineHeight = 15.sp)
+        }
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(badgeColor.copy(alpha = 0.18f))
+                .border(1.dp, badgeColor.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                .padding(horizontal = 10.dp, vertical = 5.dp)
+        ) {
+            Text(badgeText, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = badgeColor)
+        }
+    }
+}
+
+@Composable
+private fun GeminiKeySetupSectionCard(
+    apiKey: String,
+    onApiKeyChange: (String) -> Unit,
+    showKey: Boolean,
+    onToggleShowKey: () -> Unit,
+    apiSaved: Boolean,
+    hasSavedKey: Boolean,
+    isHighlighted: Boolean = false,
+    onWatchYouTube: () -> Unit,
+    onOpenAiStudio: () -> Unit,
+    onSaveKey: () -> Unit
+) {
+    val colors = LocalAppColors.current
+    val green = Color(0xFF10B981)
+    val highlightAmber = Color(0xFFF59E0B)
+    val pulseTransition = rememberInfiniteTransition(label = "api_key_highlight")
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = 0.55f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(700, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "api_key_pulse"
+    )
+
+    Box(
+        modifier = if (isHighlighted) {
+            Modifier
+                .fillMaxWidth()
+                .background(highlightAmber.copy(alpha = 0.08f), RoundedCornerShape(22.dp))
+                .border(2.dp, highlightAmber.copy(alpha = pulseAlpha), RoundedCornerShape(22.dp))
+                .padding(3.dp)
+        } else {
+            Modifier.fillMaxWidth()
+        }
+    ) {
+        SettingsCard(accentColor = if (isHighlighted) highlightAmber else HeroPurple) {
+            if (isHighlighted) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(highlightAmber.copy(alpha = 0.16f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "⚠️ API Key Required — Paste your Gemini API key below & tap Save",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = highlightAmber
+                    )
+                }
+            }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Google Gemini API Key",
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textDark
+                )
+                Text(
+                    text = "Single unified key powering Voice, Screen & Vision",
+                    fontSize = 11.5.sp,
+                    color = colors.textMuted
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .background(
+                        (if (hasSavedKey) green else HeroPurple).copy(alpha = 0.15f),
+                        RoundedCornerShape(12.dp)
+                    )
+                    .padding(horizontal = 9.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = if (hasSavedKey) "✓ Connected" else "Setup Key",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (hasSavedKey) green else HeroPurple
+                )
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            GlassTextField(
+                modifier = Modifier.weight(1f),
+                value = apiKey,
+                onValueChange = onApiKeyChange,
+                placeholder = "AIza...",
+                visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+            )
+            IconBox(
+                icon = if (showKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                onClick = onToggleShowKey
+            )
+        }
+        if (apiKey.trim().startsWith("sk-")) {
+            Text(
+                text = "⚠️ Yeh OpenRouter/OpenAI key (sk-...) lag rahi hai. Yahan Google Gemini API key dalein (AI Studio se).",
+                fontSize = 12.sp,
+                color = Color(0xFFFF5252),
+                modifier = Modifier.padding(top = 4.dp, start = 4.dp)
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                onClick = onWatchYouTube,
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+            ) {
+                YouTubeIcon(modifier = Modifier.size(width = 18.dp, height = 13.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "YouTube Video",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFFF3C64F),
+                    maxLines = 1
+                )
+            }
+            OutlinedButton(
+                onClick = onOpenAiStudio,
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+            ) {
+                GoogleGIcon(modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "Get API Key",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textDark,
+                    maxLines = 1
+                )
+            }
+        }
+        SaveButton(
+            saved = apiSaved,
+            label = "Save Gemini Key",
+            savedLabel = "✓  Gemini Key Saved",
+            onClick = onSaveKey
+        )
+        }
+    }
+}

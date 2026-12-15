@@ -1,0 +1,1378 @@
+package com.max.assistant
+
+import androidx.activity.compose.BackHandler
+
+import android.Manifest
+import android.app.AlarmManager
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import android.widget.Toast
+import androidx.compose.foundation.border
+import com.max.assistant.theme.BgDark
+import com.max.assistant.theme.MJPurple
+import com.max.assistant.theme.SubText
+import com.max.assistant.theme.LiquidGlassBackground
+import com.max.assistant.theme.LocalAppColors
+import com.max.assistant.theme.neonGlassCard
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.material.icons.outlined.PersonOutline
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.lifecycle.lifecycleScope
+import kotlin.math.absoluteValue
+
+// ═══════════════════════════════════════════════════════════════════════
+//  SCREEN ENUM
+// ═══════════════════════════════════════════════════════════════════════
+
+private enum class AppScreen { SPLASH, LOGIN, ONBOARDING, MAIN }
+
+// ═══════════════════════════════════════════════════════════════════════
+//  MAIN ACTIVITY - OPTIMIZED (No Repeated Popups!)
+// ═══════════════════════════════════════════════════════════════════════
+
+class MainActivity : ComponentActivity() {
+
+    companion object {
+        var activeInstance: MainActivity? = null
+        private const val KEY_BATTERY_ASKED = "battery_asked"
+        private const val KEY_DND_ASKED = "dnd_asked"
+    }
+
+    private lateinit var db: DatabaseHelper
+    lateinit var prefs: AppPreferences
+    private val messagesState  = mutableStateListOf<Message>()
+    private val isRunningState = mutableStateOf(false)
+    private val isDarkModeState = mutableStateOf(true)
+    private val isProcessingCommandState = mutableStateOf(false)
+    private val redirectToInfoTrigger = mutableIntStateOf(0)
+
+    // ✅ Permission tracking (SharedPreferences)
+    private val permPrefs by lazy {
+        getSharedPreferences("max_permissions", MODE_PRIVATE)
+    }
+
+    // Permission step counter for chained requests
+    private var permStep = 0
+
+    // ══════════════════════════════════════════════════════════════════════════
+    // Permission Launchers
+    // ══════════════════════════════════════════════════════════════════════════
+
+    /** Step 0 — RECORD_AUDIO */
+    private val audioPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            WakeWordService.activeInstance?.startRecordingIfPermitted()
+        }
+        nextPermStep()
+    }
+
+    /** Step 1 — POST_NOTIFICATIONS (Android 13+) */
+    private val notifPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ -> nextPermStep() }
+
+    /** Step 2 — CALL_PHONE */
+    private val callPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ -> nextPermStep() }
+
+    /** Step 3 — READ_CONTACTS + WRITE_CONTACTS */
+    private val contactPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ -> nextPermStep() }
+
+    /** Step 4 — SYSTEM_ALERT_WINDOW overlay */
+    private val overlayPermLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { nextPermStep() }
+
+    /** Step 5 — WRITE_SETTINGS (brightness control) */
+    private val writeSettingsLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { nextPermStep() }
+
+    /** Step 6 — SCHEDULE_EXACT_ALARM (Android 12+) */
+    private val exactAlarmLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { nextPermStep() }
+
+    /** Step 7 — SEND_SMS + RECEIVE_SMS + READ_SMS */
+    private val smsPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ -> nextPermStep() }
+
+    /** Step 8 — ACCESS_FINE_LOCATION + ACCESS_COARSE_LOCATION */
+    private val locationPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ -> nextPermStep() }
+
+    /** Step 10 — READ_PHONE_STATE + ANSWER_PHONE_CALLS + READ_CALL_LOG */
+    private val phoneStatePermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ -> nextPermStep() }
+
+    /** Step 11 — BLUETOOTH_CONNECT + BLUETOOTH_ADMIN */
+    private val bluetoothPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ -> nextPermStep() }
+
+    // After other launchers (around line 50-100)
+
+    /** Step 12 — CAMERA */
+    private val cameraPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ -> nextPermStep() }
+
+    /** Step 13 — STORAGE */
+    private val storagePermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ -> nextPermStep() }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    // ✅ SMART HELPERS (No Repeated Popups)
+    // ══════════════════════════════════════════════════════════════════════════
+
+    private fun checkNotificationListenerPermission() {
+        val cn      = ComponentName(this, MJNotificationListener::class.java)
+        val flat    = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
+        val enabled = flat?.contains(cn.flattenToString()) == true
+
+        if (!enabled) {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+        }
+    }
+
+    /**
+     * ✅ Battery Optimization - Ask ONLY ONCE
+     * If already asked or already exempted → Skip silently
+     */
+    private fun requestBatteryOptimizationExemption() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val pm = getSystemService(POWER_SERVICE) as PowerManager
+
+            // Already exempted? Skip!
+            if (pm.isIgnoringBatteryOptimizations(packageName)) {
+                return
+            }
+
+            // Already asked? Skip!
+            if (permPrefs.getBoolean(KEY_BATTERY_ASKED, false)) {
+                return
+            }
+
+            // First time - ask once and remember
+            runCatching {
+                startActivity(
+                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                        data = Uri.parse("package:$packageName")
+                    }
+                )
+                // Mark as asked
+                permPrefs.edit().putBoolean(KEY_BATTERY_ASKED, true).apply()
+            }
+        }
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    // ✅ OPTIMIZED Permission Chain (DND Removed)
+    // ══════════════════════════════════════════════════════════════════════════
+
+    private fun startPermissionChain() {
+        permStep = 0
+        nextPermStep()
+    }
+
+    private fun nextPermStep() {
+        when (permStep++) {
+
+            // 0 — RECORD_AUDIO
+            0 -> {
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                    != PackageManager.PERMISSION_GRANTED
+                ) audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                else nextPermStep()
+            }
+
+            // 1 — POST_NOTIFICATIONS (Android 13+)
+            1 -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED
+                ) notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                else nextPermStep()
+            }
+
+            // 2 — CALL_PHONE
+            2 -> {
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.CALL_PHONE)
+                    != PackageManager.PERMISSION_GRANTED
+                ) callPermLauncher.launch(Manifest.permission.CALL_PHONE)
+                else nextPermStep()
+            }
+
+            // 3 — READ_CONTACTS + WRITE_CONTACTS
+            3 -> {
+                val needed = listOf(
+                    Manifest.permission.READ_CONTACTS,
+                    Manifest.permission.WRITE_CONTACTS
+                ).filter {
+                    ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+                }
+                if (needed.isNotEmpty()) contactPermLauncher.launch(needed.toTypedArray())
+                else nextPermStep()
+            }
+
+            // 4 — SYSTEM_ALERT_WINDOW (overlay)
+            4 -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                    !Settings.canDrawOverlays(this)
+                ) {
+                    overlayPermLauncher.launch(
+                        Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:$packageName")
+                        )
+                    )
+                } else nextPermStep()
+            }
+
+            // 5 — WRITE_SETTINGS (brightness)
+            5 -> {
+                if (!Settings.System.canWrite(this)) {
+                    writeSettingsLauncher.launch(
+                        Intent(
+                            Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                            Uri.parse("package:$packageName")
+                        )
+                    )
+                } else nextPermStep()
+            }
+
+            // 6 — SCHEDULE_EXACT_ALARM (Android 12+)
+            6 -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val am = getSystemService(ALARM_SERVICE) as AlarmManager
+                    if (!am.canScheduleExactAlarms()) {
+                        exactAlarmLauncher.launch(
+                            Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                data = Uri.parse("package:$packageName")
+                            }
+                        )
+                    } else nextPermStep()
+                } else nextPermStep()
+            }
+
+            // 7 — SMS (SEND_SMS, RECEIVE_SMS, READ_SMS)
+            7 -> {
+                val needed = listOf(
+                    Manifest.permission.SEND_SMS,
+                    Manifest.permission.RECEIVE_SMS,
+                    Manifest.permission.READ_SMS
+                ).filter {
+                    ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+                }
+                if (needed.isNotEmpty()) {
+                    smsPermLauncher.launch(needed.toTypedArray())
+                } else nextPermStep()
+            }
+
+            // 8 — LOCATION (weather)
+            8 -> {
+                val needed = listOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                ).filter {
+                    ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+                }
+                if (needed.isNotEmpty()) locationPermLauncher.launch(needed.toTypedArray())
+                else nextPermStep()
+            }
+
+            // ✅ 9 — DND REMOVED! (Was causing repeated popups)
+            // Skip to step 10
+            9 -> nextPermStep()
+
+            // 10 — READ_PHONE_STATE + ANSWER_PHONE_CALLS + READ_CALL_LOG
+            10 -> {
+                val needed = buildList {
+                    if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.READ_PHONE_STATE)
+                        != PackageManager.PERMISSION_GRANTED)
+                        add(Manifest.permission.READ_PHONE_STATE)
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                        ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ANSWER_PHONE_CALLS)
+                        != PackageManager.PERMISSION_GRANTED)
+                        add(Manifest.permission.ANSWER_PHONE_CALLS)
+
+                    if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.READ_CALL_LOG)
+                        != PackageManager.PERMISSION_GRANTED)
+                        add(Manifest.permission.READ_CALL_LOG)
+                }
+                if (needed.isNotEmpty()) phoneStatePermLauncher.launch(needed.toTypedArray())
+                else nextPermStep()
+            }
+
+            // 11 — BLUETOOTH_CONNECT + BLUETOOTH_ADMIN
+            11 -> {
+                val needed = buildList {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.BLUETOOTH_CONNECT)
+                        != PackageManager.PERMISSION_GRANTED)
+                        add(Manifest.permission.BLUETOOTH_CONNECT)
+
+                    if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.BLUETOOTH_ADMIN)
+                        != PackageManager.PERMISSION_GRANTED)
+                        add(Manifest.permission.BLUETOOTH_ADMIN)
+                }
+                if (needed.isNotEmpty()) bluetoothPermLauncher.launch(needed.toTypedArray())
+                else nextPermStep()
+            }
+
+            // After step 11 (Bluetooth), add:
+
+// 12 — CAMERA
+            12 -> {
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+                    != PackageManager.PERMISSION_GRANTED
+                ) cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                else nextPermStep()
+            }
+
+// 13 — STORAGE
+            13 -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    // Android 13+
+                    val needed = listOf(
+                        Manifest.permission.READ_MEDIA_IMAGES,
+                        Manifest.permission.READ_MEDIA_VIDEO
+                    ).filter {
+                        ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+                    }
+                    if (needed.isNotEmpty()) storagePermLauncher.launch(needed.toTypedArray())
+                    else nextPermStep()
+                } else {
+                    // Android 12 and below
+                    val needed = listOf(
+                        Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                        Manifest.permission.READ_EXTERNAL_STORAGE
+                    ).filter {
+                        ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+                    }
+                    if (needed.isNotEmpty()) storagePermLauncher.launch(needed.toTypedArray())
+                    else nextPermStep()
+                }
+            }
+
+            // All done
+            else -> autoStartServiceIfNeeded()
+        }
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    // Service Control
+    // ══════════════════════════════════════════════════════════════════════════
+
+    private fun autoStartServiceIfNeeded() {
+        if (prefs.isServiceEnabled) startWakeWord()
+    }
+
+    private fun handleStartStop() {
+        if (isRunningState.value) {
+            WakeWordService.activeInstance?.stopSelf()
+            stopService(Intent(this, WakeWordService::class.java))
+            isRunningState.value   = false
+            prefs.isServiceEnabled = false
+        } else {
+            if (prefs.googleApiKey.isBlank()) {
+                Toast.makeText(
+                    this,
+                    "Please add your Gemini API key in Settings to start Vash.",
+                    Toast.LENGTH_LONG
+                ).show()
+                redirectToInfoTrigger.intValue += 1
+                return
+            }
+
+            if (!allCorePermsGranted()) {
+                startPermissionChain()
+                return
+            }
+
+            startWakeWord()
+        }
+    }
+
+    private fun allCorePermsGranted(): Boolean {
+        val audio   = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val overlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
+        return audio && overlay
+    }
+
+    private fun startWakeWord() {
+        val intent = Intent(this, WakeWordService::class.java).apply {
+            putExtra("START_IMMEDIATELY", false)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent)
+        else startService(intent)
+        isRunningState.value   = true
+        prefs.isServiceEnabled = true
+        WakeWordService.activeInstance?.startRecordingIfPermitted()
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    // Lifecycle
+    // ══════════════════════════════════════════════════════════════════════════
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        activeInstance = this
+
+        ToolHandler.initialize(this)
+        SubscriptionManager.initialize(this)
+        db    = DatabaseHelper(this)
+        prefs = AppPreferences(this)
+        messagesState.addAll(db.getRecentMessages(2))
+        lifecycleScope.launch(Dispatchers.IO) {
+            AuthManager.refreshSessionIfLoggedIn(this@MainActivity)
+            val fullHistory = db.getRecentMessages(50)
+            withContext(Dispatchers.Main) {
+                messagesState.clear()
+                messagesState.addAll(fullHistory)
+            }
+        }
+
+        isRunningState.value = prefs.isServiceEnabled
+        isDarkModeState.value = prefs.isDarkMode
+
+        setContent {
+            var appLanguage by remember { mutableStateOf(prefs.language.ifBlank { "English" }) }
+            com.max.assistant.theme.NovaTheme(darkTheme = isDarkModeState.value) {
+                CompositionLocalProvider(LocalAppLanguage provides appLanguage) {
+                    AppRoot(
+                        messages       = messagesState,
+                        isRunning      = isRunningState.value,
+                        prefs          = prefs,
+                        onStartStop    = { handleStartStop() },
+                        onClearHistory = { db.clearAll(); messagesState.clear() },
+                        onToggleDarkMode = {
+                            prefs.isDarkMode = !prefs.isDarkMode
+                            isDarkModeState.value = prefs.isDarkMode
+                        },
+                        onLanguageChanged = { newLang ->
+                            appLanguage = newLang
+                        },
+                        onSendMessage = { text -> handleSendChatMessage(text) },
+                        isProcessing = isProcessingCommandState.value,
+                        redirectToInfoTrigger = redirectToInfoTrigger.intValue,
+                        onStopServiceOnLogout = {
+                            WakeWordService.activeInstance?.stopSelf()
+                            stopService(Intent(this@MainActivity, WakeWordService::class.java))
+                            isRunningState.value = false
+                        }
+                    )
+                }
+            }
+        }
+
+        // ✅ SMART PERMISSION FLOW (After UI loads)
+        // Battery: Ask once, remember decision
+        requestBatteryOptimizationExemption()
+
+        // Notification Listener: Always check (required)
+        checkNotificationListenerPermission()
+
+        // Other permissions: Chain skips already-granted
+        startPermissionChain()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        messagesState.clear()
+        lifecycleScope.launch(Dispatchers.IO) {
+            val fullHistory = db.getRecentMessages(50)
+            withContext(Dispatchers.Main) {
+                if (messagesState.size != fullHistory.size ||
+                    messagesState.lastOrNull()?.id != fullHistory.lastOrNull()?.id
+                ) {
+                    messagesState.clear()
+                    messagesState.addAll(fullHistory)
+                }
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (activeInstance == this) {
+            activeInstance = null
+        }
+    }
+
+    fun refreshMessages() {
+        runOnUiThread {
+            messagesState.clear()
+            messagesState.addAll(db.getRecentMessages(2))
+            lifecycleScope.launch(Dispatchers.IO) {
+                val fullHistory = db.getRecentMessages(50)
+                withContext(Dispatchers.Main) {
+                    messagesState.clear()
+                    messagesState.addAll(fullHistory)
+                }
+            }
+        }
+    }
+
+    fun updateLiveUserMessage(text: String) {
+        runOnUiThread {
+            val lastIndex = messagesState.indexOfLast { it.role == "user" && it.id == -1L }
+            if (lastIndex != -1) {
+                messagesState[lastIndex] = Message(id = -1L, role = "user", content = text)
+            } else {
+                messagesState.add(Message(id = -1L, role = "user", content = text))
+            }
+        }
+    }
+
+    fun updateLiveAssistantMessage(text: String) {
+        runOnUiThread {
+            val lastIndex = messagesState.indexOfLast { it.role == "assistant" && it.id == -2L }
+            if (lastIndex != -1) {
+                messagesState[lastIndex] = Message(id = -2L, role = "assistant", content = text)
+            } else {
+                messagesState.add(Message(id = -2L, role = "assistant", content = text))
+            }
+        }
+    }
+
+    fun clearLiveMessages() {
+        runOnUiThread {
+            messagesState.removeAll { it.id == -1L || it.id == -2L }
+        }
+    }
+
+    fun handleSendChatMessage(userText: String) {
+        val trimmed = userText.trim()
+        if (trimmed.isEmpty()) return
+
+        if (prefs.googleApiKey.isBlank()) {
+            Toast.makeText(
+                this,
+                "Please add your Gemini API key in Settings first.",
+                Toast.LENGTH_LONG
+            ).show()
+            redirectToInfoTrigger.intValue += 1
+            return
+        }
+
+        val userMsgId = db.saveMessage("user", trimmed)
+        val userMsg = Message(id = userMsgId, role = "user", content = trimmed)
+        messagesState.add(userMsg)
+
+        isProcessingCommandState.value = true
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val assistantReply = TextCommandManager.processCommand(
+                    rawInput = trimmed,
+                    context = this@MainActivity,
+                    prefs = prefs,
+                    db = db
+                )
+
+                val assistantMsgId = db.saveMessage("assistant", assistantReply)
+                val assistantMsg = Message(id = assistantMsgId, role = "assistant", content = assistantReply)
+                withContext(Dispatchers.Main) {
+                    messagesState.add(assistantMsg)
+                    isProcessingCommandState.value = false
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("MainActivity", "Failed to process text command: ${e.message}", e)
+                val errMsg = "Sorry, command process karne mein error aaya: ${e.message}"
+                val errId = db.saveMessage("assistant", errMsg)
+                withContext(Dispatchers.Main) {
+                    messagesState.add(Message(id = errId, role = "assistant", content = errMsg))
+                    isProcessingCommandState.value = false
+                }
+            }
+        }
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// ─────────────────────────────────────────────────────────────
+//  APP ROOT - Splash | Onboarding | Main
+// ─────────────────────────────────────────────────────────────
+
+@Composable
+fun AppRoot(
+    messages: List<Message>,
+    isRunning: Boolean,
+    prefs: AppPreferences,
+    onStartStop: () -> Unit,
+    onClearHistory: () -> Unit,
+    onToggleDarkMode: () -> Unit,
+    onLanguageChanged: (String) -> Unit,
+    onSendMessage: (String) -> Unit = {},
+    isProcessing: Boolean = false,
+    redirectToInfoTrigger: Int = 0,
+    onStopServiceOnLogout: () -> Unit = {}
+) {
+    val context = LocalContext.current
+    var screen  by remember { mutableStateOf(AppScreen.SPLASH) }
+    var askNicknameAfterLogin by remember { mutableStateOf(false) }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(LocalAppColors.current.bgDeep)
+    ) {
+        AnimatedContent(
+            targetState = screen,
+            transitionSpec = {
+                when {
+                    initialState == AppScreen.SPLASH ->
+                        fadeIn(tween(300)) togetherWith fadeOut(tween(250))
+
+                    initialState == AppScreen.LOGIN || initialState == AppScreen.ONBOARDING ->
+                        (fadeIn(tween(350)) + slideInVertically(tween(350, easing = EaseOutCubic)) { it / 6 }) togetherWith
+                                 (fadeOut(tween(250)) + slideOutVertically(tween(250)) { -it / 6 })
+
+                    else -> fadeIn(tween(300)) togetherWith fadeOut(tween(250))
+                }
+            },
+            label = "root_nav"
+        ) { s ->
+        when (s) {
+            AppScreen.SPLASH -> SplashScreen {
+                screen = when {
+                    !prefs.isLoggedIn -> AppScreen.LOGIN
+                    !isOnboardingComplete(context) -> AppScreen.ONBOARDING
+                    else -> AppScreen.MAIN
+                }
+            }
+
+            AppScreen.LOGIN -> LoginScreen {
+                // Temporary: always route to Onboarding after login until backend is wired
+                screen = AppScreen.ONBOARDING
+            }
+
+            AppScreen.ONBOARDING -> OnboardingScreen {
+                screen = AppScreen.MAIN
+            }
+
+            AppScreen.MAIN -> MainShell(
+                messages       = messages,
+                isRunning      = isRunning,
+                prefs          = prefs,
+                onStartStop    = onStartStop,
+                onClearHistory = onClearHistory,
+                onToggleDarkMode = onToggleDarkMode,
+                onLanguageChanged = onLanguageChanged,
+                onSendMessage  = onSendMessage,
+                isProcessing   = isProcessing,
+                redirectToInfoTrigger = redirectToInfoTrigger,
+                askNicknameAfterLogin = askNicknameAfterLogin,
+                onNicknamePromptDismissed = { askNicknameAfterLogin = false },
+                onLoggedOut = {
+                    onStopServiceOnLogout()
+                    screen = AppScreen.LOGIN
+                }
+            )
+        }
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  MAIN SHELL - Bottom nav wrapper
+// ─────────────────────────────────────────────────────────────
+
+@Composable
+fun MainShell(
+    messages: List<Message>,
+    isRunning: Boolean,
+    prefs: AppPreferences,
+    onStartStop: () -> Unit,
+    onClearHistory: () -> Unit,
+    onToggleDarkMode: () -> Unit,
+    onLanguageChanged: (String) -> Unit,
+    onSendMessage: (String) -> Unit = {},
+    isProcessing: Boolean = false,
+    redirectToInfoTrigger: Int = 0,
+    askNicknameAfterLogin: Boolean = false,
+    onNicknamePromptDismissed: () -> Unit = {},
+    onLoggedOut: () -> Unit = {}
+) {
+    var selectedTab by remember { mutableStateOf(0) }
+    val tabBackStack = remember { mutableStateListOf<Int>() }
+    var showSubscriptionDialog by remember { mutableStateOf(false) }
+    var highlightGeminiGuide by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val colors = LocalAppColors.current
+
+    val navigateToTab: (Int) -> Unit = { target ->
+        if (target != selectedTab) {
+            if (target == 0) {
+                tabBackStack.clear()
+            } else {
+                if (tabBackStack.lastOrNull() != selectedTab) {
+                    tabBackStack.add(selectedTab)
+                }
+            }
+            selectedTab = target
+        }
+    }
+
+    BackHandler(enabled = showSubscriptionDialog || tabBackStack.isNotEmpty() || selectedTab != 0) {
+        when {
+            showSubscriptionDialog -> showSubscriptionDialog = false
+            tabBackStack.isNotEmpty() -> {
+                val previous = tabBackStack.removeAt(tabBackStack.lastIndex)
+                if (previous != 2) highlightGeminiGuide = false
+                selectedTab = previous
+            }
+            selectedTab != 0 -> {
+                highlightGeminiGuide = false
+                selectedTab = 0
+            }
+        }
+    }
+
+    LaunchedEffect(redirectToInfoTrigger) {
+        if (redirectToInfoTrigger > 0) {
+            highlightGeminiGuide = true
+            navigateToTab(2)
+        }
+    }
+
+    val handleHomeStartStop: () -> Unit = {
+        onStartStop()
+    }
+
+    val handleRequireApiKey: () -> Unit = {
+        Toast.makeText(
+            context,
+            "Please add your Gemini API key in Settings first.",
+            Toast.LENGTH_LONG
+        ).show()
+        highlightGeminiGuide = true
+        navigateToTab(2)
+    }
+
+    LiquidGlassBackground {
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f)) {
+                AnimatedContent(
+                    targetState = selectedTab,
+                    transitionSpec = {
+                        val dir = if (targetState > initialState) 1 else -1
+                        (slideInHorizontally(tween(340, easing = FastOutSlowInEasing)) { dir * it / 6 } +
+                                scaleIn(initialScale = 0.965f, animationSpec = tween(340, easing = FastOutSlowInEasing)) +
+                                fadeIn(tween(260))) togetherWith
+                                (slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { -dir * it / 8 } +
+                                        scaleOut(targetScale = 0.98f, animationSpec = tween(260, easing = FastOutSlowInEasing)) +
+                                        fadeOut(tween(200)))
+                    },
+                    label = "tab_anim"
+                ) { tab ->
+                    when (tab) {
+                        0    -> HomeScreen(
+                            isRunning = isRunning,
+                            onStartStop = handleHomeStartStop,
+                            onToggleDarkMode = onToggleDarkMode,
+                            onNavigateTab = navigateToTab,
+                            onRequireApiKey = handleRequireApiKey,
+                            onOpenSubscription = { showSubscriptionDialog = true }
+                        )
+                        1    -> HistoryScreen(
+                            messages = messages,
+                            onClearHistory = onClearHistory,
+                            onSendMessage = onSendMessage,
+                            isProcessing = isProcessing
+                        )
+                        2    -> SettingsScreen(
+                            prefs = prefs,
+                            onLanguageChanged = onLanguageChanged,
+                            onOpenSubscription = { showSubscriptionDialog = true },
+                            onLoggedOut = onLoggedOut,
+                            highlightGeminiSetup = highlightGeminiGuide,
+                            onGeminiKeySaved = { highlightGeminiGuide = false }
+                        )
+                        3    -> ProfileScreen(
+                            prefs = prefs,
+                            highlightGeminiSetup = highlightGeminiGuide,
+                            onOpenSubscription = { showSubscriptionDialog = true },
+                            onLoggedOut = onLoggedOut,
+                            onGeminiKeySaved = { highlightGeminiGuide = false }
+                        )
+                        else -> HomeScreen(
+                            isRunning = isRunning,
+                            onStartStop = handleHomeStartStop,
+                            onToggleDarkMode = onToggleDarkMode,
+                            onNavigateTab = navigateToTab,
+                            onRequireApiKey = handleRequireApiKey,
+                            onOpenSubscription = { showSubscriptionDialog = true }
+                        )
+                    }
+                }
+            }
+
+            BottomNav(
+                selectedTab = selectedTab,
+                isRunning = isRunning,
+                onTabSelected = {
+                    if (it != 2) highlightGeminiGuide = false
+                    navigateToTab(it)
+                },
+                onCenterOrbClick = handleHomeStartStop
+            )
+        }
+
+        if (showSubscriptionDialog) {
+            SubscriptionPaywallDialog(onDismiss = { showSubscriptionDialog = false })
+        }
+
+        if (askNicknameAfterLogin) {
+            var nicknameInput by remember { mutableStateOf(prefs.userName) }
+            AlertDialog(
+                onDismissRequest = { onNicknamePromptDismissed() },
+                containerColor = Color(0xFF12141C),
+                titleContentColor = Color.White,
+                textContentColor = Color(0xFFCBD5E1),
+                title = {
+                    Text(
+                        text = "What should Vash call you?",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Enter your preferred nickname (separate from your login name).",
+                            fontSize = 13.sp,
+                            color = Color(0xFF94A3B8)
+                        )
+                        OutlinedTextField(
+                            value = nicknameInput,
+                            onValueChange = { nicknameInput = it },
+                            singleLine = true,
+                            placeholder = { Text("e.g. Boss, Bhai, Sir, Nickname") },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = Color(0xFFF3C64F),
+                                unfocusedBorderColor = Color(0xFF334155)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            val trimmed = nicknameInput.trim()
+                            if (trimmed.isNotEmpty()) {
+                                prefs.userName = trimmed
+                            }
+                            onNicknamePromptDismissed()
+                        },
+                        enabled = nicknameInput.trim().length >= 2,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF3C64F))
+                    ) {
+                        Text("Save", color = Color.Black, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { onNicknamePromptDismissed() }) {
+                        Text("Skip", color = Color(0xFF94A3B8))
+                    }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+fun BottomNav(
+    selectedTab: Int,
+    isRunning: Boolean = false,
+    onTabSelected: (Int) -> Unit,
+    onCenterOrbClick: () -> Unit = {}
+) {
+    val colors = LocalAppColors.current
+    val isDark = colors.isDark
+    val goldAccent = if (isDark) Color(0xFFF3C64F) else colors.glowColor
+    val champagne = Color(0xFFFFF2CC)
+    val scope = rememberCoroutineScope()
+
+    val activeSlotIndex = when (selectedTab) {
+        0 -> 0f
+        1 -> 1f
+        2 -> 3f
+        3 -> 4f
+        else -> 0f
+    }
+    val travellingSlot by animateFloatAsState(
+        targetValue = activeSlotIndex,
+        animationSpec = spring(dampingRatio = 0.70f, stiffness = 340f),
+        label = "wave_travel"
+    )
+    val activeGlow by animateFloatAsState(
+        targetValue = if (isRunning) 1f else 0f,
+        animationSpec = tween(550, easing = FastOutSlowInEasing),
+        label = "mic_glow"
+    )
+
+    // Single coordinated animation loop for locked 60 FPS
+    val inf = rememberInfiniteTransition(label = "liquid_wave_single")
+    val masterPhase by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * Math.PI).toFloat(),
+        animationSpec = infiniteRepeatable(tween(8000, easing = LinearEasing)),
+        label = "master"
+    )
+
+    // Reused Path instances (zero per-frame GC allocation)
+    val fillPath = remember { Path() }
+    val edgePath = remember { Path() }
+    val backWavePath = remember { Path() }
+
+    val rippleProgress = remember { Animatable(1f) }
+    var rippleOriginX by remember { mutableFloatStateOf(0.5f) }
+    var centerPressed by remember { mutableStateOf(false) }
+
+    val centerScale by animateFloatAsState(
+        targetValue = if (centerPressed) 1.12f else if (isRunning) 1.06f else 1.0f,
+        animationSpec = spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium),
+        label = "center_scl"
+    )
+
+    fun triggerRipple(normX: Float) {
+        rippleOriginX = normX
+        scope.launch {
+            rippleProgress.snapTo(0f)
+            rippleProgress.animateTo(1f, tween(680, easing = FastOutSlowInEasing))
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .height(98.dp),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        // Zero-Allocation Organic Liquid Wave Canvas
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(86.dp)
+                .align(Alignment.BottomCenter)
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val baseTop = 25.dp.toPx()
+                val centerRise = 20.dp.toPx()
+                val activeNormX = (travellingSlot + 0.5f) / 5f
+                val waveAmp = (2.4f + 2.0f * activeGlow).dp.toPx()
+                val waveT = masterPhase * (1f + activeGlow * 0.6f)
+
+                fillPath.reset()
+                edgePath.reset()
+                backWavePath.reset()
+
+                val steps = 28
+                var prevX = 0f
+                var prevY = 0f
+                var prevBackY = 0f
+
+                for (i in 0..steps) {
+                    val nx = i.toFloat() / steps
+                    val x = nx * w
+                    val distCenter = (nx - 0.5f) / 0.16f
+                    val centerCrest = kotlin.math.exp((-distCenter * distCenter).toDouble()).toFloat() * centerRise
+                    val distActive = (nx - activeNormX) / 0.10f
+                    val activeDeform = kotlin.math.exp((-distActive * distActive).toDouble()).toFloat() * 5.dp.toPx()
+                    val organic = kotlin.math.sin(waveT + nx * 6.5f) * waveAmp
+                    val backOrganic = kotlin.math.cos(waveT * 0.8f - nx * 5.2f) * (waveAmp * 0.9f)
+                    val edgeDrop = ((nx - 0.5f) * 2f).let { it * it } * 4.5.dp.toPx()
+
+                    val y = (baseTop - centerCrest - activeDeform + organic + edgeDrop)
+                        .coerceIn(4.dp.toPx(), h - 10.dp.toPx())
+                    val backY = (baseTop - 4.dp.toPx() - centerCrest * 1.05f + backOrganic + edgeDrop)
+                        .coerceIn(2.dp.toPx(), h - 12.dp.toPx())
+
+                    if (i == 0) {
+                        fillPath.moveTo(0f, h)
+                        fillPath.lineTo(0f, y)
+                        edgePath.moveTo(0f, y)
+                        backWavePath.moveTo(0f, h)
+                        backWavePath.lineTo(0f, backY)
+                    } else {
+                        val midX = (prevX + x) * 0.5f
+                        val midY = (prevY + y) * 0.5f
+                        val midBackY = (prevBackY + backY) * 0.5f
+                        fillPath.quadraticTo(prevX, prevY, midX, midY)
+                        edgePath.quadraticTo(prevX, prevY, midX, midY)
+                        backWavePath.quadraticTo(prevX, prevBackY, midX, midBackY)
+                    }
+                    prevX = x
+                    prevY = y
+                    prevBackY = backY
+                }
+                fillPath.lineTo(w, prevY)
+                fillPath.lineTo(w, h)
+                fillPath.close()
+                edgePath.lineTo(w, prevY)
+                backWavePath.lineTo(w, prevBackY)
+                backWavePath.lineTo(w, h)
+                backWavePath.close()
+
+                // Secondary translucent back-wave for 3D water depth
+                drawPath(
+                    path = backWavePath,
+                    brush = Brush.verticalGradient(
+                        0f to goldAccent.copy(alpha = if (isDark) 0.14f else 0.18f),
+                        0.4f to (if (isDark) Color(0x66121622) else Color(0x66FFF4D6)),
+                        1f to Color.Transparent
+                    )
+                )
+
+                clipPath(fillPath) {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0f to (if (isDark) Color(0xCC171C28) else Color(0xEBFFFFFF)),
+                            0.55f to (if (isDark) Color(0xDC0B0E15) else Color(0xD9FFF9EC)),
+                            1f to (if (isDark) Color(0xEC06070A) else Color(0xE6F7EFE0))
+                        )
+                    )
+
+                    // Center core light pool reflected onto surrounding liquid surface
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            0f to goldAccent.copy(alpha = 0.24f + 0.22f * activeGlow),
+                            0.6f to champagne.copy(alpha = 0.08f),
+                            1f to Color.Transparent,
+                            center = Offset(w * 0.5f, baseTop - 6.dp.toPx()),
+                            radius = w * 0.28f
+                        ),
+                        radius = w * 0.28f,
+                        center = Offset(w * 0.5f, baseTop - 6.dp.toPx())
+                    )
+
+                    // Active tab golden illumination pool
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            0f to goldAccent.copy(alpha = if (isDark) 0.26f else 0.30f),
+                            1f to Color.Transparent,
+                            center = Offset(w * activeNormX, h * 0.62f),
+                            radius = 54.dp.toPx()
+                        ),
+                        radius = 54.dp.toPx(),
+                        center = Offset(w * activeNormX, h * 0.62f)
+                    )
+
+                    // Subtle moving water reflection sweep
+                    val shimmerX = w * (-0.25f + 1.5f * (masterPhase / (2f * Math.PI).toFloat()))
+                    drawRect(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color.White.copy(alpha = if (isDark) 0.05f else 0.22f),
+                                goldAccent.copy(alpha = if (isDark) 0.08f else 0.14f),
+                                Color.Transparent
+                            ),
+                            start = Offset(shimmerX - 80.dp.toPx(), 0f),
+                            end = Offset(shimmerX + 80.dp.toPx(), h)
+                        )
+                    )
+                }
+
+                // Soft wave edge highlight
+                drawPath(
+                    path = edgePath,
+                    brush = Brush.horizontalGradient(
+                        0f to goldAccent.copy(alpha = 0.20f),
+                        0.28f to Color.White.copy(alpha = if (isDark) 0.42f else 0.85f),
+                        0.5f to goldAccent.copy(alpha = 0.85f + 0.15f * activeGlow),
+                        0.72f to Color.White.copy(alpha = if (isDark) 0.42f else 0.85f),
+                        1f to goldAccent.copy(alpha = 0.20f)
+                    ),
+                    style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+
+            // 5-Slot Navigation Row
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = 24.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    NavItem(
+                        icon = Icons.Outlined.Home,
+                        label = "Home",
+                        selected = selectedTab == 0,
+                        goldAccent = goldAccent,
+                        onClick = {
+                            triggerRipple(0.10f)
+                            onTabSelected(0)
+                        }
+                    )
+                }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    NavItem(
+                        icon = Icons.Outlined.History,
+                        label = "Chat",
+                        selected = selectedTab == 1,
+                        goldAccent = goldAccent,
+                        onClick = {
+                            triggerRipple(0.30f)
+                            onTabSelected(1)
+                        }
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    NavItem(
+                        icon = Icons.Outlined.Settings,
+                        label = "Setting",
+                        selected = selectedTab == 2,
+                        goldAccent = goldAccent,
+                        onClick = {
+                            triggerRipple(0.70f)
+                            onTabSelected(2)
+                        }
+                    )
+                }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    NavItem(
+                        icon = Icons.Outlined.PersonOutline,
+                        label = "Profile",
+                        selected = selectedTab == 3,
+                        goldAccent = goldAccent,
+                        onClick = {
+                            triggerRipple(0.90f)
+                            onTabSelected(3)
+                        }
+                    )
+                }
+            }
+        }
+
+        // Seamless Liquid-Integrated Center Waveform (NO separate circle border — melts into the wave crest)
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 10.dp)
+                .size(width = 76.dp, height = 64.dp)
+                .graphicsLayer {
+                    val breath = 1f + 0.035f * kotlin.math.sin(masterPhase * 4f)
+                    scaleX = centerScale * breath
+                    scaleY = centerScale * breath
+                }
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {
+                    centerPressed = true
+                    triggerRipple(0.50f)
+                    onCenterOrbClick()
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            LaunchedEffect(centerPressed) {
+                if (centerPressed) {
+                    kotlinx.coroutines.delay(180)
+                    centerPressed = false
+                }
+            }
+
+            // Soft volumetric light pool & rising micro-particles emerging from the liquid surface
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val c = Offset(size.width / 2f, size.height / 2f)
+
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0f to goldAccent.copy(alpha = 0.36f + 0.34f * activeGlow),
+                        0.45f to champagne.copy(alpha = 0.14f + 0.14f * activeGlow),
+                        1f to Color.Transparent,
+                        center = c,
+                        radius = size.minDimension * 0.52f
+                    ),
+                    radius = size.minDimension * 0.52f,
+                    center = c
+                )
+
+                // Rising liquid sparks
+                for (p in 0 until 6) {
+                    val ang = masterPhase * (1.4f + (p % 3) * 0.4f) + p * 1.05f
+                    val rx = 20.dp.toPx() * (0.45f + 0.4f * kotlin.math.sin(masterPhase * 2f + p))
+                    val px = c.x + kotlin.math.cos(ang) * rx
+                    val py = c.y + kotlin.math.sin(ang * 0.8f) * 14.dp.toPx()
+                    drawCircle(
+                        color = (if (p % 2 == 0) champagne else goldAccent).copy(alpha = 0.50f + 0.40f * activeGlow),
+                        radius = 1.3.dp.toPx(),
+                        center = Offset(px, py)
+                    )
+                }
+            }
+
+            // Signature 7-bar glowing waveform resting directly in the liquid crest
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                val barColor = if (isRunning) Color(0xFF4ADE80) else goldAccent
+                val baseHeights = listOf(10f, 18f, 26f, 34f, 24f, 16f, 9f)
+                val waveT = masterPhase * (if (isRunning) 7f else 3.5f)
+                baseHeights.forEachIndexed { idx, baseH ->
+                    val dyn = if (isRunning) {
+                        0.55f + 0.60f * ((kotlin.math.sin(waveT + idx * 0.9f) + 1f) * 0.5f)
+                    } else {
+                        0.85f + 0.15f * kotlin.math.sin(waveT + idx * 0.7f)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .width(2.8.dp)
+                            .height((baseH * dyn).dp)
+                            .background(
+                                Brush.verticalGradient(listOf(Color.White, barColor, Color.White.copy(alpha = 0.8f))),
+                                CircleShape
+                            )
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  NAV ITEM (Spring Scale, Gold Glow & Label Slide/Fade)
+// ─────────────────────────────────────────────────────────────
+
+@Composable
+fun NavItem(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    goldAccent: Color = LocalAppColors.current.glowColor,
+    onClick: () -> Unit
+) {
+    val colors = LocalAppColors.current
+    val activeFactor by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium),
+        label = "nav_item_factor"
+    )
+
+    val tintColor = lerp(
+        start = colors.textMuted,
+        stop = if (colors.isDark) Color.White else colors.textDark,
+        fraction = activeFactor
+    )
+
+    val scale = 1f + (0.16f * activeFactor)
+    val floatOffset = (-2.dp) * activeFactor
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(54.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { onClick() }
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                translationY = floatOffset.toPx()
+            }
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (selected) goldAccent else tintColor,
+                modifier = Modifier.size(21.dp)
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = label,
+                fontSize = 9.5.sp,
+                color = tintColor,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                modifier = Modifier.graphicsLayer {
+                    alpha = 0.72f + 0.28f * activeFactor
+                    translationY = (2.dp.toPx()) * (1f - activeFactor)
+                }
+            )
+        }
+    }
+}

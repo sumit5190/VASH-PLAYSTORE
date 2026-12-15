@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Vash AI</string>
+    <string name="accessibility_service_description">Vash AI - Aapke commands sunkar automatically text type karega. Jaise "ye type karo Hello" bolne par WhatsApp ya kisi bhi app mein type ho jayega.</string>
+
+</resources>
