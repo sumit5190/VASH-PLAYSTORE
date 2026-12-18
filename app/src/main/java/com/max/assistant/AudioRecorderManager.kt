@@ -97,6 +97,38 @@ class AudioRecorderManager {
 
     private var adaptiveNoiseFloor = 200.0f
     private var calibrationCount = 0
+    private var smoothedFarFieldGain = 1.0f
+
+    private fun applyFarFieldGain(
+        src: ByteArray,
+        bytesRead: Int,
+        rms: Float,
+        maxGain: Float,
+        targetRms: Float = 2400.0f
+    ): ByteArray {
+        val desiredGain = if (rms in 35.0f..targetRms) {
+            (targetRms / rms).coerceIn(1.0f, maxGain)
+        } else {
+            1.0f
+        }
+        // Smooth gain transitions to avoid sudden clicks
+        smoothedFarFieldGain = (smoothedFarFieldGain * 0.65f) + (desiredGain * 0.35f)
+        if (smoothedFarFieldGain <= 1.08f) return src
+
+        val out = ByteArray(bytesRead)
+        val g = smoothedFarFieldGain
+        for (i in 0 until bytesRead - 1 step 2) {
+            val low = src[i].toInt() and 0xFF
+            val high = src[i + 1].toInt()
+            val sample = (high shl 8) or low
+            var boosted = (sample * g).toInt()
+            if (boosted > 32767) boosted = 32767
+            if (boosted < -32768) boosted = -32768
+            out[i] = (boosted and 0xFF).toByte()
+            out[i + 1] = ((boosted shr 8) and 0xFF).toByte()
+        }
+        return out
+    }
 
     private val lookbackBuffer = ConcurrentLinkedDeque<ByteArray>()
     private val conversationLookbackBuffer = ConcurrentLinkedDeque<ByteArray>()
@@ -245,7 +277,9 @@ class AudioRecorderManager {
                             }
 
                             if (!isMuted) {
-                                onVoskAudioChunkAvailable?.invoke(buffer, bytesRead)
+                                // Far-field 8x AGC boost so wake word spoken from 4-5m away is crystal clear to Vosk
+                                val boostedForVosk = applyFarFieldGain(buffer, bytesRead, rms, maxGain = 8.0f)
+                                onVoskAudioChunkAvailable?.invoke(boostedForVosk, bytesRead)
                             }
                         } else {
                             // ── CONVERSATION MODE: Continuous audio stream to Gemini Server VAD ──
@@ -253,9 +287,10 @@ class AudioRecorderManager {
                             // hear soft speech and short words accurately without clipped syllables.
                             isStreamingGated = false
                             if (!isMuted) {
-                                onRawAudioChunkAvailable?.invoke(buffer, bytesRead)
+                                val boostedForGemini = applyFarFieldGain(buffer, bytesRead, rms, maxGain = 3.5f, targetRms = 1800.0f)
+                                onRawAudioChunkAvailable?.invoke(boostedForGemini, bytesRead)
                                 if (onAudioChunkAvailable != null) {
-                                    val base64 = Base64.encodeToString(buffer.copyOf(bytesRead), Base64.NO_WRAP)
+                                    val base64 = Base64.encodeToString(boostedForGemini.copyOf(bytesRead), Base64.NO_WRAP)
                                     onAudioChunkAvailable?.invoke(base64)
                                 }
                             }
