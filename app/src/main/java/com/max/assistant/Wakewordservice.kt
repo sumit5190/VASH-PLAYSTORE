@@ -1664,7 +1664,23 @@ class WakeWordService : Service(),
                 lastMediaCheckMs = nowVoskMs
                 val am = systemAudioManager ?: (getSystemService(Context.AUDIO_SERVICE) as? AudioManager).also { systemAudioManager = it }
                 val ownPlayback = isMAXCurrentlySpeaking || OfflineTTS.isSpeaking || (audioPlayer?.isPlayingState == true)
-                cachedExternalMediaPlaying = (am?.isMusicActive == true) && !ownPlayback
+                val rawMediaPlaying = (am?.isMusicActive == true) && !ownPlayback
+                if (rawMediaPlaying) {
+                    lastExternalMediaSeenMs = nowVoskMs
+                }
+                val fgPkg = try {
+                    MJAccessibilityService.instance?.rootInActiveWindow?.packageName?.toString()?.lowercase() ?: ""
+                } catch (_: Exception) { "" }
+                val inReelsOrVideoApp = fgPkg.isNotEmpty() && (
+                    fgPkg.contains("instagram") || fgPkg.contains("youtube") ||
+                    fgPkg.contains("musically") || fgPkg.contains("tiktok") ||
+                    fgPkg.contains("snapchat") || fgPkg.contains("mohalla") ||
+                    fgPkg.contains("shortvideos") || fgPkg.contains("netflix") ||
+                    fgPkg.contains("hotstar") || fgPkg.contains("spotify") ||
+                    fgPkg.contains("facebook.katana")
+                )
+                // Sticky 3s cooldown prevents false wakes during brief silence between scrolling Reels
+                cachedExternalMediaPlaying = rawMediaPlaying || inReelsOrVideoApp || (nowVoskMs - lastExternalMediaSeenMs < 3000L)
             }
 
             if (isVoskListening && !wakeWordJustDetected && recognizer != null) {
@@ -1811,12 +1827,15 @@ class WakeWordService : Service(),
 
 
 
+    private var lastExternalMediaSeenMs = 0L
+
     private fun extractWakeWordAndCommand(text: String, strictMediaMode: Boolean = false): Pair<Boolean, String?> {
         val cleanText = text.lowercase().trim().replace(Regex("[,!?.()]"), " ").replace(Regex("\\s+"), " ")
+        val hadLeadingUnk = cleanText.startsWith("[unk]")
         val rawTokens = cleanText.split(" ").filter { it.isNotBlank() }.dropWhile { it == "[unk]" }
         if (rawTokens.isEmpty()) return Pair(false, null)
 
-        val validHelloWords = setOf("hello", "hey", "hi", "suno", "namaste")
+        val validHelloWords = setOf("hello", "hey", "hi", "ok", "okay", "suno", "namaste")
         val customWakeWords = try {
             prefs.getCustomWakeWords().map { it.lowercase().trim() }.filter { it.isNotBlank() }.toSet()
         } catch (e: Exception) {
@@ -1836,6 +1855,27 @@ class WakeWordService : Service(),
             setOf("nova", "nava", "noah")
         }
         val allWakeWords = (customWakeWords + phoneticMaxVariants + phoneticNovaVariants).toSet()
+
+        // During Reels / Video / Media playback:
+        // Reject bare 1-word "max"/"nova" and reject noisy background audio with leading [unk] or long dialogue.
+        if (strictMediaMode) {
+            if (hadLeadingUnk || rawTokens.size > 6) {
+                return Pair(false, null)
+            }
+            if (validHelloWords.contains(rawTokens[0]) && rawTokens.size > 1 && allWakeWords.contains(rawTokens[1])) {
+                val commandTokens = rawTokens.drop(2)
+                val command = if (commandTokens.isEmpty() || commandTokens.any { it == "[unk]" }) null else commandTokens.joinToString(" ").trim()
+                return Pair(true, command)
+            }
+            for (phrase in customWakeWords) {
+                if (phrase.contains(" ") && cleanText.startsWith(phrase)) {
+                    val remainder = cleanText.removePrefix(phrase).trim()
+                    val command = if (remainder.isBlank()) null else remainder
+                    return Pair(true, command)
+                }
+            }
+            return Pair(false, null)
+        }
 
         // 1. Direct wake word at the very beginning (e.g., "max", "mex", "nova", "mac open youtube")
         if (allWakeWords.contains(rawTokens[0])) {
