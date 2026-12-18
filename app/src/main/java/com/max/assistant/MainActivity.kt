@@ -21,6 +21,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.History
@@ -959,7 +961,9 @@ fun MainShell(
     onLoggedOut: () -> Unit = {},
     onOnboardingCleared: () -> Unit = {}
 ) {
-    var selectedTab by remember { mutableStateOf(0) }
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 4 })
+    val navScope = rememberCoroutineScope()
+    val selectedTab = pagerState.currentPage
     val tabBackStack = remember { mutableStateListOf<Int>() }
     var showSubscriptionDialog by remember { mutableStateOf(false) }
     var showFreeLaunchUpgradePopup by remember { mutableStateOf(false) }
@@ -986,30 +990,52 @@ fun MainShell(
         }
     }
 
-    val navigateToTab: (Int) -> Unit = { target ->
-        if (target != selectedTab) {
-            if (target == 0) {
-                tabBackStack.clear()
-            } else {
-                if (tabBackStack.lastOrNull() != selectedTab) {
-                    tabBackStack.add(selectedTab)
-                }
-            }
-            selectedTab = target
+    LaunchedEffect(pagerState.currentPage) {
+        if (pagerState.currentPage != 2) {
+            highlightGeminiGuide = false
         }
     }
 
-    BackHandler(enabled = showSubscriptionDialog || tabBackStack.isNotEmpty() || selectedTab != 0) {
+    val navigateToTab: (Int) -> Unit = { target ->
+        val clamped = target.coerceIn(0, 3)
+        if (clamped != pagerState.currentPage) {
+            if (clamped == 0) {
+                tabBackStack.clear()
+            } else {
+                if (tabBackStack.lastOrNull() != pagerState.currentPage) {
+                    tabBackStack.add(pagerState.currentPage)
+                }
+            }
+            navScope.launch {
+                pagerState.animateScrollToPage(
+                    page = clamped,
+                    animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
+                )
+            }
+        }
+    }
+
+    BackHandler(enabled = showSubscriptionDialog || tabBackStack.isNotEmpty() || pagerState.currentPage != 0) {
         when {
             showSubscriptionDialog -> showSubscriptionDialog = false
             tabBackStack.isNotEmpty() -> {
-                val previous = tabBackStack.removeAt(tabBackStack.lastIndex)
+                val previous = tabBackStack.removeAt(tabBackStack.lastIndex).coerceIn(0, 3)
                 if (previous != 2) highlightGeminiGuide = false
-                selectedTab = previous
+                navScope.launch {
+                    pagerState.animateScrollToPage(
+                        page = previous,
+                        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing)
+                    )
+                }
             }
-            selectedTab != 0 -> {
+            pagerState.currentPage != 0 -> {
                 highlightGeminiGuide = false
-                selectedTab = 0
+                navScope.launch {
+                    pagerState.animateScrollToPage(
+                        page = 0,
+                        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing)
+                    )
+                }
             }
         }
     }
@@ -1023,6 +1049,7 @@ fun MainShell(
 
     val handleHomeStartStop: () -> Unit = {
         if (!isRunning && activePlan == PlanTier.MAX && isSubscribed) {
+            onStartStop()
             showNovaMaxPickerDialog = true
         } else {
             onStartStop()
@@ -1064,11 +1091,12 @@ fun MainShell(
                 .then(if (anyModalVisible) Modifier.blur(14.dp) else Modifier)
         ) {
             Box(Modifier.weight(1f)) {
-                // Fast, zero-lag tab transition (no heavy simultaneous slide+scale overdraw)
-                Crossfade(
-                    targetState = selectedTab,
-                    animationSpec = tween(140, easing = FastOutSlowInEasing),
-                    label = "tab_anim"
+                // Smooth horizontal swipe & tab-click slide transition
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize(),
+                    beyondViewportPageCount = 1,
+                    userScrollEnabled = !anyModalVisible
                 ) { tab ->
                     when (tab) {
                         0    -> HomeScreen(
@@ -1113,8 +1141,10 @@ fun MainShell(
                 }
             }
 
+            val livePagePos = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 3f)
             BottomNav(
                 selectedTab = selectedTab,
+                livePagePosition = livePagePos,
                 isRunning = isRunning,
                 onTabSelected = {
                     if (it != 2) highlightGeminiGuide = false
@@ -1146,20 +1176,7 @@ fun MainShell(
         }
 
         if (showNovaMaxPickerDialog) {
-            NovaMaxChooserModal(
-                currentPersona = prefs.activeAssistantPersona,
-                onSelectMax = {
-                    prefs.activeAssistantPersona = "max"
-                    WakeWordService.activeInstance?.switchAssistantPersona("max", speakHandoff = false)
-                    showNovaMaxPickerDialog = false
-                    onStartStop()
-                },
-                onSelectNova = {
-                    prefs.activeAssistantPersona = "nova"
-                    WakeWordService.activeInstance?.switchAssistantPersona("nova", speakHandoff = false)
-                    showNovaMaxPickerDialog = false
-                    onStartStop()
-                },
+            NovaMaxActivatedModal(
                 onDismiss = { showNovaMaxPickerDialog = false }
             )
         }
@@ -1318,33 +1335,34 @@ fun MainShell(
 }
 
 @Composable
-private fun NovaMaxChooserModal(
-    currentPersona: String,
-    onSelectMax: () -> Unit,
-    onSelectNova: () -> Unit,
+private fun NovaMaxActivatedModal(
     onDismiss: () -> Unit
 ) {
     val colors = LocalAppColors.current
     val goldAccent = if (colors.isDark) Color(0xFFF3C64F) else colors.glowColor
     val champagneAccent = Color(0xFFFDE68A)
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(4000)
+        onDismiss()
+    }
     DynamicGlassModal(accent = goldAccent, onDismiss = onDismiss) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                text = "NOVA × MAX",
+                text = "MAX × NOVA ACTIVATED",
                 fontSize = 11.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = goldAccent,
                 letterSpacing = 1.4.sp
             )
             Text(
-                text = "Kise activate karna hai?",
+                text = "Max & Nova Both Activated",
                 fontSize = 20.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = colors.textDark
             )
         }
         Text(
-            text = "MAX Plan mein aapke paas Max aur Nova dono hain. Kisi ko bhi choose karein — ya baat karte waqt bol kar switch karein.",
+            text = "For Max say \"Max\", and for Nova say \"Nova\". Dono voice assistants ab active hain.",
             fontSize = 12.5.sp,
             lineHeight = 18.sp,
             color = colors.textMuted
@@ -1353,22 +1371,19 @@ private fun NovaMaxChooserModal(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            val isMax = !currentPersona.equals("nova", ignoreCase = true)
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(18.dp))
-                    .clickable { onSelectMax() }
                     .background(
                         Brush.verticalGradient(
-                            if (isMax) listOf(goldAccent.copy(alpha = 0.24f), goldAccent.copy(alpha = 0.08f))
-                            else listOf(Color(0x14FFFFFF), Color(0x06FFFFFF))
+                            listOf(goldAccent.copy(alpha = 0.22f), goldAccent.copy(alpha = 0.08f))
                         ),
                         RoundedCornerShape(18.dp)
                     )
                     .border(
-                        if (isMax) 1.4.dp else 0.8.dp,
-                        goldAccent.copy(alpha = if (isMax) 0.95f else 0.4f),
+                        1.2.dp,
+                        goldAccent.copy(alpha = 0.85f),
                         RoundedCornerShape(18.dp)
                     )
                     .padding(14.dp),
@@ -1381,35 +1396,32 @@ private fun NovaMaxChooserModal(
                     color = goldAccent
                 )
                 Text(
-                    text = "Female AI • Warm, Caring & Smart",
+                    text = "Soft, Warm & Caring",
                     fontSize = 11.sp,
                     lineHeight = 15.sp,
                     color = colors.textMuted
                 )
                 Text(
-                    text = if (isMax) "★ Last Active" else "Tap to Start",
-                    fontSize = 10.5.sp,
+                    text = "Say \"Max\"",
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = goldAccent
                 )
             }
 
-            val isNova = currentPersona.equals("nova", ignoreCase = true)
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(18.dp))
-                    .clickable { onSelectNova() }
                     .background(
                         Brush.verticalGradient(
-                            if (isNova) listOf(champagneAccent.copy(alpha = 0.24f), goldAccent.copy(alpha = 0.08f))
-                            else listOf(Color(0x14FFFFFF), Color(0x06FFFFFF))
+                            listOf(champagneAccent.copy(alpha = 0.22f), goldAccent.copy(alpha = 0.08f))
                         ),
                         RoundedCornerShape(18.dp)
                     )
                     .border(
-                        if (isNova) 1.4.dp else 0.8.dp,
-                        champagneAccent.copy(alpha = if (isNova) 0.95f else 0.4f),
+                        1.2.dp,
+                        champagneAccent.copy(alpha = 0.85f),
                         RoundedCornerShape(18.dp)
                     )
                     .padding(14.dp),
@@ -1422,14 +1434,14 @@ private fun NovaMaxChooserModal(
                     color = champagneAccent
                 )
                 Text(
-                    text = "Male AI • Sharp, Fast & Energetic",
+                    text = "Sharp & Intelligent",
                     fontSize = 11.sp,
                     lineHeight = 15.sp,
                     color = colors.textMuted
                 )
                 Text(
-                    text = if (isNova) "★ Last Active" else "Tap to Start",
-                    fontSize = 10.5.sp,
+                    text = "Say \"Nova\"",
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = champagneAccent
                 )
@@ -1441,15 +1453,18 @@ private fun NovaMaxChooserModal(
                 .height(42.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .clickable { onDismiss() }
-                .background(colors.inputBg, RoundedCornerShape(14.dp))
-                .border(0.8.dp, colors.lineCol, RoundedCornerShape(14.dp)),
+                .background(
+                    Brush.horizontalGradient(listOf(goldAccent.copy(alpha = 0.24f), champagneAccent.copy(alpha = 0.16f))),
+                    RoundedCornerShape(14.dp)
+                )
+                .border(0.9.dp, goldAccent.copy(alpha = 0.6f), RoundedCornerShape(14.dp)),
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = "Cancel",
+                text = "Got It",
                 fontSize = 12.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.textMuted
+                fontWeight = FontWeight.Bold,
+                color = colors.textDark
             )
         }
     }
@@ -1458,6 +1473,7 @@ private fun NovaMaxChooserModal(
 @Composable
 fun BottomNav(
     selectedTab: Int,
+    livePagePosition: Float = selectedTab.toFloat(),
     isRunning: Boolean = false,
     onTabSelected: (Int) -> Unit,
     onCenterOrbClick: () -> Unit = {}
@@ -1468,16 +1484,15 @@ fun BottomNav(
     val champagne = Color(0xFFFFF2CC)
     val scope = rememberCoroutineScope()
 
-    val activeSlotIndex = when (selectedTab) {
-        0 -> 0f
-        1 -> 1f
-        2 -> 3f
-        3 -> 4f
-        else -> 0f
+    val clampedPos = livePagePosition.coerceIn(0f, 3f)
+    val activeSlotIndex = when {
+        clampedPos <= 1f -> clampedPos
+        clampedPos <= 2f -> 1f + (clampedPos - 1f) * 2f
+        else -> clampedPos + 1f
     }
     val travellingSlot by animateFloatAsState(
         targetValue = activeSlotIndex,
-        animationSpec = spring(dampingRatio = 0.70f, stiffness = 340f),
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 700f),
         label = "wave_travel"
     )
     val activeGlow by animateFloatAsState(

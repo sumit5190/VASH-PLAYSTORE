@@ -1,6 +1,8 @@
-﻿package com.max.assistant
+package com.max.assistant
 
 import android.util.Log
+import com.max.assistant.entity.EntityDisambiguationStore
+import com.max.assistant.entity.HybridMatcher
 
 /**
  * ═══════════════════════════════════════════════════════════════════════
@@ -33,6 +35,32 @@ object FastIntentRouter {
     fun matchFastIntent(speech: String, callName: String = "Boss"): RouteResult {
         val trimmed = speech.trim()
         if (trimmed.isEmpty() || trimmed.length < 2) return UNMATCHED
+
+        // Follow-up disambiguation routing: resolve against preserved candidates before any fresh intent/search
+        val pending = EntityDisambiguationStore.getActiveState()
+        if (pending != null) {
+            val isFollowUp = HybridMatcher.isCancelUtterance(trimmed) ||
+                HybridMatcher.parseOrdinalIndex(trimmed, pending.candidates.size) != null ||
+                EntityDisambiguationStore.matchesPendingCandidate(trimmed) ||
+                HybridMatcher.stripNegationPrefix(trimmed).first
+            if (isFollowUp) {
+                val target = "select_contact:$trimmed"
+                Log.i(TAG, "⚡ [PENDING_DISAMBIG_ROUTE] routing '$trimmed' -> '$target'")
+                return RouteResult(
+                    matched = true,
+                    toolTag = "[TOOL:$target]",
+                    cleanToolName = target,
+                    fastAckText = "",
+                    isLocalOnly = true,
+                    intent = UserIntent(
+                        type = IntentType.COMMUNICATION_CALL,
+                        confidence = 0.96f,
+                        rawUtterance = trimmed,
+                        matchedTarget = target
+                    )
+                )
+            }
+        }
 
         val initialIntent = IntentClassifier.classify(trimmed)
         val resolvedIntent = ContextualIntentResolver.resolve(initialIntent)

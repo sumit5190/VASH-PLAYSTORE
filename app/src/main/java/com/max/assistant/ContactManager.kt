@@ -10,6 +10,9 @@ import android.os.PowerManager
 import android.provider.ContactsContract
 import android.telecom.TelecomManager
 import android.util.Log
+import com.max.assistant.entity.EntityCandidate
+import com.max.assistant.entity.EntityType
+import com.max.assistant.entity.HybridMatcher
 import kotlinx.coroutines.*
 import kotlin.collections.iterator
 
@@ -44,16 +47,23 @@ object ContactManager {
         val label: String = "",
         val isFavorite: Boolean = false,
         val timesContacted: Int = 0,
-        val lastContactTime: Long = 0L
+        val lastContactTime: Long = 0L,
+        val contactId: String = "",
+        val lookupKey: String = "",
+        val rawName: String = name,
+        val relevanceScore: Double = 0.0
     )
 
     private data class RawContact(
         val name: String,
+        val rawName: String,
         val number: String,
         val label: String,
         val starred: Boolean,
         val timesContacted: Int,
-        val lastContactTime: Long
+        val lastContactTime: Long,
+        val contactId: String,
+        val lookupKey: String
     )
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -308,7 +318,9 @@ object ContactManager {
                     ContactsContract.CommonDataKinds.Phone.TYPE,
                     ContactsContract.CommonDataKinds.Phone.STARRED,
                     ContactsContract.CommonDataKinds.Phone.TIMES_CONTACTED,
-                    ContactsContract.CommonDataKinds.Phone.LAST_TIME_CONTACTED
+                    ContactsContract.CommonDataKinds.Phone.LAST_TIME_CONTACTED,
+                    ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
+                    ContactsContract.CommonDataKinds.Phone.LOOKUP_KEY
                 ),
                 null, null, null
             )
@@ -321,6 +333,8 @@ object ContactManager {
                     val starred = it.getInt(3) == 1
                     val timesContacted = it.getInt(4)
                     val lastContactTime = it.getLong(5)
+                    val contactId = it.getString(6) ?: ""
+                    val lookupKey = it.getString(7) ?: ""
 
                     val cleanedName = cleanName(name)
                     if (cleanedName.isEmpty()) continue
@@ -334,11 +348,14 @@ object ContactManager {
 
                     contacts.add(RawContact(
                         name = cleanedName,
+                        rawName = name.trim(),
                         number = number,
                         label = label,
                         starred = starred,
                         timesContacted = timesContacted,
-                        lastContactTime = lastContactTime
+                        lastContactTime = lastContactTime,
+                        contactId = contactId,
+                        lookupKey = lookupKey
                     ))
                 }
             }
@@ -438,144 +455,99 @@ object ContactManager {
     suspend fun searchContactsAsync(context: Context, query: String): List<Contact> = withContext(Dispatchers.Default) {
         val prefs = AppPreferences(context)
         val favorites = prefs.getFavoriteContacts()
-        val cleanedQuery = cleanName(query.trim())
+        val rawQuery = query.trim()
+        val cleanedQuery = cleanName(rawQuery)
 
         Log.d(TAG, "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-        Log.d(TAG, "🤖 AI-LEVEL SEARCH")
-        Log.d(TAG, "Query: '$query' → '$cleanedQuery'")
+        Log.d(TAG, "🤖 HYBRID BROAD CONTACT SEARCH")
+        Log.d(TAG, "Query: '$rawQuery' → '$cleanedQuery'")
         Log.d(TAG, "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
 
-        if (cleanedQuery.isEmpty()) return@withContext emptyList()
+        if (rawQuery.isEmpty() && cleanedQuery.isEmpty()) return@withContext emptyList()
 
-        // Load all contacts (cached)
         val allContacts = loadAllContacts(context)
-        val normQuery = normalize(cleanedQuery)
+        val effectiveQuery = rawQuery.ifBlank { cleanedQuery }
 
-        // ══════════════════════════════════════════════════════════════
-        // 1. EXACT NAME MATCH FIRST (HIGHEST PRIORITY)
-        // If user says "Ankit" and "Ankit" exists in contacts, return ONLY "Ankit".
-        // Never return "Ankit Papa", "Ankit Sahu", etc.
-        // ══════════════════════════════════════════════════════════════
-        val exactMatches = allContacts.filter { raw ->
-            val cleanRaw = cleanName(raw.name)
-            cleanRaw.equals(cleanedQuery, ignoreCase = true) ||
-            raw.name.trim().equals(cleanedQuery.trim(), ignoreCase = true) ||
-            normalize(cleanRaw) == normQuery
-        }
+        // 1. Score ALL contacts using HybridMatcher + relationship awareness (no early short-circuit)
+        val scoredCandidates = allContacts.mapNotNull { raw ->
+            val (hybridScore, _) = HybridMatcher.scoreForDiscovery(effectiveQuery, raw.rawName)
+            val relScore = matchRelationship(effectiveQuery, raw.rawName)
+            val bestBaseScore = maxOf(hybridScore, relScore)
 
-        if (exactMatches.isNotEmpty()) {
-            Log.d(TAG, "🎯 EXACT MATCH FOUND (${exactMatches.size} entries for '$cleanedQuery')")
-            val uniqueExactByNumber = exactMatches
-                .groupBy { normalizeNumber(it.number).ifBlank { it.number } }
-                .values
-                .map { group ->
-                    group.maxByOrNull { raw ->
-                        var score = 0.0
-                        val isFav = favorites.any { normalizeNumber(it.number) == normalizeNumber(raw.number) } || raw.starred
-                        if (isFav) score += 1000.0
-                        score += raw.timesContacted * 2.0
-                        if (raw.label == "Mobile") score += 5.0
-                        score
-                    }!!
-                }
-                .map { raw ->
-                    Contact(
-                        name = raw.name,
-                        number = raw.number,
-                        label = raw.label,
-                        isFavorite = favorites.any { normalizeNumber(it.number) == normalizeNumber(raw.number) } || raw.starred,
-                        timesContacted = raw.timesContacted,
-                        lastContactTime = raw.lastContactTime
-                    )
-                }
-            Log.d(TAG, "👑 UNIQUE EXACT MATCHES: ${uniqueExactByNumber.size} for '$cleanedQuery'")
-            return@withContext uniqueExactByNumber.take(3)
-        }
-
-        // ══════════════════════════════════════════════════════════════
-        // 2. RELATIONSHIP MATCH (Papa, Mummy, Mom, Dad, etc.)
-        // ══════════════════════════════════════════════════════════════
-        val relationshipMatches = allContacts.filter { raw ->
-            matchRelationship(cleanedQuery, raw.name) > 0.0
-        }
-        if (relationshipMatches.isNotEmpty()) {
-            val bestRel = relationshipMatches.maxByOrNull { raw ->
-                var score = 0.0
+            if (bestBaseScore >= 0.65) {
                 val isFav = favorites.any { normalizeNumber(it.number) == normalizeNumber(raw.number) } || raw.starred
-                if (isFav) score += 1000.0
-                score += raw.timesContacted * 2.0
-                score
-            }!!
-            val contact = Contact(
-                name = bestRel.name,
-                number = bestRel.number,
-                label = bestRel.label,
-                isFavorite = favorites.any { normalizeNumber(it.number) == normalizeNumber(bestRel.number) } || bestRel.starred,
-                timesContacted = bestRel.timesContacted,
-                lastContactTime = bestRel.lastContactTime
-            )
-            Log.d(TAG, "👑 RELATIONSHIP WINNER: '${contact.name}' -> ${contact.number}")
-            return@withContext listOf(contact)
-        }
-
-        // ══════════════════════════════════════════════════════════════
-        // 3. CANDIDATE MATCHES (Fuzzy / First-name)
-        // If user asked for "Ankit", but there is NO "Ankit", and multiple
-        // other contacts like "Ankit Papa", "Ankit Sahu" exist:
-        // Do NOT return multiple choices to prompt the user!
-        // Return emptyList() so the assistant reports contact was not found.
-        // Only return if there is exactly 1 unique matching candidate in the entire phone.
-        // ══════════════════════════════════════════════════════════════
-        val candidateMatches = allContacts.mapNotNull { raw ->
-            val fullNameScore = fuzzyMatch(cleanedQuery, raw.name)
-            val firstName = raw.name.split(" ").firstOrNull() ?: raw.name
-            val firstNameScore = fuzzyMatch(cleanedQuery, firstName) * 0.95
-            val bestScore = maxOf(fullNameScore, firstNameScore)
-
-            if (bestScore >= 0.75) {
                 val contact = Contact(
                     name = raw.name,
                     number = raw.number,
                     label = raw.label,
-                    isFavorite = favorites.any { normalizeNumber(it.number) == normalizeNumber(raw.number) } || raw.starred,
+                    isFavorite = isFav,
                     timesContacted = raw.timesContacted,
-                    lastContactTime = raw.lastContactTime
+                    lastContactTime = raw.lastContactTime,
+                    contactId = raw.contactId,
+                    lookupKey = raw.lookupKey,
+                    rawName = raw.rawName,
+                    relevanceScore = bestBaseScore
                 )
-                val finalScore = calculateFinalScore(bestScore, raw, favorites, 0.0)
-                Triple(contact, finalScore, bestScore)
+                // Ranking score prioritizes text relevance first, then favorite/recency tie-breakers
+                val rankScore = (bestBaseScore * 1000.0) +
+                    (if (isFav) 25.0 else 0.0) +
+                    (minOf(raw.timesContacted, 100) * 0.15) +
+                    (if (raw.label == "Mobile") 3.0 else 0.0)
+                Triple(contact, rankScore, bestBaseScore)
             } else {
                 null
             }
         }
 
-        val deduped = deduplicateContacts(candidateMatches.map { it.first to it.second }).sortedByDescending { it.second }
-        val scoreMap = candidateMatches.associate { it.first.number to it.third }
-
-        // Only auto-pick a Favorite when there are multiple candidates AND its actual name similarity is strong (>= 0.88)
-        val strongFavCandidates = deduped.filter { it.first.isFavorite && (scoreMap[it.first.number] ?: 0.0) >= 0.88 }
-        val results = when {
-            deduped.size == 1 -> {
-                Log.d(TAG, "✅ SOLE CANDIDATE MATCH: '${deduped[0].first.name}'")
-                listOf(deduped[0].first)
-            }
-            strongFavCandidates.isNotEmpty() -> {
-                Log.d(TAG, "⭐ FAVORITE CANDIDATE WINNER: '${strongFavCandidates[0].first.name}' (from ${deduped.size} candidates)")
-                listOf(strongFavCandidates[0].first)
-            }
-            else -> {
-                // Return up to 3 deduplicated candidates so caller can pick ("1, 2, or 3")
-                Log.d(TAG, "📋 Returning ${minOf(deduped.size, 3)} deduplicated candidates for '$cleanedQuery'")
-                deduped.take(3).map { it.first }
-            }
+        if (scoredCandidates.isEmpty()) {
+            Log.d(TAG, "❌ No matching contacts found for '$effectiveQuery'")
+            return@withContext emptyList()
         }
 
-        Log.d(TAG, "━━━ RESULTS: ${results.size} ━━━")
+        // 2. Deduplicate by normalized phone number, keeping highest-ranked entry
+        val deduped = deduplicateContacts(scoredCandidates.map { it.first to it.second })
+            .sortedByDescending { it.second }
+            .map { it.first }
+
+        // 3. If user gave a full multi-token query (e.g. "Harsh Patel") and there's a unique 1.0 exact match
+        //    while others are significantly weaker (< 0.80), don't bother asking; return the unique exact winner.
+        //    Conversely, for "Harsh" when "Harsh", "Harsh Calling", "Hero (Harsh)", etc. all score >= 0.80,
+        //    return ALL relevant matches so the user can choose!
+        val queryTokenCount = HybridMatcher.extractTokens(effectiveQuery).canonicalAll.size
+        val topScore = deduped.first().relevanceScore
+        val secondScore = deduped.getOrNull(1)?.relevanceScore ?: 0.0
+        val results = if (queryTokenCount >= 2 && topScore >= 0.96 && secondScore < 0.80) {
+            listOf(deduped.first())
+        } else {
+            deduped.take(12)
+        }
+
+        Log.d(TAG, "━━━ HYBRID RESULTS: ${results.size} ━━━")
         results.forEachIndexed { idx, c ->
-            Log.d(TAG, "${idx + 1}. ${if (c.isFavorite) "⭐" else "  "} '${c.name}' | ${c.timesContacted} calls")
+            Log.d(TAG, "${idx + 1}. ${if (c.isFavorite) "⭐" else "  "} '${c.rawName}' [${String.format("%.2f", c.relevanceScore)}] | ${c.label}")
         }
         Log.d(TAG, "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
 
         results
+    }
+
+    fun toEntityCandidates(contacts: List<Contact>): List<EntityCandidate> {
+        return contacts.mapIndexed { idx, c ->
+            EntityCandidate(
+                id = c.contactId.ifBlank { "${c.rawName}_${normalizeNumber(c.number)}_$idx" },
+                displayName = c.name,
+                rawDisplayName = c.rawName.ifBlank { c.name },
+                primaryValue = c.number,
+                secondaryLabel = c.label,
+                entityType = EntityType.CONTACT,
+                relevanceScore = c.relevanceScore,
+                metadata = mapOf(
+                    "lookupKey" to c.lookupKey,
+                    "isFavorite" to c.isFavorite.toString(),
+                    "timesContacted" to c.timesContacted.toString()
+                )
+            )
+        }
     }
 
     // Synchronous wrapper for compatibility
@@ -675,38 +647,35 @@ object ContactManager {
     }
 
     fun formatContactsForSpeech(contacts: List<Contact>): String {
-        val nameGroups = contacts.groupBy { it.name.lowercase() }
+        val nameGroups = contacts.groupBy { it.rawName.lowercase() }
         val formattedNames = contacts.map { contact ->
-            val group = nameGroups[contact.name.lowercase()] ?: emptyList()
+            val display = contact.rawName.ifBlank { contact.name }
+            val group = nameGroups[contact.rawName.lowercase()] ?: emptyList()
             if (group.size > 1) {
                 if (contact.label.isNotBlank() && group.map { it.label.lowercase() }.distinct().size == group.size) {
-                    // Labels are distinct, e.g. Mobile, Work
-                    "${contact.name} ${contact.label}"
+                    "$display (${contact.label})"
                 } else {
-                    // Labels are not distinct or empty, use last 4 digits of phone number
                     val cleanNum = contact.number.replace(Regex("[^0-9]"), "")
                     val last4 = cleanNum.takeLast(4)
                     if (last4.length == 4) {
                         val spacedDigits = last4.chunked(1).joinToString(" ")
-                        "${contact.name} jiska number ${spacedDigits} pe khatam hota hai"
+                        "$display (${spacedDigits})"
                     } else {
-                        "${contact.name} ${contact.label}"
+                        "$display (${contact.label})"
                     }
                 }
             } else {
-                contact.name
+                display
             }
         }
 
-        return when (formattedNames.size) {
-            0 -> ""
-            1 -> formattedNames[0]
-            2 -> "${formattedNames[0]} aur ${formattedNames[1]}"
-            3 -> "${formattedNames[0]}, ${formattedNames[1]}, aur ${formattedNames[2]}"
-            else -> {
-                val first3 = formattedNames.take(3).joinToString(", ")
-                "$first3 — aur ${formattedNames.size - 3} aur"
-            }
+        if (formattedNames.isEmpty()) return ""
+        if (formattedNames.size == 1) return formattedNames[0]
+        val numbered = formattedNames.take(10).mapIndexed { idx, n -> "${idx + 1}. $n" }.joinToString(", ")
+        return if (formattedNames.size > 10) {
+            "$numbered, aur ${formattedNames.size - 10} aur"
+        } else {
+            numbered
         }
     }
 

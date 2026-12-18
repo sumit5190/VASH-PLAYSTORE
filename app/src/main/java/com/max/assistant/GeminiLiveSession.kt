@@ -6,6 +6,8 @@ import android.content.Context
 import android.util.Base64
 import android.util.Log
 import androidx.annotation.RequiresPermission
+import com.max.assistant.entity.EntityDisambiguationStore
+import com.max.assistant.entity.HybridMatcher
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -174,9 +176,15 @@ class GeminiLiveSession(
         fun extractToolFromSpeech(userSpeech: String): String? {
             val trimmed = userSpeech.trim()
             if (trimmed.isEmpty()) return null
+            val fastRoute = FastIntentRouter.matchFastIntent(trimmed)
+            if (fastRoute.matched && fastRoute.cleanToolName != null) {
+                return fastRoute.cleanToolName
+            }
             val intent = IntentClassifier.classify(trimmed)
             val resolved = ContextualIntentResolver.resolve(intent)
-            if (resolved.confidenceLevel >= ConfidenceLevel.MEDIUM && !resolved.fallbackToGemini && !resolved.requiresClarification) {
+            if ((resolved.confidenceLevel == ConfidenceLevel.HIGH || resolved.confidenceLevel == ConfidenceLevel.MEDIUM) &&
+                !resolved.fallbackToGemini && !resolved.requiresClarification
+            ) {
                 return resolved.matchedTarget
             }
             return null
@@ -1261,7 +1269,28 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
 
     @SuppressLint("MissingPermission")
     private fun runToolsSequential(toolsList: List<String>) {
-        val uniqueTools = toolsList.distinct()
+        val pendingState = EntityDisambiguationStore.getActiveState()
+        val spoken = currentUserSpeech.toString().trim()
+        val resolvedTools = if (pendingState != null && spoken.isNotBlank()) {
+            val isUserFollowUp = EntityDisambiguationStore.matchesPendingCandidate(spoken) ||
+                HybridMatcher.isCancelUtterance(spoken) ||
+                HybridMatcher.stripNegationPrefix(spoken).first ||
+                HybridMatcher.parseOrdinalIndex(spoken, pendingState.candidates.size) != null
+            if (isUserFollowUp) {
+                toolsList.map { rawTool ->
+                    val lower = rawTool.trim().lowercase()
+                    val isContactTool = lower.startsWith("call:") || lower.startsWith("call_speaker:") ||
+                        lower.startsWith("select_contact:") || lower.startsWith("whatsapp_call:") ||
+                        lower.startsWith("whatsapp_video:") || lower.startsWith("sms:")
+                    if (isContactTool) {
+                        Log.i(TAG, "🎯 Overriding LLM contact tool '$rawTool' with ground-truth user follow-up: 'select_contact:$spoken'")
+                        "select_contact:$spoken"
+                    } else rawTool
+                }
+            } else toolsList
+        } else toolsList
+
+        val uniqueTools = resolvedTools.distinct()
         if (uniqueTools.isEmpty()) return
 
         val reqId = currentTurnRequestId
@@ -1415,7 +1444,7 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                                     val names = finalResult.removePrefix("[MULTI_CONTACT]").trim()
                                     TaskOrchestrator.transitionState(TaskState.WAITING_FOR_REQUIRED_INPUT, "Multiple call contacts")
                                     ConversationalStateManager.transitionTo(ConversationalState.WAITING_FOR_USER, "Disambiguating call contact", "GeminiLiveSession")
-                                    injectMessage("[SYSTEM] MULTIPLE_CHOICES: $names — $callName se poochho konse ko call karun?")
+                                    injectMessage("[SYSTEM] MULTIPLE_CHOICES: $names — $callName ko numbered options clearly sunao aur poochho kisko call karna hai. Jab $callName choose kare, tab unka exact phrase [TOOL:select_contact:SELECTION] mein bhejo.")
                                 }
                                 else -> {
                                     injectMessage("[SYSTEM] TOOL_RESULT: PARTIAL | Result: ${result.userMessage ?: finalResult}. $callName ko batao.")
@@ -1438,16 +1467,18 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                                     toolLower == "get_datetime" || toolLower == "datetime" ||
                                     toolLower == "get_volume" || toolLower == "volume_status" ||
                                     toolLower == "get_brightness" || toolLower == "brightness_kitni" ||
+                                    toolLower == "get_weather" || toolLower.startsWith("weather:") ||
                                     toolLower == "get_news" || toolLower == "news" || toolLower.startsWith("news:") ||
                                     toolLower == "read_screen" || toolLower == "screen_read" || toolLower.startsWith("read_app:") ||
                                     toolLower.startsWith("search:") || toolLower.startsWith("google:") ||
-                                    toolLower.startsWith("amazon")
+                                    toolLower.startsWith("web_search:") || toolLower.startsWith("gemini_search:") ||
+                                    toolLower.startsWith("khojo:") || toolLower.startsWith("amazon")
 
                             if (isDataTool) {
                                 injectMessage("[SYSTEM] TOOL_RESULT: SUCCESS | Data: $finalResult. $callName ke sawaal ka direct aur accurate answer do.")
                             } else {
-                                val userMsg = result.userMessage ?: "Ho gaya"
-                                injectMessage("[SYSTEM] TOOL_RESULT: SUCCESS | Tool: $toolClean | Outcome: $userMsg. $callName ko 1 short spoken confirmation do.")
+                                // Action tool succeeded — stay silent (user already got pre-action ack; no post-action chatter)
+                                Log.d(TAG, "✅ Action tool '$toolClean' succeeded silently (${result.userMessage ?: "OK"})")
                             }
                         }
                     }
@@ -1462,8 +1493,7 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                         val succSummary = if (succeededList.isNotEmpty()) succeededList.joinToString(", ") else "None"
                         injectMessage("[SYSTEM] TOOL_RESULT: PARTIAL | Succeeded: $succSummary | Failed: $failSummary. $callName ko honestly short mein batao: Kuch part complete hua, lekin $failSummary nahi ho paya.")
                     } else {
-                        val actionsSummary = executedResults.joinToString(", ") { it.userMessage ?: it.toolName }
-                        injectMessage("[SYSTEM] TOOL_RESULT: SUCCESS | All tasks completed: $actionsSummary. $callName ko 1 natural spoken confirmation do.")
+                        Log.d(TAG, "✅ Multi-step action tools succeeded silently: ${executedResults.joinToString(", ") { it.toolName }}")
                     }
                 }
             } catch (e: Exception) {

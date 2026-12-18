@@ -12,6 +12,11 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.annotation.RequiresPermission
+import com.max.assistant.entity.EntityCandidate
+import com.max.assistant.entity.EntityDisambiguationStore
+import com.max.assistant.entity.HybridMatcher
+import com.max.assistant.entity.ResolutionIntent
+import com.max.assistant.entity.ResolutionOutcome
 
 import java.util.Locale
 import android.graphics.BitmapFactory
@@ -68,7 +73,24 @@ object ToolHandler {
         pendingWhatsAppContacts = null
         pendingWhatsAppMessage = null
         pendingCallContacts = null
+        EntityDisambiguationStore.clear("toolhandler_reset")
         Log.d(TAG, "🔄 Pending contact resolution state cleared")
+    }
+
+    private fun formatEntityCandidatesForSpeech(candidates: List<EntityCandidate>): String {
+        val nameGroups = candidates.groupBy { it.rawDisplayName.lowercase() }
+        return candidates.take(10).mapIndexed { idx, c ->
+            val group = nameGroups[c.rawDisplayName.lowercase()] ?: emptyList()
+            val labelSuffix = if (group.size > 1) {
+                val digits = c.primaryValue.replace(Regex("[^0-9]"), "").takeLast(4)
+                if (c.secondaryLabel.isNotBlank() && group.map { it.secondaryLabel.lowercase() }.distinct().size == group.size) {
+                    " (${c.secondaryLabel})"
+                } else if (digits.length == 4) {
+                    " (${digits.chunked(1).joinToString(" ")})"
+                } else ""
+            } else ""
+            "${idx + 1}. ${c.rawDisplayName}$labelSuffix"
+        }.joinToString(", ")
     }
 
     fun resolvePendingContact(contacts: List<ContactManager.Contact>, query: String): ContactManager.Contact? {
@@ -2766,6 +2788,12 @@ object ToolHandler {
                 pendingAction = PendingActionType.SMS
                 pendingContacts = result.contacts
                 pendingMessage = message
+                EntityDisambiguationStore.startPending(
+                    originalQuery = contactName,
+                    intent = ResolutionIntent.SMS,
+                    candidates = ContactManager.toEntityCandidates(result.contacts),
+                    extraPayload = message
+                )
                 val names = ContactManager.formatContactsForSpeech(result.contacts)
                 "[MULTI_SMS_CONTACT] $names"
             }
@@ -2883,21 +2911,50 @@ object ToolHandler {
             clearPendingState()
             return "Kisko call karna hai Boss? Naam bataiye."
         }
-        if (pendingAction == PendingActionType.CALL && pendingContacts != null) {
-            val match = resolvePendingContact(pendingContacts!!, contactName)
-            if (match != null) {
-                val number = match.number
-                val name = match.name
-                val shouldSpeaker = withSpeaker || (pendingMessage == "speaker")
+
+        // 1. Check active disambiguation state FIRST — never initiate a new DB search for follow-ups
+        val activeState = EntityDisambiguationStore.getActiveState()
+        if (activeState != null &&
+            (activeState.intent == ResolutionIntent.CALL || activeState.intent == ResolutionIntent.CALL_SPEAKER)
+        ) {
+            val isFollowUp = EntityDisambiguationStore.matchesPendingCandidate(contactName) ||
+                HybridMatcher.isCancelUtterance(contactName) ||
+                HybridMatcher.stripNegationPrefix(contactName).first
+
+            if (isFollowUp) {
+                val shouldSpeaker = withSpeaker ||
+                    activeState.intent == ResolutionIntent.CALL_SPEAKER ||
+                    activeState.extraPayload == "speaker"
+                return when (val outcome = EntityDisambiguationStore.resolveFollowUp(contactName)) {
+                    is ResolutionOutcome.Resolved -> {
+                        clearPendingState()
+                        val ok = ContactManager.makeCall(context, outcome.candidate.primaryValue, enableSpeaker = shouldSpeaker)
+                        val suff = if (shouldSpeaker) " speaker par" else ""
+                        if (ok) "${outcome.candidate.rawDisplayName} ko$suff call kar diya Boss!"
+                        else "Call nahi lag paya Boss — CALL_PHONE permission ya dialer check karo."
+                    }
+                    is ResolutionOutcome.Ambiguous -> {
+                        "[MULTI_CONTACT] Ye options milte-julte hain: ${formatEntityCandidatesForSpeech(outcome.candidates)}. Kaunsa call karun Boss?"
+                    }
+                    is ResolutionOutcome.NoMatch -> {
+                        "[MULTI_CONTACT] '$contactName' list mein match nahi hua Boss. Inmein se kaunsa call karun: ${formatEntityCandidatesForSpeech(outcome.candidates)}?"
+                    }
+                    is ResolutionOutcome.Cancelled -> {
+                        clearPendingState()
+                        "Theek hai Boss, call cancel kar diya."
+                    }
+                    is ResolutionOutcome.ExpiredOrEmpty -> {
+                        clearPendingState()
+                        "Pending list expire ho gayi Boss, dubara bataiye kisko call karun."
+                    }
+                }
+            } else {
+                // User explicitly switched to a different contact ("Call Rahul" while "Harsh" was pending)
                 clearPendingState()
-                val ok = ContactManager.makeCall(context, number, enableSpeaker = shouldSpeaker)
-                val suff = if (shouldSpeaker) " speaker par" else ""
-                return if (ok) "$name ko$suff call kar diya Boss!" else "Call nahi lag paya Boss — CALL_PHONE permission ya dialer check karo."
             }
-            clearPendingState()
         }
 
-        // If target is already a direct phone number (e.g. "9876543210" or "+919876543210")
+        // 2. Direct phone number check (e.g. "9876543210" or "+919876543210")
         val cleanNumber = contactName.replace(Regex("[^0-9+]"), "")
         if (cleanNumber.length >= 7 && (contactName.all { it.isDigit() || it == '+' || it == ' ' || it == '-' })) {
             clearPendingState()
@@ -2905,6 +2962,7 @@ object ToolHandler {
             return if (ok) "$contactName ko$speakerSuffix call kar diya Boss!" else "Call nahi lag paya Boss — CALL_PHONE permission ya dialer check karo."
         }
 
+        // 3. Broad hybrid discovery against ContactsContract
         val contacts = ContactManager.searchContacts(context, contactName)
         return when {
             contacts.isEmpty() -> {
@@ -2914,31 +2972,94 @@ object ToolHandler {
             contacts.size == 1 -> {
                 clearPendingState()
                 val ok = ContactManager.makeCall(context, contacts[0].number, enableSpeaker = withSpeaker)
-                if (ok) "${contacts[0].name} ko$speakerSuffix call kar diya Boss!" else "Call nahi lag paya Boss — CALL_PHONE permission ya dialer check karo."
+                if (ok) "${contacts[0].rawName} ko$speakerSuffix call kar diya Boss!" else "Call nahi lag paya Boss — CALL_PHONE permission ya dialer check karo."
             }
             else -> {
-                // If multiple candidates exist, prioritize exact name match
-                val exact = contacts.firstOrNull {
-                    it.name.trim().equals(contactName.trim(), ignoreCase = true) ||
-                    ContactManager.normalize(it.name) == ContactManager.normalize(contactName) ||
-                    ContactManager.cleanName(it.name).equals(ContactManager.cleanName(contactName), ignoreCase = true)
-                }
-                if (exact != null) {
-                    clearPendingState()
-                    val ok = ContactManager.makeCall(context, exact.number, enableSpeaker = withSpeaker)
-                    if (ok) "${exact.name} ko$speakerSuffix call kar diya Boss!" else "Call nahi lag paya Boss — CALL_PHONE permission ya dialer check karo."
-                } else {
-                    val topMatches = contacts.take(3)
-                    pendingAction = PendingActionType.CALL
-                    pendingContacts = topMatches
-                    pendingMessage = if (withSpeaker) "speaker" else null
-                    "[MULTI_CONTACT] '$contactName' naam se ${topMatches.size} contacts mile hain: ${ContactManager.formatContactsForSpeech(topMatches)}. Kisko call lagau Boss?"
-                }
+                // Preserve ALL retrieved candidates in EntityDisambiguationStore; never auto-dial on ambiguity
+                pendingAction = PendingActionType.CALL
+                pendingContacts = contacts
+                pendingMessage = if (withSpeaker) "speaker" else null
+                EntityDisambiguationStore.startPending(
+                    originalQuery = contactName,
+                    intent = if (withSpeaker) ResolutionIntent.CALL_SPEAKER else ResolutionIntent.CALL,
+                    candidates = ContactManager.toEntityCandidates(contacts),
+                    extraPayload = if (withSpeaker) "speaker" else null
+                )
+                "[MULTI_CONTACT] '$contactName' se ${contacts.size} matching contacts mile hain: ${ContactManager.formatContactsForSpeech(contacts)}. Kisko call lagau Boss?"
             }
         }
     }
 
     private suspend fun selectPendingContact(context: Context, selectedName: String): String {
+        val activeState = EntityDisambiguationStore.getActiveState()
+        if (activeState != null) {
+            return when (val outcome = EntityDisambiguationStore.resolveFollowUp(selectedName)) {
+                is ResolutionOutcome.Cancelled -> {
+                    clearPendingState()
+                    "Theek hai Boss, cancel kar diya."
+                }
+                is ResolutionOutcome.ExpiredOrEmpty -> {
+                    clearPendingState()
+                    "Koi active contact list nahi hai Boss!"
+                }
+                is ResolutionOutcome.NoMatch -> {
+                    "[MULTI_CONTACT] '$selectedName' list mein match nahi hua Boss. Inmein se kaunsa chahiye: ${formatEntityCandidatesForSpeech(outcome.candidates)}?"
+                }
+                is ResolutionOutcome.Ambiguous -> {
+                    "[MULTI_CONTACT] Do ya zyada options milte-julte hain: ${formatEntityCandidatesForSpeech(outcome.candidates)}. Kaunsa wala?"
+                }
+                is ResolutionOutcome.Resolved -> {
+                    val chosen = outcome.candidate
+                    val payload = activeState.extraPayload
+                    val intent = activeState.intent
+                    clearPendingState()
+                    when (intent) {
+                        ResolutionIntent.CALL, ResolutionIntent.CALL_SPEAKER -> {
+                            val withSpeaker = intent == ResolutionIntent.CALL_SPEAKER || payload == "speaker"
+                            val ok = ContactManager.makeCall(context, chosen.primaryValue, enableSpeaker = withSpeaker)
+                            val speakerSuffix = if (withSpeaker) " speaker par" else ""
+                            if (ok) "${chosen.rawDisplayName} ko$speakerSuffix call kar diya Boss!"
+                            else "Call nahi lag paya Boss — CALL_PHONE permission ya dialer check karo."
+                        }
+                        ResolutionIntent.WHATSAPP_MSG -> {
+                            val message = payload ?: return "Message missing hai Boss!"
+                            val taskId = TaskCancellationManager.activeTaskId ?: ""
+                            val deferred = CompletableDeferred<String>()
+                            WhatsAppManager.sendMessageToNumber(context, chosen.rawDisplayName, chosen.primaryValue, message, taskId) { success, resultMsg ->
+                                val res = if (success) "${chosen.rawDisplayName} ko WhatsApp message bhej diya Boss!" else "WhatsApp message nahi ja paya Boss: $resultMsg"
+                                deferred.complete(res)
+                            }
+                            deferred.await()
+                        }
+                        ResolutionIntent.WHATSAPP_CALL -> {
+                            val taskId = TaskCancellationManager.activeTaskId ?: ""
+                            val deferred = CompletableDeferred<String>()
+                            WhatsAppManager.voiceCallToNumber(context, chosen.primaryValue, taskId) { success, resultMsg ->
+                                val res = if (success) "${chosen.rawDisplayName} ko WhatsApp voice call kar diya Boss!" else "WhatsApp voice call nahi ho payi Boss: $resultMsg"
+                                deferred.complete(res)
+                            }
+                            deferred.await()
+                        }
+                        ResolutionIntent.WHATSAPP_VIDEO -> {
+                            val taskId = TaskCancellationManager.activeTaskId ?: ""
+                            val deferred = CompletableDeferred<String>()
+                            WhatsAppManager.videoCallToNumber(context, chosen.primaryValue, taskId) { success, resultMsg ->
+                                val res = if (success) "${chosen.rawDisplayName} ko WhatsApp video call kar diya Boss!" else "WhatsApp video call nahi ho payi Boss: $resultMsg"
+                                deferred.complete(res)
+                            }
+                            deferred.await()
+                        }
+                        ResolutionIntent.SMS -> {
+                            val message = payload ?: return "Message missing hai Boss!"
+                            MJSmsManager.sendSmsToNumber(chosen.primaryValue, message)
+                            "${chosen.rawDisplayName} ko SMS bhej diya Boss!"
+                        }
+                        else -> "'${chosen.rawDisplayName}' select ho gaya Boss!"
+                    }
+                }
+            }
+        }
+
         val action = pendingAction
         val contacts = pendingContacts
         val msg = pendingMessage
