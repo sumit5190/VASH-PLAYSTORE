@@ -284,6 +284,7 @@ class GeminiLiveSession(
     private var currentUserSpeech = StringBuilder()
     private val currentSessionTurns = mutableListOf<Pair<String, String>>()
     private var toolExecutedThisTurn = false
+    @Volatile private var deferredTurnTools: List<String>? = null
     private var byeTriggered = false
     private var lastUserRequest = ""
     private var keepAliveJob: Job? = null
@@ -805,6 +806,7 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                 TaskCancellationManager.cancelActiveTask()
                 onVadStateChanged(false)
                 toolExecutedThisTurn = false
+                deferredTurnTools = null
                 currentAssistantResponse.clear()
                 currentUserSpeech.clear()
                 return
@@ -934,13 +936,11 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                         val finalTools = extractAllTools(currentAssistantResponse.toString())
                         if (finalTools.isNotEmpty()) {
                             Log.d("latency", "[FIRST_TOOL_CALL_RECEIVED] [Timestamp: ${System.currentTimeMillis()}] First tool call tag detected in stream: ${finalTools.first()}")
-                            Log.d(TAG, "TOOL_SELECTED | Tool found & triggered from streaming tag: $finalTools")
+                            Log.d(TAG, "TOOL_SELECTED | Tool queued until speech finishes: $finalTools")
                             toolExecutedThisTurn = true
-                            // HARD RULE: Halt and clear any premature audio from planning turn
-                            onInterrupted?.invoke()
+                            deferredTurnTools = finalTools
                             TaskOrchestrator.recordToolStart(finalTools.first())
                             onToolStarted?.invoke(finalTools.first())
-                            runToolsSequential(finalTools)
                         }
                     }
                 }
@@ -1009,13 +1009,11 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                                 val finalTools = extractAllTools(currentAssistantResponse.toString())
                                 if (finalTools.isNotEmpty()) {
                                     Log.d("latency", "[FIRST_TOOL_CALL_RECEIVED] [Timestamp: ${System.currentTimeMillis()}] First tool call tag detected in stream: ${finalTools.first()}")
-                                    Log.d(TAG, "TOOL_SELECTED | Tool found in modelTurn text part: $finalTools")
+                                    Log.d(TAG, "TOOL_SELECTED | Tool queued from modelTurn until speech finishes: $finalTools")
                                     toolExecutedThisTurn = true
-                                    // HARD RULE: Halt and clear any premature audio from planning turn
-                                    onInterrupted?.invoke()
+                                    deferredTurnTools = finalTools
                                     TaskOrchestrator.recordToolStart(finalTools.first())
                                     onToolStarted?.invoke(finalTools.first())
-                                    runToolsSequential(finalTools)
                                 }
                             }
                         }
@@ -1032,6 +1030,7 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                 LatencyTracker.completeRequest(currentTurnRequestId)
                 onVadStateChanged(false)
 
+                val hadAudioThisTurn = hasReceivedAudioThisTurn
                 if (!hasReceivedAudioThisTurn && currentAssistantResponse.isNotEmpty()) {
                     VoiceSessionController.logNoAudioFromServer()
                 }
@@ -1068,9 +1067,13 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                     return
                 }
 
-                // ⚡ FAIL-SAFE TOOL EXECUTION FALLBACK:
-                // If a tool tag wasn't executed during streaming, check maxSaid and userSaid now!
-                if (!toolExecutedThisTurn && !userSaid.startsWith("[SYSTEM]") && userSaid.isNotBlank()) {
+                // ⚡ EXECUTE QUEUED OR FAIL-SAFE TOOLS AFTER SPEECH FINISHES (never cut off audio mid-sentence)
+                val queuedTools = deferredTurnTools
+                deferredTurnTools = null
+                if (!queuedTools.isNullOrEmpty()) {
+                    Log.d(TAG, "⚡ Executing queued tools after speech turnComplete: $queuedTools (hadAudio=$hadAudioThisTurn)")
+                    runToolsSequential(queuedTools, waitForSpeechFinishMs = if (hadAudioThisTurn) 550L else 0L)
+                } else if (!toolExecutedThisTurn && !userSaid.startsWith("[SYSTEM]") && userSaid.isNotBlank()) {
                     val toolsFromResponse = extractAllTools(maxSaid)
                     val toolFromSpeech = if (toolsFromResponse.isEmpty()) extractToolFromSpeech(userSaid) else null
                     val finalTools = if (toolsFromResponse.isNotEmpty()) toolsFromResponse else (toolFromSpeech?.let { listOf(it) } ?: emptyList())
@@ -1078,10 +1081,9 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                     if (finalTools.isNotEmpty()) {
                         Log.d(TAG, "⚡ Fail-safe tools triggered: $finalTools (fromResponse=${toolsFromResponse.isNotEmpty()})")
                         toolExecutedThisTurn = true
-                        onInterrupted?.invoke()
                         TaskOrchestrator.recordToolStart(finalTools.first())
                         onToolStarted?.invoke(finalTools.first())
-                        runToolsSequential(finalTools)
+                        runToolsSequential(finalTools, waitForSpeechFinishMs = if (hadAudioThisTurn) 550L else 0L)
                     }
                 }
 
@@ -1268,7 +1270,7 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
     }
 
     @SuppressLint("MissingPermission")
-    private fun runToolsSequential(toolsList: List<String>) {
+    private fun runToolsSequential(toolsList: List<String>, waitForSpeechFinishMs: Long = 0L) {
         val pendingState = EntityDisambiguationStore.getActiveState()
         val spoken = currentUserSpeech.toString().trim()
         val resolvedTools = if (pendingState != null && spoken.isNotBlank()) {
@@ -1303,6 +1305,9 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
 
         activeToolJob = scope.launch(Dispatchers.IO) {
             try {
+                if (waitForSpeechFinishMs > 0L) {
+                    delay(waitForSpeechFinishMs)
+                }
                 val executedResults = mutableListOf<ToolResult>()
                 var anyFailed = false
                 var allSucceeded = true
