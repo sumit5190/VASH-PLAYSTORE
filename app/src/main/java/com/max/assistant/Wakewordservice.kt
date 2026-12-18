@@ -1722,7 +1722,7 @@ class WakeWordService : Service(),
                             if (isWake) {
                                 consecutivePartialWakeHits++
                                 // Wait ~300ms on bare wake word so trailing command ("Max mujhe time batao") can be captured
-                                val isStableWake = (!command.isNullOrBlank()) || (consecutivePartialWakeHits >= 3)
+                                val isStableWake = (!command.isNullOrBlank()) || (consecutivePartialWakeHits >= 4)
                                 if (isStableWake && !wakeWordJustDetected) {
                                     Log.i("VoiceSession", "🗣️ [VOSK_PARTIAL_WAKE] text='$text' command='$command'")
                                     wakeWordJustDetected = true
@@ -1881,14 +1881,12 @@ class WakeWordService : Service(),
         val phoneticMaxVariants = if (strictMediaMode) {
             setOf("max")
         } else {
-            setOf("max", "mex", "mac", "macs", "macks", "maks", "maqs")
+            setOf("max", "maks", "mex")
         }
         val phoneticNovaVariants = if (!isMaxPlan) {
             emptySet()
-        } else if (strictMediaMode) {
-            setOf("nova")
         } else {
-            setOf("nova", "nava", "noah")
+            setOf("nova")
         }
         val allWakeWords = (customWakeWords + phoneticMaxVariants + phoneticNovaVariants).toSet()
 
@@ -1913,8 +1911,8 @@ class WakeWordService : Service(),
             return Pair(false, null)
         }
 
-        // 1. Direct wake word at the very beginning (e.g., "max", "mex", "nova", "mac open youtube")
-        if (allWakeWords.contains(rawTokens[0])) {
+        // 1. Direct wake word at the very beginning (skip if preceded by noisy [unk] chatter)
+        if (!hadLeadingUnk && allWakeWords.contains(rawTokens[0])) {
             val commandTokens = rawTokens.drop(1)
             if (commandTokens.any { it == "[unk]" }) {
                 Log.d(TAG, "🎙️ Vosk command contains [unk] token — falling back to Gemini Live for full fidelity")
@@ -1924,9 +1922,9 @@ class WakeWordService : Service(),
             return Pair(true, command)
         }
 
-        // 2. Greeting + wake word (e.g., "hey max", "hey nova", "hello marks", "hi mac")
+        // 2. Greeting + wake word (e.g., "hey max", "hey nova", "ok max")
         if (validHelloWords.contains(rawTokens[0]) && rawTokens.size > 1 &&
-            (allWakeWords.contains(rawTokens[1]) || (!strictMediaMode && rawTokens[1] == "marks"))
+            allWakeWords.contains(rawTokens[1])
         ) {
             val commandTokens = rawTokens.drop(2)
             if (commandTokens.any { it == "[unk]" }) {
@@ -1937,14 +1935,13 @@ class WakeWordService : Service(),
             return Pair(true, command)
         }
 
-        // 3. Wake word anywhere in a short <=4 word phrase (disabled in strictMediaMode to avoid false positives)
-        if (!strictMediaMode) {
-            val wakeIdx = rawTokens.indexOfFirst {
-                phoneticMaxVariants.contains(it) || phoneticNovaVariants.contains(it) || customWakeWords.contains(it)
-            }
-            if (wakeIdx >= 0 && rawTokens.size <= 4) {
+        // 3. Exact "max"/"nova" anywhere in a clean <=3 word phrase with no [unk]
+        if (!strictMediaMode && !hadLeadingUnk && rawTokens.size <= 3 && rawTokens.none { it == "[unk]" }) {
+            val strictMidWords = (setOf("max", "nova").filter { allWakeWords.contains(it) } + customWakeWords).toSet()
+            val wakeIdx = rawTokens.indexOfFirst { strictMidWords.contains(it) }
+            if (wakeIdx >= 0) {
                 val after = rawTokens.drop(wakeIdx + 1)
-                val cmd = if (after.isEmpty() || after.any { it == "[unk]" }) null else after.joinToString(" ").trim()
+                val cmd = if (after.isEmpty()) null else after.joinToString(" ").trim()
                 return Pair(true, cmd)
             }
         }
