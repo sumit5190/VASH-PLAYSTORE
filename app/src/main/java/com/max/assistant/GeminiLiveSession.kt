@@ -314,6 +314,7 @@ class GeminiLiveSession(
         toolExecutedThisTurn = false
         byeTriggered = false
         hasReceivedAudioThisTurn = false
+        audioBytesThisTurn = 0
         isFirstResponseChunk = true
         isFirstTextReceived = true
         isFirstAudioReceived = true
@@ -323,6 +324,12 @@ class GeminiLiveSession(
     }
 
     fun connect() {
+        if (SubscriptionManager.isFreeCreditExhausted(context)) {
+            Log.w(TAG, "🔒 Free Plan daily voice credits exhausted — blocking Gemini Live connection.")
+            onStatusChanged("Daily Free credits limit reached. Upgrade to continue talking.")
+            _connectionState.value = ConnectionState.DISCONNECTED
+            return
+        }
         isManuallyDisconnected = false
         lastError = null
         Log.d("VoiceSession", "[GEMINI_CONNECT_START]")
@@ -540,10 +547,11 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                             put("thinking_level", "low")
                         }
                     })
+                    val selectedVoice = if (AppPreferences.getInstance(context).isNovaActive) "Charon" else "Aoede"
                     put("speech_config", JSONObject().apply {
                         put("voice_config", JSONObject().apply {
                             put("prebuilt_voice_config", JSONObject().apply {
-                                put("voice_name", "Aoede")
+                                put("voice_name", selectedVoice)
                             })
                         })
                     })
@@ -586,6 +594,7 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
     private var audioChunksReceivedCount = 0
     private val pendingAudioQueue = java.util.LinkedList<String>()
     private var hasReceivedAudioThisTurn = false
+    private var audioBytesThisTurn = 0
     private val audioBatchBuffer = java.io.ByteArrayOutputStream(1600)
 
     fun sendRawAudioChunk(bytes: ByteArray, length: Int) {
@@ -955,6 +964,7 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                                 }
                                 val decoded = Base64.decode(audioData, Base64.NO_WRAP)
                                 if (decoded.isNotEmpty()) {
+                                    audioBytesThisTurn += decoded.size
                                     VoiceSessionController.logGeminiAudioChunkReceived(decoded.size)
                                     VoiceSessionController.logGeminiAudioDecoded(decoded.size / 2)
                                     if (onRawAudioReceived != null) {
@@ -1025,6 +1035,29 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                 val displayTurnMax = SpokenResponseFormatter.cleanForDisplay(cleanTurnMax, prefs.userName)
                 if (displayTurnMax.isNotEmpty()) {
                     onTranscriptReceived.invoke(displayTurnMax)
+                }
+
+                // Track Free Plan daily talk credits based on how much Max spoke
+                if (displayTurnMax.isNotEmpty() || audioBytesThisTurn > 0) {
+                    SubscriptionManager.recordSpokenCredits(
+                        context = context,
+                        spokenText = displayTurnMax,
+                        audioBytes = audioBytesThisTurn
+                    )
+                }
+                audioBytesThisTurn = 0
+
+                if (SubscriptionManager.isFreeCreditExhausted(context)) {
+                    Log.w(TAG, "🔒 Free Plan daily voice credits limit reached — ending conversation.")
+                    scope.launch(Dispatchers.Main) {
+                        android.widget.Toast.makeText(
+                            context,
+                            "Free Plan ke aaj ke voice credits khatam ho gaye hain. Upgrade karein ya kal try karein.",
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                    }
+                    disconnect(caller = "freeCreditLimit", reason = "Free daily voice credits exhausted")
+                    return
                 }
 
                 // ⚡ FAIL-SAFE TOOL EXECUTION FALLBACK:

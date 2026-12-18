@@ -3,20 +3,21 @@ package com.max.assistant
 import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.*
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,6 +25,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -39,25 +41,31 @@ import kotlinx.coroutines.launch
 
 /**
  * Original 2026 Flagship Editorial Auth Screen —
- * Open atmospheric hero above a sleek docked bottom sheet.
+ * Open atmospheric hero above a sleek docked bottom sheet (Google Sign-In only).
  */
 @Composable
 fun LoginScreen(
     onLoginSuccess: () -> Unit
 ) {
     val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
     val prefs = remember { AppPreferences(context) }
     val scope = rememberCoroutineScope()
 
-    var isSignUpMode by remember { mutableStateOf(false) }
-    var name by remember { mutableStateOf("") }
-    var email by remember { mutableStateOf(prefs.userEmail) }
-    var password by remember { mutableStateOf("") }
-    var passwordVisible by remember { mutableStateOf(false) }
-    var rememberMe by remember { mutableStateOf(true) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var infoMsg by remember { mutableStateOf<String?>(null) }
+    var pendingConflictIdToken by remember { mutableStateOf<String?>(null) }
+    var conflictEmail by remember { mutableStateOf("") }
+    var conflictDeviceModel by remember { mutableStateOf("") }
+
+    val forcedLogoutReason by AuthManager.forcedLogoutReason.collectAsState()
+    LaunchedEffect(forcedLogoutReason) {
+        if (!forcedLogoutReason.isNullOrBlank()) {
+            errorMsg = forcedLogoutReason
+            AuthManager.consumeForcedLogoutReason()
+        }
+    }
 
     var entered by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { entered = true }
@@ -83,27 +91,42 @@ fun LoginScreen(
     val googleSignInLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val task = GoogleSignIn.getSignedInAccountFromIntent(result.data)
+        val dataIntent = result.data
+        if (result.resultCode == Activity.RESULT_OK || dataIntent != null) {
+            val task = GoogleSignIn.getSignedInAccountFromIntent(dataIntent)
             try {
                 val idToken = task.getResult(ApiException::class.java)?.idToken
-                if (idToken != null) {
+                if (!idToken.isNullOrBlank()) {
                     isLoading = true
                     errorMsg = null
                     infoMsg = null
                     scope.launch {
                         val res = AuthManager.signInWithGoogleIdToken(context, idToken)
                         isLoading = false
-                        if (res.success) onLoginSuccess()
-                        else errorMsg = res.errorMessage ?: "Google Sign-In failed."
+                        if (res.success) {
+                            onLoginSuccess()
+                        } else if (res.activeOnOtherDevice) {
+                            pendingConflictIdToken = idToken
+                            conflictEmail = res.email
+                            conflictDeviceModel = res.activeDeviceModel
+                        } else {
+                            errorMsg = res.errorMessage ?: "Google Sign-In failed."
+                        }
                     }
                 } else {
                     isLoading = false
-                    errorMsg = "Google Sign-In failed: missing ID token."
+                    if (result.resultCode == Activity.RESULT_OK) {
+                        errorMsg = "Google Sign-In failed: missing ID token."
+                    }
                 }
             } catch (e: ApiException) {
                 isLoading = false
-                errorMsg = "Google Sign-In error (${e.statusCode}): ${e.localizedMessage ?: "Cancelled"}"
+                errorMsg = when (e.statusCode) {
+                    12501 -> null // User cancelled account picker
+                    10 -> "Google Sign-In config error (10): Add this build's SHA-1 fingerprint to Google Cloud Console."
+                    7 -> "Network error during Google Sign-In. Please check your internet connection."
+                    else -> "Google Sign-In error (${e.statusCode}): ${e.localizedMessage ?: "Failed"}"
+                }
             }
         } else {
             isLoading = false
@@ -111,39 +134,31 @@ fun LoginScreen(
     }
 
     fun launchGoogleSignIn() {
-        // Temporary testing mode: bypass validation/backend and proceed immediately
-        errorMsg = null
-        infoMsg = null
-        prefs.isLoggedIn = true
-        onLoginSuccess()
-    }
-
-    fun submitEmailAuth() {
-        // Temporary testing mode: bypass validation/backend and proceed immediately
-        errorMsg = null
-        infoMsg = null
-        val cleanName = name.trim()
-        val cleanEmail = email.trim()
-        if (cleanName.isNotBlank()) prefs.userName = cleanName
-        if (cleanEmail.isNotBlank()) prefs.userEmail = cleanEmail
-        prefs.isLoggedIn = true
-        onLoginSuccess()
-    }
-
-    fun forgotPassword() {
         if (isLoading) return
-        errorMsg = null
-        infoMsg = null
-        val cleanEmail = email.trim()
-        if (cleanEmail.isBlank() || !cleanEmail.contains("@")) {
-            errorMsg = "Enter your email address first to reset password."
+        val webClientId = AppConfig.getWebClientId(context)
+        if (webClientId.isBlank()) {
+            errorMsg = "Google Sign-In configuration missing in AppConfig."
             return
         }
+
         isLoading = true
-        scope.launch {
-            val (ok, msg) = AuthManager.sendPasswordReset(context, cleanEmail)
-            isLoading = false
-            if (ok) infoMsg = msg else errorMsg = msg
+        errorMsg = null
+        infoMsg = null
+
+        val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+            .requestIdToken(webClientId)
+            .requestEmail()
+            .requestProfile()
+            .build()
+
+        val client = GoogleSignIn.getClient(context, gso)
+        client.signOut().addOnCompleteListener {
+            runCatching {
+                googleSignInLauncher.launch(client.signInIntent)
+            }.onFailure { err ->
+                isLoading = false
+                errorMsg = err.localizedMessage ?: "Unable to open Google Sign-In."
+            }
         }
     }
 
@@ -175,29 +190,20 @@ fun LoginScreen(
                     modifier = Modifier.padding(bottom = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    AnimatedContent(
-                        targetState = isSignUpMode,
-                        transitionSpec = {
-                            (fadeIn(tween(340)) + slideInVertically(tween(340)) { it / 4 }) togetherWith
-                                (fadeOut(tween(220)) + slideOutVertically(tween(220)) { -it / 4 })
+                    Text(
+                        text = buildAnnotatedString {
+                            withStyle(SpanStyle(color = VashAuthColors.Ivory, fontWeight = FontWeight.Light)) {
+                                append("Good to\n")
+                            }
+                            withStyle(SpanStyle(color = VashAuthColors.Champagne, fontWeight = FontWeight.Bold)) {
+                                append("see you.")
+                            }
                         },
-                        label = "auth_hero_copy"
-                    ) { signUp ->
-                        Text(
-                            text = buildAnnotatedString {
-                                withStyle(SpanStyle(color = VashAuthColors.Ivory, fontWeight = FontWeight.Light)) {
-                                    append(if (signUp) "Begin your\n" else "Good to\n")
-                                }
-                                withStyle(SpanStyle(color = VashAuthColors.Champagne, fontWeight = FontWeight.Bold)) {
-                                    append(if (signUp) "journey." else "see you.")
-                                }
-                            },
-                            fontFamily = AppFontFamily,
-                            fontSize = 40.sp,
-                            lineHeight = 45.sp,
-                            letterSpacing = (-1.1).sp
-                        )
-                    }
+                        fontFamily = AppFontFamily,
+                        fontSize = 40.sp,
+                        lineHeight = 45.sp,
+                        letterSpacing = (-1.1).sp
+                    )
 
                     Text(
                         text = "Your calm, voice-first AI companion.",
@@ -241,76 +247,132 @@ fun LoginScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                // Minimal sheet grabber handle
-                Box(
-                    modifier = Modifier
-                        .width(38.dp)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(VashAuthColors.Hairline)
-                )
-
-                VashMinimalModeTabs(
-                    isSignUpMode = isSignUpMode,
-                    onSelect = { signUp ->
-                        isSignUpMode = signUp
-                        errorMsg = null
-                        infoMsg = null
-                    }
-                )
-
-                // Instant zero-lag switch between Sign In and Create Account (no double BlurMaskFilter compositing)
-                if (isSignUpMode) {
-                    VashSignUpContent(
-                        name = name,
-                        email = email,
-                        password = password,
-                        passwordVisible = passwordVisible,
-                        isLoading = isLoading,
-                        errorMsg = errorMsg,
-                        infoMsg = infoMsg,
-                        onNameChange = { name = it; errorMsg = null },
-                        onEmailChange = { email = it; errorMsg = null },
-                        onPasswordChange = { password = it; errorMsg = null },
-                        onTogglePassword = { passwordVisible = !passwordVisible },
-                        onSignUpClick = { submitEmailAuth() },
-                        onGoogleClick = { launchGoogleSignIn() }
+                    // Minimal sheet grabber handle
+                    Box(
+                        modifier = Modifier
+                            .width(38.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(VashAuthColors.Hairline)
                     )
-                } else {
+
                     VashLoginContent(
-                        email = email,
-                        password = password,
-                        passwordVisible = passwordVisible,
-                        rememberMe = rememberMe,
                         isLoading = isLoading,
                         errorMsg = errorMsg,
                         infoMsg = infoMsg,
-                        onEmailChange = { email = it; errorMsg = null },
-                        onPasswordChange = { password = it; errorMsg = null },
-                        onTogglePassword = { passwordVisible = !passwordVisible },
-                        onToggleRememberMe = { rememberMe = !rememberMe },
-                        onForgotPassword = { forgotPassword() },
-                        onLoginClick = { submitEmailAuth() },
-                        onGoogleClick = { launchGoogleSignIn() }
+                        onGoogleClick = { launchGoogleSignIn() },
+                        onTermsClick = { runCatching { uriHandler.openUri(AppConfig.TERMS_OF_SERVICE_URL) } },
+                        onPrivacyClick = { runCatching { uriHandler.openUri(AppConfig.PRIVACY_POLICY_URL) } }
                     )
-                }
 
-                // Subtle Google Gemini trust line
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(top = 2.dp)
-                ) {
-                    GeminiSparkleLogo(modifier = Modifier.size(12.dp))
-                    Text(
-                        text = "Powered by Google Gemini",
-                        fontFamily = AppFontFamily,
-                        fontSize = 10.5.sp,
-                        color = VashAuthColors.DimGrey
-                    )
+                    // Subtle Google Gemini trust line
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(top = 2.dp)
+                    ) {
+                        GeminiSparkleLogo(modifier = Modifier.size(12.dp))
+                        Text(
+                            text = "Powered by Google Gemini",
+                            fontFamily = AppFontFamily,
+                            fontSize = 10.5.sp,
+                            color = VashAuthColors.DimGrey
+                        )
+                    }
                 }
             }
-            }
+        }
+
+        if (!pendingConflictIdToken.isNullOrBlank()) {
+            val deviceLabel = conflictDeviceModel.ifBlank { "other phone" }
+            val emailLabel = conflictEmail.ifBlank { "this account" }
+            AlertDialog(
+                onDismissRequest = {
+                    if (!isLoading) {
+                        pendingConflictIdToken = null
+                        errorMsg = "Is email ($emailLabel) se already ek phone ($deviceLabel) mein login hai. Pehle wahan logout karo, phir yahan login kar sakte ho."
+                    }
+                },
+                containerColor = VashAuthColors.SheetSurface,
+                icon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Lock,
+                        contentDescription = "Already Logged In",
+                        tint = VashAuthColors.Gold,
+                        modifier = Modifier.size(28.dp)
+                    )
+                },
+                title = {
+                    Text(
+                        text = "Already Logged In",
+                        fontFamily = AppFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        color = VashAuthColors.Ivory
+                    )
+                },
+                text = {
+                    Text(
+                        text = "Is email ($emailLabel) se already ek phone ($deviceLabel) mein Max active hai.\n\nAgar aap yahan login karoge toh pichhle phone se logout ho jayega — aur jaise hi us phone mein Max open hoga, wo automatic logout ho jayega.",
+                        fontFamily = AppFontFamily,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = VashAuthColors.SoftGrey
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        enabled = !isLoading,
+                        onClick = {
+                            val token = pendingConflictIdToken ?: return@Button
+                            isLoading = true
+                            errorMsg = null
+                            infoMsg = null
+                            scope.launch {
+                                val res = AuthManager.signInWithGoogleIdToken(
+                                    context = context,
+                                    idToken = token,
+                                    forceSwitchDevice = true
+                                )
+                                isLoading = false
+                                pendingConflictIdToken = null
+                                if (res.success) {
+                                    onLoginSuccess()
+                                } else {
+                                    errorMsg = res.errorMessage ?: "Unable to switch device. Please tap Continue with Google again."
+                                }
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = VashAuthColors.Champagne,
+                            contentColor = VashAuthColors.PureBlack
+                        ),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            text = if (isLoading) "Switching..." else "Last Phone Se Logout & Login",
+                            fontFamily = AppFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.5.sp
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        enabled = !isLoading,
+                        onClick = {
+                            pendingConflictIdToken = null
+                            errorMsg = "Is email ($emailLabel) se already ek phone ($deviceLabel) mein login hai. Pehle wahan logout karo, phir yahan login kar sakte ho."
+                        }
+                    ) {
+                        Text(
+                            text = "Cancel",
+                            fontFamily = AppFontFamily,
+                            color = VashAuthColors.SoftGrey
+                        )
+                    }
+                }
+            )
         }
     }
 }

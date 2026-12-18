@@ -1,4 +1,4 @@
-﻿package com.max.assistant
+package com.max.assistant
 
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
@@ -226,6 +226,20 @@ object ToolHandler {
                t == "amazon_detail" || t == "amazon_scroll"
     }
 
+    fun getActivePlanTier(context: Context): PlanTier {
+        val prefs = AppPreferences(context)
+        if (!prefs.hasActiveSubscription() && !SubscriptionManager.isSubscribed.value) {
+            return PlanTier.FREE
+        }
+        val fromPrefs = PlanTier.fromId(prefs.activePlanId)
+        if (fromPrefs.isPaid) return fromPrefs
+        val fromFlow = SubscriptionManager.activePlan.value
+        return if (fromFlow.isPaid) fromFlow else PlanTier.STANDARD
+    }
+
+    /**
+     * Free Plan: Torch / Flashlight, Web Search, and Phone Calling.
+     */
     fun isFreeTierTool(tool: String): Boolean {
         val t = tool.lowercase().trim()
         return t == "flashlight_on" ||
@@ -241,7 +255,82 @@ object ToolHandler {
                 t.startsWith("gemini_search:") ||
                 t.startsWith("khojo:") ||
                 t == "search_image_google" ||
-                t == "google_search_image"
+                t == "google_search_image" ||
+                t.startsWith("call:") ||
+                t.startsWith("call ") ||
+                t.startsWith("call_speaker:") ||
+                t.startsWith("call_speaker ") ||
+                t.startsWith("phone_call:") ||
+                t.startsWith("phone_call ") ||
+                t.startsWith("dial:") ||
+                t.startsWith("dial ") ||
+                t.startsWith("make_call:") ||
+                t.startsWith("make_call ") ||
+                t.startsWith("select_contact:") ||
+                t.startsWith("pick_contact:") ||
+                t.startsWith("choose_contact:")
+    }
+
+    /**
+     * Basic Plan (59/mo): Unlimited talk + 50% of Max's tools unlocked.
+     */
+    fun isBasicTierTool(tool: String): Boolean {
+        if (isFreeTierTool(tool)) return true
+        val t = tool.lowercase().trim()
+        return t.startsWith("open_app:") ||
+                t == "go_home" ||
+                t == "go_back" ||
+                t.startsWith("volume_") ||
+                t == "get_volume" ||
+                t.startsWith("brightness_") ||
+                t == "get_brightness" ||
+                t == "silent_mode" ||
+                t == "vibrate_mode" ||
+                t == "normal_mode" ||
+                isNetworkToggle(t) ||
+                t.startsWith("call:") ||
+                t.startsWith("call ") ||
+                t.startsWith("call_speaker:") ||
+                t.startsWith("call_speaker ") ||
+                t.startsWith("select_contact:") ||
+                t == "call_accept" ||
+                t == "call_reject" ||
+                t == "speaker_on" ||
+                t == "speaker_off" ||
+                t.startsWith("sms:") ||
+                t.startsWith("sms_select:") ||
+                t.startsWith("whatsapp:") ||
+                t.startsWith("whatsapp_business:") ||
+                t.startsWith("whatsapp_call:") ||
+                t.startsWith("whatsapp_video:") ||
+                t.startsWith("whatsapp_select:") ||
+                t.startsWith("whatsapp_call_select:") ||
+                t.startsWith("whatsapp_video_select:") ||
+                t.startsWith("spotify_") ||
+                t.startsWith("youtube") ||
+                t == "get_weather" ||
+                t == "get_location" ||
+                t.startsWith("reminder:") ||
+                t.startsWith("set_reminder:") ||
+                t.startsWith("set_alarm:") ||
+                t == "news" ||
+                t.startsWith("news:") ||
+                t.startsWith("type:") ||
+                t.startsWith("paste:") ||
+                t == "clear_text" ||
+                t.startsWith("scroll_") ||
+                t == "next_reel" ||
+                t == "previous_reel"
+    }
+
+    fun isToolAllowedForPlan(tool: String, plan: PlanTier): Boolean {
+        val t = tool.lowercase().trim()
+        if (t.startsWith("switch_assistant:") || t.startsWith("switch_persona:")) return true
+        return when (plan) {
+            PlanTier.STANDARD, PlanTier.MAX -> true
+            PlanTier.BASIC -> isBasicTierTool(tool)
+            PlanTier.FREE -> isFreeTierTool(tool)
+        }
     }
 
     fun isNetworkToggle(tool: String): Boolean {
@@ -551,18 +640,27 @@ object ToolHandler {
         val callName = prefs.callName
 
         // ══════════════════════════════════════════════════════════════
-        // 0. PLAY STORE SUBSCRIPTION GATE (Free: Normal Chat, Search, Torch)
+        // 0. PLAY STORE PLAN-TIER GATE (Free / Basic / Standard / Max)
         // ══════════════════════════════════════════════════════════════
-        if (!prefs.hasActiveSubscription() && !isFreeTierTool(tool)) {
-            Log.d(TAG, "🔒 Tool '$tool' locked for Free tier user.")
-            val rawMsg = "$callName, yeh feature MAX Pro 1-Year subscription mein available hai. Free plan mein aap normal baat, search, aur torch on/off use kar sakte hain."
+        val activePlan = getActivePlanTier(context)
+        if (!isToolAllowedForPlan(tool, activePlan)) {
+            Log.d(TAG, "🔒 Tool '$tool' locked for plan ${activePlan.title}.")
+            val rawMsg = if (activePlan == PlanTier.BASIC) {
+                "$callName, aap abhi Basic Plan par hain. Yeh feature Standard (149) ya Max (239) plan mein unlock hota hai — Profile section se upgrade kar sakte hain."
+            } else {
+                "$callName, aap abhi Free Plan par hain jisme Torch, Web Search aur Phone Calls milte hain. Basic (59), Standard (149) ya Max (239) plan Profile se upgrade karein."
+            }
             return if (userLang.lowercase() == "hinglish" || userLang.lowercase() == "hindi") {
                 rawMsg
             } else {
                 try {
                     TranslationManager.translateToUserLanguage(rawMsg, userLang)
                 } catch (e: Exception) {
-                    "$callName, this feature requires the MAX Pro 1-Year subscription. On the Free plan you can use normal chat, search, and torch on/off."
+                    if (activePlan == PlanTier.BASIC) {
+                        "$callName, this feature requires the Standard or Max plan. You can upgrade anytime from your Profile tab."
+                    } else {
+                        "$callName, on the Free Plan only Torch, Web Search, and Phone Calls are available. Upgrade to Basic, Standard, or Max from your Profile tab."
+                    }
                 }
             }
         }
@@ -2510,6 +2608,26 @@ object ToolHandler {
             // PERSISTENT MEMORY (PHASE 2 UPGRADE)
             // ══════════════════════════════════════════════════════════
 
+            tool.startsWith("switch_assistant:") || tool.startsWith("switch_persona:") -> {
+                val rawTarget = if (tool.startsWith("switch_assistant:")) {
+                    tool.substringAfter("switch_assistant:").trim()
+                } else {
+                    tool.substringAfter("switch_persona:").trim()
+                }
+                val target = if (rawTarget.contains("nova", ignoreCase = true)) "nova" else "max"
+                if (target == "nova" && SubscriptionManager.activePlan.value != PlanTier.MAX) {
+                    "${prefs.callName}, Nova sirf MAX Plan (239/mo) mein unlock hota hai. Profile ya Settings se MAX Plan upgrade karein."
+                } else {
+                    prefs.activeAssistantPersona = target
+                    WakeWordService.activeInstance?.switchAssistantPersona(target, speakHandoff = true)
+                    if (target == "nova") {
+                        "Max off ho gayi hai, ab Nova activate ho raha hai."
+                    } else {
+                        "Nova off ho gaya hai, ab Max activate ho rahi hai."
+                    }
+                }
+            }
+
             tool.startsWith("save_memory:") || tool.startsWith("remember:") || tool.startsWith("keep_in_mind:") -> {
                 val fact = when {
                     tool.startsWith("save_memory:") -> toolName.substringAfter("save_memory:").trim()
@@ -2772,9 +2890,9 @@ object ToolHandler {
                 val name = match.name
                 val shouldSpeaker = withSpeaker || (pendingMessage == "speaker")
                 clearPendingState()
-                ContactManager.makeCall(context, number, enableSpeaker = shouldSpeaker)
+                val ok = ContactManager.makeCall(context, number, enableSpeaker = shouldSpeaker)
                 val suff = if (shouldSpeaker) " speaker par" else ""
-                return "$name ko$suff call kar diya Boss!"
+                return if (ok) "$name ko$suff call kar diya Boss!" else "Call nahi lag paya Boss — CALL_PHONE permission ya dialer check karo."
             }
             clearPendingState()
         }
@@ -2783,8 +2901,8 @@ object ToolHandler {
         val cleanNumber = contactName.replace(Regex("[^0-9+]"), "")
         if (cleanNumber.length >= 7 && (contactName.all { it.isDigit() || it == '+' || it == ' ' || it == '-' })) {
             clearPendingState()
-            ContactManager.makeCall(context, cleanNumber, enableSpeaker = withSpeaker)
-            return "$contactName ko$speakerSuffix call kar diya Boss!"
+            val ok = ContactManager.makeCall(context, cleanNumber, enableSpeaker = withSpeaker)
+            return if (ok) "$contactName ko$speakerSuffix call kar diya Boss!" else "Call nahi lag paya Boss — CALL_PHONE permission ya dialer check karo."
         }
 
         val contacts = ContactManager.searchContacts(context, contactName)
@@ -2795,8 +2913,8 @@ object ToolHandler {
             }
             contacts.size == 1 -> {
                 clearPendingState()
-                ContactManager.makeCall(context, contacts[0].number, enableSpeaker = withSpeaker)
-                "${contacts[0].name} ko$speakerSuffix call kar diya Boss!"
+                val ok = ContactManager.makeCall(context, contacts[0].number, enableSpeaker = withSpeaker)
+                if (ok) "${contacts[0].name} ko$speakerSuffix call kar diya Boss!" else "Call nahi lag paya Boss — CALL_PHONE permission ya dialer check karo."
             }
             else -> {
                 // If multiple candidates exist, prioritize exact name match
@@ -2807,12 +2925,14 @@ object ToolHandler {
                 }
                 if (exact != null) {
                     clearPendingState()
-                    ContactManager.makeCall(context, exact.number, enableSpeaker = withSpeaker)
-                    "${exact.name} ko$speakerSuffix call kar diya Boss!"
+                    val ok = ContactManager.makeCall(context, exact.number, enableSpeaker = withSpeaker)
+                    if (ok) "${exact.name} ko$speakerSuffix call kar diya Boss!" else "Call nahi lag paya Boss — CALL_PHONE permission ya dialer check karo."
                 } else {
-                    // Do not prompt with multiple contacts; directly inform user contact was not found
-                    clearPendingState()
-                    "'$contactName' contacts mein nahi mila Boss!"
+                    val topMatches = contacts.take(3)
+                    pendingAction = PendingActionType.CALL
+                    pendingContacts = topMatches
+                    pendingMessage = if (withSpeaker) "speaker" else null
+                    "[MULTI_CONTACT] '$contactName' naam se ${topMatches.size} contacts mile hain: ${ContactManager.formatContactsForSpeech(topMatches)}. Kisko call lagau Boss?"
                 }
             }
         }
@@ -2834,9 +2954,9 @@ object ToolHandler {
         return when (action) {
             PendingActionType.CALL -> {
                 val withSpeaker = msg == "speaker"
-                ContactManager.makeCall(context, match.number, enableSpeaker = withSpeaker)
+                val ok = ContactManager.makeCall(context, match.number, enableSpeaker = withSpeaker)
                 val speakerSuffix = if (withSpeaker) " speaker par" else ""
-                "${match.name} ko$speakerSuffix call kar diya Boss!"
+                if (ok) "${match.name} ko$speakerSuffix call kar diya Boss!" else "Call nahi lag paya Boss — CALL_PHONE permission ya dialer check karo."
             }
             PendingActionType.WHATSAPP_MSG -> {
                 val message = msg ?: return "Message missing hai Boss!"

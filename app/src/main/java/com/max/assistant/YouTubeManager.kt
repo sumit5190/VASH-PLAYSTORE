@@ -1,4 +1,4 @@
-﻿package com.max.assistant
+package com.max.assistant
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
@@ -279,10 +279,13 @@ object YouTubeManager {
             logAllTextViews(root)
         }
 
-        // Check what's on screen: Shorts or Regular long videos?
-        val (shorts, regularVideos) = analyzeScreenContent(root, screenWidth)
+        // Check what's on screen: Shorts or Regular long videos (excluding Ads/Sponsored)?
+        val analysis = analyzeScreenContent(root, screenWidth)
+        val shorts = analysis.shorts
+        val regularVideos = analysis.videos
+        val adsSkipped = analysis.adsSkipped
 
-        Log.d(TAG, "📊 Screen analysis: ${shorts.size} shorts, ${regularVideos.size} regular long videos")
+        Log.d(TAG, "📊 Screen analysis: ${shorts.size} shorts, ${regularVideos.size} regular long videos, $adsSkipped ads skipped")
 
         val minShortsTop = if (shorts.isNotEmpty()) {
             shorts.minOf {
@@ -298,21 +301,17 @@ object YouTubeManager {
         val firstVideoBounds = Rect()
         firstVideo?.getBoundsInScreen(firstVideoBounds)
 
-        // Determine if Shorts are at the top of the search feed
-        // Shorts are considered "at top" if:
-        // 1. No regular long video found yet (only shorts)
-        // 2. OR Shorts appear above the first regular video (minShortsTop < firstVideoBounds.top)
-        // 3. OR the regular video is pushed down off the main top area (e.g. y > 1400) while shorts exist
         val shortsAtTop = shorts.isNotEmpty() && (
             regularVideos.isEmpty() ||
             minShortsTop < firstVideoBounds.top ||
             firstVideoBounds.top > 1400
         )
+        val shouldScrollPastTopAdsOrShorts = (shortsAtTop || (regularVideos.isEmpty() && adsSkipped > 0)) && scrollCount < 10
 
         when {
-            // Case 1: Shorts are at the top or no long video yet -> SCROLL DOWN to find long video!
-            shortsAtTop && scrollCount < 10 -> {
-                Log.d(TAG, "⚠️ Shorts detected at the top (shortsTop=$minShortsTop, videoTop=${firstVideoBounds.top}) - scrolling down to find long video (scroll #$scrollCount)...")
+            // Case 1: Shorts or Ads are at the top with no clean organic video -> SCROLL DOWN!
+            shouldScrollPastTopAdsOrShorts -> {
+                Log.d(TAG, "⚠️ Shorts/Ads detected at top (shortsTop=$minShortsTop, adsSkipped=$adsSkipped, videoTop=${firstVideoBounds.top}) - scrolling down (scroll #$scrollCount)...")
                 shorts.forEach { it.recycle() }
                 regularVideos.forEach { it.recycle() }
                 root.recycle()
@@ -389,20 +388,103 @@ object YouTubeManager {
         }
     }
 
+    private data class ScreenAnalysisResult(
+        val shorts: List<AccessibilityNodeInfo>,
+        val videos: List<AccessibilityNodeInfo>,
+        val adsSkipped: Int
+    )
+
+    private fun isAdMarkerText(raw: String): Boolean {
+        val s = raw.lowercase().trim()
+        if (s.isBlank()) return false
+        return s == "ad" ||
+            s == "ads" ||
+            s == "sponsored" ||
+            s == "promoted" ||
+            s.startsWith("ad •") ||
+            s.startsWith("ad ·") ||
+            s.startsWith("sponsored •") ||
+            s.startsWith("sponsored ·") ||
+            s.contains("ad •") ||
+            s.contains("ad ·") ||
+            s.contains("sponsored") ||
+            s.contains("visit advertiser") ||
+            s.contains("visit site") ||
+            s.contains("shop now") ||
+            s.contains("install") ||
+            s.contains("book now")
+    }
+
+    private fun hasAdBadgeInSubtree(node: AccessibilityNodeInfo, depth: Int = 0): Boolean {
+        val desc = node.contentDescription?.toString().orEmpty()
+        val txt = node.text?.toString().orEmpty()
+        val resId = node.viewIdResourceName?.toString().orEmpty().lowercase()
+        if (isAdMarkerText(desc) || isAdMarkerText(txt)) return true
+        if (resId.contains("ad_badge") || resId.contains("sponsored") || resId.contains("promoted") ||
+            resId.contains("sparkle_ad") || resId.contains("ad_cta")
+        ) {
+            return true
+        }
+        if (depth >= 4) return false
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val hit = hasAdBadgeInSubtree(child, depth + 1)
+            child.recycle()
+            if (hit) return true
+        }
+        return false
+    }
+
+    private fun collectAdBadgeBounds(node: AccessibilityNodeInfo, out: MutableList<Rect>, depth: Int = 0) {
+        if (node.isVisibleToUser) {
+            val desc = node.contentDescription?.toString().orEmpty()
+            val txt = node.text?.toString().orEmpty()
+            val resId = node.viewIdResourceName?.toString().orEmpty().lowercase()
+            if (isAdMarkerText(desc) || isAdMarkerText(txt) ||
+                resId.contains("ad_badge") || resId.contains("sponsored") || resId.contains("promoted")
+            ) {
+                val b = Rect()
+                node.getBoundsInScreen(b)
+                if (b.top > 160 && b.height() > 0 && b.width() > 0) {
+                    out.add(b)
+                }
+            }
+        }
+        if (depth >= 10) return
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            collectAdBadgeBounds(child, out, depth + 1)
+            child.recycle()
+        }
+    }
+
     /**
-     * Analyze screen: Separate Shorts from Regular Long videos
-     * Returns: Pair(shortsList, longVideosList)
+     * Analyze screen: Separate Shorts from Regular Long videos while skipping Ads/Sponsored cards.
      */
-    private fun analyzeScreenContent(root: AccessibilityNodeInfo, screenWidth: Int): Pair<List<AccessibilityNodeInfo>, List<AccessibilityNodeInfo>> {
+    private fun analyzeScreenContent(root: AccessibilityNodeInfo, screenWidth: Int): ScreenAnalysisResult {
         val allClickables = mutableListOf<AccessibilityNodeInfo>()
         collectAllVideoClickables(root, allClickables, screenWidth)
+        val adBadgeBounds = mutableListOf<Rect>()
+        collectAdBadgeBounds(root, adBadgeBounds)
 
         val shorts = mutableListOf<AccessibilityNodeInfo>()
         val videos = mutableListOf<AccessibilityNodeInfo>()
+        var adsSkipped = 0
 
         for (node in allClickables) {
             val bounds = Rect()
             node.getBoundsInScreen(bounds)
+
+            val overlapsAdBadge = adBadgeBounds.any { adRect ->
+                Rect.intersects(bounds, adRect) ||
+                    (adRect.top >= bounds.top - 40 && adRect.bottom <= bounds.bottom + 140 && bounds.width() >= screenWidth * 0.5f)
+            }
+            if (overlapsAdBadge || hasAdBadgeInSubtree(node)) {
+                adsSkipped++
+                Log.d(TAG, "🚫 Skipping Ad/Sponsored card at y=${bounds.top}..${bounds.bottom}")
+                node.recycle()
+                continue
+            }
 
             val isShort = isShortsContent(node, bounds, screenWidth)
             val isVideo = !isShort && isRegularLongVideo(node, bounds, screenWidth)
@@ -415,13 +497,14 @@ object YouTubeManager {
         }
 
         // Sort videos by their vertical Y position so the topmost long video is first
+        shorts.sortBy { val b = Rect(); it.getBoundsInScreen(b); b.top }
         videos.sortBy {
             val b = Rect()
             it.getBoundsInScreen(b)
             b.top
         }
 
-        return Pair(shorts, videos)
+        return ScreenAnalysisResult(shorts = shorts, videos = videos, adsSkipped = adsSkipped)
     }
 
     private fun isShortsContent(node: AccessibilityNodeInfo, bounds: Rect, screenWidth: Int): Boolean {

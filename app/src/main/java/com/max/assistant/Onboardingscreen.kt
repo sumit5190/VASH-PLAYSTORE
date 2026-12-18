@@ -82,9 +82,11 @@ import kotlin.math.sqrt
 
 fun isOnboardingComplete(ctx: Context): Boolean {
     val prefs = AppPreferences(ctx)
-    return prefs.userName.isNotBlank() &&
+    return prefs.onboardingCompleted || (
+        prefs.userName.isNotBlank() &&
             prefs.language.isNotBlank() &&
             prefs.isWakeWordTrained
+        )
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -297,12 +299,13 @@ enum class OnboardingScene(val stepIndex: Int) {
     INTRODUCTION(1),
     NAME_SETUP(2),
     LANGUAGE_SELECT(3),
-    ACCESS_KEY_SETUP(4),
+    CALL_NAME_SETUP(4),
     GOOGLE_API_SETUP(5),
-    OPENROUTER_API_SETUP(6),
-    MICROPHONE_TEST(7),
-    CONFIRMATION(8),
-    READY(9)
+    READY(6),
+    ACCESS_KEY_SETUP(7),
+    OPENROUTER_API_SETUP(8),
+    MICROPHONE_TEST(9),
+    CONFIRMATION(10)
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -347,6 +350,7 @@ private fun DarkConversationalInputField(
     leadingIcon: androidx.compose.ui.graphics.vector.ImageVector,
     isPassword: Boolean = false,
     showPasswordToggle: Boolean = false,
+    readOnly: Boolean = false,
     focusRequester: FocusRequester? = null,
     keyboardType: KeyboardType = KeyboardType.Text,
     onDone: (() -> Unit)? = null
@@ -396,7 +400,8 @@ private fun DarkConversationalInputField(
 
                 BasicTextField(
                     value = value,
-                    onValueChange = onValueChange,
+                    onValueChange = { if (!readOnly) onValueChange(it) },
+                    readOnly = readOnly,
                     singleLine = true,
                     visualTransformation = if (isPassword && !isPasswordVisible) PasswordVisualTransformation() else VisualTransformation.None,
                     keyboardOptions = KeyboardOptions(
@@ -408,7 +413,7 @@ private fun DarkConversationalInputField(
                     ),
                     textStyle = TextStyle(
                         fontFamily = AppFontFamily,
-                        color = DarkTokens.TextPrimary,
+                        color = if (readOnly) DarkTokens.TextSecondary else DarkTokens.TextPrimary,
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Medium,
                         letterSpacing = if (isPassword && !isPasswordVisible && value.isNotEmpty()) 2.5.sp else 0.sp
@@ -420,7 +425,14 @@ private fun DarkConversationalInputField(
                 )
             }
 
-            if (showPasswordToggle && isPassword) {
+            if (readOnly) {
+                Icon(
+                    imageVector = Icons.Outlined.Lock,
+                    contentDescription = "Locked",
+                    tint = DarkTokens.AccentPurple,
+                    modifier = Modifier.size(18.dp)
+                )
+            } else if (showPasswordToggle && isPassword) {
                 Icon(
                     imageVector = if (isPasswordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                     contentDescription = "Toggle Visibility",
@@ -1072,7 +1084,7 @@ private fun DarkPrimaryButton(
 
 @Composable
 private fun DarkStepIndicator(currentScene: OnboardingScene) {
-    val totalSteps = 8
+    val totalSteps = 5
     val activeIndex = (currentScene.stepIndex - 2).coerceIn(0, totalSteps - 1)
 
     Row(
@@ -1122,33 +1134,33 @@ fun OnboardingScreen(onComplete: () -> Unit) {
     val coroutineScope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    // Audio lifecycle: release when onboarding leaves composition
-    DisposableEffect(Unit) {
-        onDispose {
-            audioSystem.release()
-        }
-    }
+    // State Variables with auto-recovery from prefs (and Firestore on resume)
+    val activePlan by SubscriptionManager.activePlan.collectAsState()
+    val isSubscribed by SubscriptionManager.isSubscribed.collectAsState()
+    val isFreePlan = !isSubscribed && !prefs.hasActiveSubscription() && activePlan == PlanTier.FREE
 
-    // State Variables with auto-recovery from prefs
     var scene by remember {
-        val initialScene = if (prefs.userName.isNotBlank() && !prefs.isWakeWordTrained) {
-            OnboardingScene.LANGUAGE_SELECT
-        } else {
-            when (prefs.onboardingCurrentStep) {
-                0 -> OnboardingScene.ARRIVAL
-                1 -> OnboardingScene.INTRODUCTION
-                2 -> OnboardingScene.NAME_SETUP
-                3 -> OnboardingScene.LANGUAGE_SELECT
-                4, 5, 6, 7, 8 -> OnboardingScene.CONFIRMATION
-                9 -> OnboardingScene.READY
-                else -> OnboardingScene.ARRIVAL
-            }
+        val initialScene = when (prefs.onboardingCurrentStep) {
+            0 -> OnboardingScene.ARRIVAL
+            1 -> OnboardingScene.INTRODUCTION
+            2 -> OnboardingScene.NAME_SETUP
+            3 -> OnboardingScene.LANGUAGE_SELECT
+            4 -> OnboardingScene.CALL_NAME_SETUP
+            5 -> OnboardingScene.GOOGLE_API_SETUP
+            6 -> OnboardingScene.READY
+            else -> OnboardingScene.ARRIVAL
         }
         mutableStateOf(initialScene)
     }
 
-    var userName by remember { mutableStateOf(prefs.onboardingName.ifBlank { prefs.userName }) }
+    var fullName by remember { mutableStateOf(prefs.onboardingName.ifBlank { prefs.fullName.ifBlank { prefs.accountName } }) }
     var language by remember { mutableStateOf(prefs.onboardingLanguage.ifBlank { prefs.language.ifBlank { "English" } }) }
+    var callName by remember {
+        mutableStateOf(
+            if (isFreePlan) "Boss"
+            else prefs.onboardingCallName.ifBlank { prefs.userName }.ifBlank { "Boss" }
+        )
+    }
     var accessKey by remember { mutableStateOf(prefs.onboardingAccessKey.ifBlank { prefs.accessKey }) }
     var googleApiKey by remember { mutableStateOf(prefs.onboardingGoogleApiKey.ifBlank { prefs.googleApiKey }) }
     var openRouterApiKey by remember { mutableStateOf(prefs.onboardingOpenRouterApiKey.ifBlank { prefs.llamaVisionApiKey }) }
@@ -1158,65 +1170,167 @@ fun OnboardingScreen(onComplete: () -> Unit) {
     var isKeyVerified by remember { mutableStateOf(prefs.onboardingKeyVerified || prefs.accessKey.isNotBlank()) }
 
     var showLanguageDialog by remember { mutableStateOf(false) }
+    var showUpgradePaywall by remember { mutableStateOf(false) }
+
+    // Keep callName forced to "Boss" while on Free Plan
+    LaunchedEffect(isFreePlan) {
+        if (isFreePlan) {
+            callName = "Boss"
+        }
+    }
 
     // Controls whether the current scene's headline typewriter has completed
     var isHeadlineFinished by remember(scene) { mutableStateOf(false) }
 
-    // Auto-save state
-    LaunchedEffect(scene) { prefs.onboardingCurrentStep = scene.stepIndex }
-    LaunchedEffect(userName) { prefs.onboardingName = userName }
-    LaunchedEffect(language) { prefs.onboardingLanguage = language }
-    LaunchedEffect(accessKey) { prefs.onboardingAccessKey = accessKey }
+    fun buildProgress(completed: Boolean = prefs.onboardingCompleted): OnboardingProgress {
+        return OnboardingProgress(
+            completed = completed,
+            currentStep = scene.stepIndex,
+            currentScene = scene.name,
+            fullName = fullName.trim(),
+            callName = if (isFreePlan) "Boss" else callName.trim().ifBlank { "Boss" },
+            language = language.trim(),
+            accessKey = accessKey.trim(),
+            googleApiKey = googleApiKey.trim(),
+            isMicTested = isMicTested,
+            isKeyVerified = isKeyVerified
+        )
+    }
+
+    // Audio & final local backup lifecycle
+    val latestProgress by rememberUpdatedState(buildProgress())
+    DisposableEffect(Unit) {
+        onDispose {
+            audioSystem.release()
+            if (!isOnboardingComplete(context)) {
+                OnboardingSyncManager.saveLocally(context, latestProgress)
+            }
+        }
+    }
+
+    // Restore from Firestore if user resumes from another session/reinstall
+    LaunchedEffect(Unit) {
+        if (prefs.isLoggedIn && prefs.userUid.isNotBlank()) {
+            val stepBefore = scene.stepIndex
+            OnboardingSyncManager.syncUserProfileAndRestoreOnboarding(
+                context = context,
+                uid = prefs.userUid,
+                name = prefs.accountName,
+                email = prefs.userEmail,
+                photoUrl = prefs.userPhotoUrl,
+                provider = prefs.authProvider.ifBlank { "google" }
+            )
+            if (isOnboardingComplete(context)) {
+                onComplete()
+                return@LaunchedEffect
+            }
+            if (prefs.onboardingName.isNotBlank()) {
+                fullName = prefs.onboardingName
+            }
+            if (prefs.onboardingLanguage.isNotBlank()) {
+                language = prefs.onboardingLanguage
+            }
+            if (!isFreePlan && prefs.onboardingCallName.isNotBlank()) {
+                callName = prefs.onboardingCallName
+            }
+            if (prefs.onboardingGoogleApiKey.isNotBlank() && googleApiKey.isBlank()) {
+                googleApiKey = prefs.onboardingGoogleApiKey
+            }
+            if (prefs.onboardingCurrentStep > stepBefore && prefs.onboardingCurrentStep <= OnboardingScene.READY.stepIndex) {
+                scene = OnboardingScene.entries.firstOrNull { it.stepIndex == prefs.onboardingCurrentStep } ?: scene
+            }
+        }
+    }
+
+    // Step-by-step live save: phone (AppPreferences) + Firebase Firestore
+    LaunchedEffect(scene) {
+        OnboardingSyncManager.syncStepAsync(context, buildProgress())
+    }
+    LaunchedEffect(fullName) {
+        prefs.onboardingName = fullName
+        if (fullName.trim().length >= 2) {
+            prefs.fullName = fullName.trim()
+            delay(500)
+            OnboardingSyncManager.syncStepAsync(context, buildProgress())
+        }
+    }
+    LaunchedEffect(language) {
+        prefs.onboardingLanguage = language
+        prefs.language = language
+        OnboardingSyncManager.syncStepAsync(context, buildProgress())
+    }
+    LaunchedEffect(callName, isFreePlan) {
+        val effective = if (isFreePlan) "Boss" else callName
+        prefs.onboardingCallName = effective
+        if (effective.trim().length >= 2) {
+            prefs.userName = effective.trim()
+            delay(500)
+            OnboardingSyncManager.syncStepAsync(context, buildProgress())
+        }
+    }
+    LaunchedEffect(accessKey) {
+        prefs.onboardingAccessKey = accessKey
+        if (accessKey.isNotBlank()) {
+            delay(500)
+            OnboardingSyncManager.syncStepAsync(context, buildProgress())
+        }
+    }
     LaunchedEffect(googleApiKey) {
         prefs.onboardingGoogleApiKey = googleApiKey
         if (googleApiKey.trim().length >= 8) {
             prefs.googleApiKey = googleApiKey.trim()
+            delay(500)
+            OnboardingSyncManager.syncStepAsync(context, buildProgress())
         }
     }
     LaunchedEffect(openRouterApiKey) { prefs.onboardingOpenRouterApiKey = openRouterApiKey }
-    LaunchedEffect(isMicTested) { prefs.onboardingMicTested = isMicTested }
-    LaunchedEffect(isKeyVerified) { prefs.onboardingKeyVerified = isKeyVerified }
+    LaunchedEffect(isMicTested) {
+        prefs.onboardingMicTested = isMicTested
+        if (isMicTested) OnboardingSyncManager.syncStepAsync(context, buildProgress())
+    }
+    LaunchedEffect(isKeyVerified) {
+        prefs.onboardingKeyVerified = isKeyVerified
+        if (isKeyVerified) OnboardingSyncManager.syncStepAsync(context, buildProgress())
+    }
 
     // Eyebrow badge text
     val eyebrowText = when (scene) {
         OnboardingScene.ARRIVAL -> "SYSTEM INITIALIZATION"
         OnboardingScene.INTRODUCTION -> "VASH INTELLIGENCE"
-        OnboardingScene.NAME_SETUP -> "STEP 01 / 03"
-        OnboardingScene.LANGUAGE_SELECT -> "STEP 02 / 03"
-        OnboardingScene.ACCESS_KEY_SETUP -> "STEP 02 / 03"
-        OnboardingScene.GOOGLE_API_SETUP -> "STEP 02 / 03"
-        OnboardingScene.OPENROUTER_API_SETUP -> "STEP 02 / 03"
-        OnboardingScene.MICROPHONE_TEST -> "STEP 03 / 03"
-        OnboardingScene.CONFIRMATION -> "SYSTEM SYNCHRONIZED"
-        OnboardingScene.READY -> "AUTHENTICATION COMPLETE"
+        OnboardingScene.NAME_SETUP -> "STEP 01 / 05"
+        OnboardingScene.LANGUAGE_SELECT -> "STEP 02 / 05"
+        OnboardingScene.CALL_NAME_SETUP -> "STEP 03 / 05"
+        OnboardingScene.GOOGLE_API_SETUP -> "STEP 04 / 05"
+        OnboardingScene.READY -> "FINAL STEP • BEGIN WITH MAX"
+        else -> "SETUP"
     }
 
     // Headline typography
     val headlineText = when (scene) {
         OnboardingScene.ARRIVAL -> "HELLO.\nI AM VASH."
         OnboardingScene.INTRODUCTION -> "Designed to think\nwith you."
-        OnboardingScene.NAME_SETUP -> "What should I\ncall you?"
+        OnboardingScene.NAME_SETUP -> "What's your\nname?"
         OnboardingScene.LANGUAGE_SELECT -> "Choose your\nlanguage."
-        OnboardingScene.ACCESS_KEY_SETUP -> "Enter your\naccess key."
+        OnboardingScene.CALL_NAME_SETUP -> "What should Max\ncall you?"
         OnboardingScene.GOOGLE_API_SETUP -> "Connect your\nGoogle API key."
-        OnboardingScene.OPENROUTER_API_SETUP -> "One more\nconnection."
-        OnboardingScene.MICROPHONE_TEST -> "Teach Vash\nyour voice."
-        OnboardingScene.CONFIRMATION -> "Everything is\nready, ${userName.ifBlank { "Boss" }}."
-        OnboardingScene.READY -> "Let's step in."
+        OnboardingScene.READY -> "Begin with\nMax."
+        else -> "Let's step in."
     }
 
     // Subtitle contextual dialogue
     val subtitleText = when (scene) {
         OnboardingScene.ARRIVAL -> "Your personal intelligence."
         OnboardingScene.INTRODUCTION -> "Adapts to how you live, manages system intelligence, and operates entirely around you."
-        OnboardingScene.NAME_SETUP -> "Vash will address you personally."
+        OnboardingScene.NAME_SETUP -> "Tell Max your name to personalize your profile."
         OnboardingScene.LANGUAGE_SELECT -> "Choose the primary language for voice and thought."
-        OnboardingScene.ACCESS_KEY_SETUP -> "Your access key keeps Vash secure and personalized."
-        OnboardingScene.GOOGLE_API_SETUP -> "Powers real-time search, reasoning, and multimodal capabilities."
-        OnboardingScene.OPENROUTER_API_SETUP -> "Enter your OpenRouter API key for vision reasoning and image analysis."
-        OnboardingScene.MICROPHONE_TEST -> "Say 'Vash' 3 times so Vash learns your natural pronunciation and accent."
-        OnboardingScene.CONFIRMATION -> "All channels, APIs, and hardware inputs have been verified."
-        OnboardingScene.READY -> "Whenever you're ready, launch into the main Vash experience."
+        OnboardingScene.CALL_NAME_SETUP -> if (isFreePlan) {
+            "On the Free Plan, Max always addresses you as Boss. Upgrade anytime to customize."
+        } else {
+            "Pick any name or nickname Max will use when talking with you."
+        }
+        OnboardingScene.GOOGLE_API_SETUP -> "Powers real-time Gemini Live voice, search, and multimodal intelligence."
+        OnboardingScene.READY -> "Everything is saved and synced. Tap below to launch Max."
+        else -> "Everything is ready."
     }
 
     // Auto-advance for Arrival scene only after typewriter finishes
@@ -1377,7 +1491,16 @@ fun OnboardingScreen(onComplete: () -> Unit) {
                                     onClick = {
                                         audioSystem.playButtonClick()
                                         audioSystem.playTransition()
-                                        scene = OnboardingScene.NAME_SETUP
+                                        val nextScene = OnboardingScene.NAME_SETUP
+                                        OnboardingSyncManager.syncStepAsync(
+                                            context,
+                                            buildProgress().copy(
+                                                currentStep = nextScene.stepIndex,
+                                                currentScene = nextScene.name
+                                            ),
+                                            completedStepName = OnboardingScene.INTRODUCTION.name
+                                        )
+                                        scene = nextScene
                                     }
                                 )
                             }
@@ -1390,18 +1513,27 @@ fun OnboardingScreen(onComplete: () -> Unit) {
                                 }
 
                                 DarkConversationalInputField(
-                                    value = userName,
-                                    onValueChange = { userName = it },
-                                    placeholder = "What should Vash call you? (e.g. Boss, Bhai)",
+                                    value = fullName,
+                                    onValueChange = { fullName = it },
+                                    placeholder = "Enter your name (e.g. Ankit)",
                                     leadingIcon = Icons.Outlined.Person,
                                     focusRequester = focusRequester,
                                     onDone = {
-                                        if (userName.trim().length >= 2) {
-                                            prefs.userName = userName.trim()
+                                        if (fullName.trim().length >= 2) {
+                                            prefs.fullName = fullName.trim()
                                             keyboardController?.hide()
                                             audioSystem.playButtonClick()
                                             audioSystem.playTransition()
-                                            scene = OnboardingScene.LANGUAGE_SELECT
+                                            val nextScene = OnboardingScene.LANGUAGE_SELECT
+                                            OnboardingSyncManager.syncStepAsync(
+                                                context,
+                                                buildProgress().copy(
+                                                    currentStep = nextScene.stepIndex,
+                                                    currentScene = nextScene.name
+                                                ),
+                                                completedStepName = OnboardingScene.NAME_SETUP.name
+                                            )
+                                            scene = nextScene
                                         }
                                     }
                                 )
@@ -1410,13 +1542,22 @@ fun OnboardingScreen(onComplete: () -> Unit) {
 
                                 DarkPrimaryButton(
                                     label = "Continue",
-                                    enabled = userName.trim().length >= 2,
+                                    enabled = fullName.trim().length >= 2,
                                     onClick = {
-                                        prefs.userName = userName.trim()
+                                        prefs.fullName = fullName.trim()
                                         keyboardController?.hide()
                                         audioSystem.playButtonClick()
                                         audioSystem.playTransition()
-                                        scene = OnboardingScene.LANGUAGE_SELECT
+                                        val nextScene = OnboardingScene.LANGUAGE_SELECT
+                                        OnboardingSyncManager.syncStepAsync(
+                                            context,
+                                            buildProgress().copy(
+                                                currentStep = nextScene.stepIndex,
+                                                currentScene = nextScene.name
+                                            ),
+                                            completedStepName = OnboardingScene.NAME_SETUP.name
+                                        )
+                                        scene = nextScene
                                     }
                                 )
                             }
@@ -1433,21 +1574,118 @@ fun OnboardingScreen(onComplete: () -> Unit) {
                                 Spacer(Modifier.height(24.dp))
 
                                 DarkPrimaryButton(
-                                    label = "Confirm & Continue",
+                                    label = "Continue",
                                     enabled = language.isNotBlank(),
                                     onClick = {
-                                        audioSystem.playButtonClick()
-                                        audioSystem.playAscent()
-
-                                        prefs.userName = userName.trim()
                                         prefs.language = language
-                                        prefs.isWakeWordTrained = true
-                                        prefs.clearOnboardingCache()
+                                        audioSystem.playButtonClick()
+                                        audioSystem.playTransition()
+                                        val nextScene = OnboardingScene.CALL_NAME_SETUP
+                                        OnboardingSyncManager.syncStepAsync(
+                                            context,
+                                            buildProgress().copy(
+                                                currentStep = nextScene.stepIndex,
+                                                currentScene = nextScene.name
+                                            ),
+                                            completedStepName = OnboardingScene.LANGUAGE_SELECT.name
+                                        )
+                                        scene = nextScene
+                                    }
+                                )
+                            }
 
-                                        coroutineScope.launch {
-                                            delay(300)
-                                            onComplete()
+                            OnboardingScene.CALL_NAME_SETUP -> {
+                                val effectiveCallName = if (isFreePlan) "Boss" else callName
+
+                                if (isFreePlan) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(bottom = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(100.dp))
+                                                .background(DarkTokens.AccentPurple.copy(alpha = 0.14f))
+                                                .border(0.8.dp, DarkTokens.AccentPurple.copy(alpha = 0.45f), RoundedCornerShape(100.dp))
+                                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(
+                                                text = "FREE PLAN • LOCKED TO 'BOSS'",
+                                                fontSize = 9.5.sp,
+                                                fontFamily = AppFontFamily,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = DarkTokens.AccentPurple,
+                                                letterSpacing = 0.9.sp
+                                            )
                                         }
+
+                                        Text(
+                                            text = "Upgrade to customize",
+                                            fontSize = 12.sp,
+                                            fontFamily = AppFontFamily,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = DarkTokens.AccentPurple,
+                                            modifier = Modifier.clickable {
+                                                audioSystem.playSelectionClick()
+                                                showUpgradePaywall = true
+                                            }
+                                        )
+                                    }
+                                }
+
+                                DarkConversationalInputField(
+                                    value = effectiveCallName,
+                                    onValueChange = { callName = it },
+                                    placeholder = "e.g. Boss, Bhai, ${fullName.ifBlank { "Sir" }}",
+                                    leadingIcon = Icons.Outlined.RecordVoiceOver,
+                                    readOnly = isFreePlan,
+                                    onDone = {
+                                        if (isFreePlan || callName.trim().length >= 2) {
+                                            val finalCall = if (isFreePlan) "Boss" else callName.trim()
+                                            prefs.userName = finalCall
+                                            keyboardController?.hide()
+                                            audioSystem.playButtonClick()
+                                            audioSystem.playTransition()
+                                            val nextScene = OnboardingScene.GOOGLE_API_SETUP
+                                            OnboardingSyncManager.syncStepAsync(
+                                                context,
+                                                buildProgress().copy(
+                                                    callName = finalCall,
+                                                    currentStep = nextScene.stepIndex,
+                                                    currentScene = nextScene.name
+                                                ),
+                                                completedStepName = OnboardingScene.CALL_NAME_SETUP.name
+                                            )
+                                            scene = nextScene
+                                        }
+                                    }
+                                )
+
+                                Spacer(Modifier.height(24.dp))
+
+                                DarkPrimaryButton(
+                                    label = "Continue",
+                                    enabled = isFreePlan || callName.trim().length >= 2,
+                                    onClick = {
+                                        val finalCall = if (isFreePlan) "Boss" else callName.trim()
+                                        prefs.userName = finalCall
+                                        keyboardController?.hide()
+                                        audioSystem.playButtonClick()
+                                        audioSystem.playTransition()
+                                        val nextScene = OnboardingScene.GOOGLE_API_SETUP
+                                        OnboardingSyncManager.syncStepAsync(
+                                            context,
+                                            buildProgress().copy(
+                                                callName = finalCall,
+                                                currentStep = nextScene.stepIndex,
+                                                currentScene = nextScene.name
+                                            ),
+                                            completedStepName = OnboardingScene.CALL_NAME_SETUP.name
+                                        )
+                                        scene = nextScene
                                     }
                                 )
                             }
@@ -1620,11 +1858,21 @@ fun OnboardingScreen(onComplete: () -> Unit) {
                                     focusRequester = focusRequester,
                                     onDone = {
                                         if (googleApiKey.trim().length >= 8) {
+                                            prefs.googleApiKey = googleApiKey.trim()
                                             keyboardController?.hide()
                                             audioSystem.playButtonClick()
                                             audioSystem.playSuccess()
                                             audioSystem.playTransition()
-                                            scene = OnboardingScene.CONFIRMATION
+                                            val nextScene = OnboardingScene.READY
+                                            OnboardingSyncManager.syncStepAsync(
+                                                context,
+                                                buildProgress().copy(
+                                                    currentStep = nextScene.stepIndex,
+                                                    currentScene = nextScene.name
+                                                ),
+                                                completedStepName = OnboardingScene.GOOGLE_API_SETUP.name
+                                            )
+                                            scene = nextScene
                                         }
                                     }
                                 )
@@ -1690,12 +1938,47 @@ fun OnboardingScreen(onComplete: () -> Unit) {
                                     label = "Continue",
                                     enabled = googleApiKey.trim().length >= 8,
                                     onClick = {
+                                        prefs.googleApiKey = googleApiKey.trim()
                                         keyboardController?.hide()
                                         audioSystem.playButtonClick()
                                         audioSystem.playSuccess()
                                         audioSystem.playTransition()
-                                        scene = OnboardingScene.CONFIRMATION
+                                        val nextScene = OnboardingScene.READY
+                                        OnboardingSyncManager.syncStepAsync(
+                                            context,
+                                            buildProgress().copy(
+                                                currentStep = nextScene.stepIndex,
+                                                currentScene = nextScene.name
+                                            ),
+                                            completedStepName = OnboardingScene.GOOGLE_API_SETUP.name
+                                        )
+                                        scene = nextScene
                                     }
+                                )
+
+                                Spacer(Modifier.height(14.dp))
+
+                                Text(
+                                    text = "I'll add this later",
+                                    fontSize = 13.sp,
+                                    fontFamily = AppFontFamily,
+                                    color = DarkTokens.TextSecondary,
+                                    modifier = Modifier
+                                        .clickable {
+                                            keyboardController?.hide()
+                                            audioSystem.playSelectionClick()
+                                            val nextScene = OnboardingScene.READY
+                                            OnboardingSyncManager.syncStepAsync(
+                                                context,
+                                                buildProgress().copy(
+                                                    currentStep = nextScene.stepIndex,
+                                                    currentScene = nextScene.name
+                                                ),
+                                                completedStepName = OnboardingScene.GOOGLE_API_SETUP.name
+                                            )
+                                            scene = nextScene
+                                        }
+                                        .padding(vertical = 6.dp, horizontal = 12.dp)
                                 )
                             }
 
@@ -1813,8 +2096,8 @@ fun OnboardingScreen(onComplete: () -> Unit) {
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text("Identity", fontSize = 14.sp, fontFamily = AppFontFamily, color = DarkTokens.TextSecondary)
-                                        Text(userName.ifBlank { "User" }, fontSize = 15.sp, fontFamily = AppFontFamily, fontWeight = FontWeight.Bold, color = DarkTokens.TextPrimary)
+                                        Text("Name", fontSize = 14.sp, fontFamily = AppFontFamily, color = DarkTokens.TextSecondary)
+                                        Text(fullName.ifBlank { "User" }, fontSize = 15.sp, fontFamily = AppFontFamily, fontWeight = FontWeight.Bold, color = DarkTokens.TextPrimary)
                                     }
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -1829,11 +2112,8 @@ fun OnboardingScreen(onComplete: () -> Unit) {
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text("Microphone", fontSize = 14.sp, fontFamily = AppFontFamily, color = DarkTokens.TextSecondary)
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            Icon(Icons.Outlined.Check, contentDescription = null, tint = DarkTokens.StateSuccess, modifier = Modifier.size(15.dp))
-                                            Text("Ready", fontSize = 14.sp, fontFamily = AppFontFamily, fontWeight = FontWeight.SemiBold, color = DarkTokens.StateSuccess)
-                                        }
+                                        Text("Max Calls You", fontSize = 14.sp, fontFamily = AppFontFamily, color = DarkTokens.TextSecondary)
+                                        Text(if (isFreePlan) "Boss" else callName.ifBlank { "Boss" }, fontSize = 14.sp, fontFamily = AppFontFamily, fontWeight = FontWeight.SemiBold, color = DarkTokens.TextPrimary)
                                     }
                                 }
 
@@ -1850,24 +2130,95 @@ fun OnboardingScreen(onComplete: () -> Unit) {
                             }
 
                             OnboardingScene.READY -> {
-                                Spacer(Modifier.height(20.dp))
+                                val effectiveCall = if (isFreePlan) "Boss" else callName.trim().ifBlank { "Boss" }
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(DarkTokens.CardSurface, RoundedCornerShape(18.dp))
+                                        .border(1.dp, DarkTokens.BorderCard, RoundedCornerShape(18.dp))
+                                        .padding(18.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Name", fontSize = 13.5.sp, fontFamily = AppFontFamily, color = DarkTokens.TextSecondary)
+                                        Text(fullName.ifBlank { "User" }, fontSize = 14.sp, fontFamily = AppFontFamily, fontWeight = FontWeight.Bold, color = DarkTokens.TextPrimary)
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Language", fontSize = 13.5.sp, fontFamily = AppFontFamily, color = DarkTokens.TextSecondary)
+                                        Text(language, fontSize = 14.sp, fontFamily = AppFontFamily, fontWeight = FontWeight.Bold, color = DarkTokens.AccentPurple)
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Max Calls You", fontSize = 13.5.sp, fontFamily = AppFontFamily, color = DarkTokens.TextSecondary)
+                                        Text(effectiveCall, fontSize = 14.sp, fontFamily = AppFontFamily, fontWeight = FontWeight.Bold, color = DarkTokens.TextPrimary)
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Active Plan", fontSize = 13.5.sp, fontFamily = AppFontFamily, color = DarkTokens.TextSecondary)
+                                        Text(activePlan.title, fontSize = 14.sp, fontFamily = AppFontFamily, fontWeight = FontWeight.Bold, color = DarkTokens.AccentPurple)
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Google API Key", fontSize = 13.5.sp, fontFamily = AppFontFamily, color = DarkTokens.TextSecondary)
+                                        Text(
+                                            text = if (googleApiKey.trim().length >= 8) "Connected" else "Add later in Settings",
+                                            fontSize = 13.5.sp,
+                                            fontFamily = AppFontFamily,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (googleApiKey.trim().length >= 8) DarkTokens.StateSuccess else DarkTokens.TextSecondary
+                                        )
+                                    }
+                                }
+
+                                Spacer(Modifier.height(24.dp))
 
                                 DarkPrimaryButton(
-                                    label = "Enter Vash",
+                                    label = "Begin with Max",
                                     leadingIcon = Icons.Outlined.AutoAwesome,
                                     trailingIcon = Icons.AutoMirrored.Outlined.ArrowForward,
                                     onClick = {
                                         audioSystem.playButtonClick()
                                         audioSystem.playAscent()
 
-                                        prefs.userName = userName.trim()
+                                        val cleanFull = fullName.trim()
+                                        prefs.fullName = cleanFull
+                                        prefs.userName = effectiveCall
                                         prefs.language = language
+                                        if (googleApiKey.trim().length >= 8) {
+                                            prefs.googleApiKey = googleApiKey.trim()
+                                        }
                                         prefs.isWakeWordTrained = true
-
+                                        prefs.onboardingCompleted = true
+                                        val finalProgress = buildProgress(completed = true).copy(
+                                            fullName = cleanFull,
+                                            callName = effectiveCall,
+                                            currentScene = "COMPLETED"
+                                        )
                                         prefs.clearOnboardingCache()
 
                                         coroutineScope.launch {
-                                            delay(550)
+                                            OnboardingSyncManager.syncStepAndAwait(
+                                                context = context,
+                                                progress = finalProgress,
+                                                completedStepName = OnboardingScene.READY.name
+                                            )
                                             onComplete()
                                         }
                                     }
@@ -1900,11 +2251,9 @@ fun OnboardingScreen(onComplete: () -> Unit) {
                                 scene = when (scene) {
                                     OnboardingScene.NAME_SETUP -> OnboardingScene.INTRODUCTION
                                     OnboardingScene.LANGUAGE_SELECT -> OnboardingScene.NAME_SETUP
-                                    OnboardingScene.ACCESS_KEY_SETUP -> OnboardingScene.LANGUAGE_SELECT
-                                    OnboardingScene.GOOGLE_API_SETUP -> OnboardingScene.ACCESS_KEY_SETUP
-                                    OnboardingScene.OPENROUTER_API_SETUP -> OnboardingScene.GOOGLE_API_SETUP
-                                    OnboardingScene.MICROPHONE_TEST -> OnboardingScene.LANGUAGE_SELECT
-                                    OnboardingScene.CONFIRMATION -> OnboardingScene.LANGUAGE_SELECT
+                                    OnboardingScene.CALL_NAME_SETUP -> OnboardingScene.LANGUAGE_SELECT
+                                    OnboardingScene.GOOGLE_API_SETUP -> OnboardingScene.CALL_NAME_SETUP
+                                    OnboardingScene.READY -> OnboardingScene.GOOGLE_API_SETUP
                                     else -> OnboardingScene.ARRIVAL
                                 }
                             }
@@ -1948,6 +2297,12 @@ fun OnboardingScreen(onComplete: () -> Unit) {
                     showLanguageDialog = false
                     audioSystem.playSelectionClick()
                 }
+            )
+        }
+
+        if (showUpgradePaywall) {
+            SubscriptionPaywallDialog(
+                onDismiss = { showUpgradePaywall = false }
             )
         }
     }

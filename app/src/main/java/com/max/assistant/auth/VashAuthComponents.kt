@@ -4,7 +4,6 @@ import android.graphics.BlurMaskFilter
 import android.graphics.Paint as AndroidPaint
 import android.graphics.RuntimeShader
 import android.os.Build
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -15,21 +14,19 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.MicNone
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -41,12 +38,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.max.assistant.R
@@ -280,67 +274,103 @@ fun VashSheetGlowBackdrop(breathGlow: Float, modifier: Modifier = Modifier) {
     }
 }
 
-// ── 4. Illuminated Mode Switcher (Sign in | Create account) ──────────
+// ── 4. Editorial Feature Highlight Strip ─────────────────────────────
 @Composable
-fun VashMinimalModeTabs(
-    isSignUpMode: Boolean,
-    onSelect: (Boolean) -> Unit
-) {
-    Row(
+fun VashFeatureHighlightList() {
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(46.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF141822))
-            .border(0.8.dp, VashAuthColors.Champagne.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
-            .padding(4.dp)
-    ) {
-        ModeItem(Modifier.weight(1f), "Sign in", !isSignUpMode) { onSelect(false) }
-        ModeItem(Modifier.weight(1f), "Create account", isSignUpMode) { onSelect(true) }
-    }
-}
-
-@Composable
-private fun ModeItem(
-    modifier: Modifier,
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    val fg by animateColorAsState(
-        targetValue = if (selected) Color(0xFF0A0803) else VashAuthColors.SoftGrey,
-        animationSpec = tween(220),
-        label = "mode_fg"
-    )
-    Box(
-        modifier = modifier
-            .fillMaxHeight()
-            .clip(RoundedCornerShape(12.dp))
-            .then(
-                if (selected) {
-                    Modifier.background(
-                        Brush.horizontalGradient(listOf(Color(0xFFE5A93C), Color(0xFFFFE58F), Color(0xFFF3C64F)))
-                    )
-                } else Modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color(0xFF111621))
+            .border(
+                0.85.dp,
+                Brush.verticalGradient(
+                    listOf(VashAuthColors.Champagne.copy(alpha = 0.28f), VashAuthColors.Hairline)
+                ),
+                RoundedCornerShape(20.dp)
             )
-            .clickable { onClick() },
-        contentAlignment = Alignment.Center
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(11.dp)
     ) {
-        Text(
-            text = label,
-            fontFamily = AppFontFamily,
-            fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
-            color = fg
+        VashFeatureHighlightRow(
+            icon = Icons.Outlined.MicNone,
+            title = "Hands-Free Voice Control",
+            subtitle = "Call, message & control apps naturally"
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.6.dp)
+                .background(VashAuthColors.Hairline.copy(alpha = 0.75f))
+        )
+        VashFeatureHighlightRow(
+            icon = Icons.Outlined.AutoAwesome,
+            title = "Live Vision & Context",
+            subtitle = "Instant screen & camera understanding"
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.6.dp)
+                .background(VashAuthColors.Hairline.copy(alpha = 0.75f))
+        )
+        VashFeatureHighlightRow(
+            icon = Icons.Outlined.VerifiedUser,
+            title = "One-Tap Google Sync",
+            subtitle = "Secure access tied to your Google ID"
         )
     }
 }
 
-// ── 5. Showstopper Illuminated Gold Metallic Primary Button ────────────
 @Composable
-fun VashPrimaryButton(
-    label: String,
+private fun VashFeatureHighlightRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(VashAuthColors.Champagne.copy(alpha = 0.10f))
+                .border(0.8.dp, VashAuthColors.Champagne.copy(alpha = 0.34f), RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = VashAuthColors.Champagne,
+                modifier = Modifier.size(17.dp)
+            )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                text = title,
+                fontFamily = AppFontFamily,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = VashAuthColors.Ivory
+            )
+            Text(
+                text = subtitle,
+                fontFamily = AppFontFamily,
+                fontSize = 11.5.sp,
+                color = VashAuthColors.SoftGrey
+            )
+        }
+    }
+}
+
+// ── 5. Illuminated Flagship Google Sign-In Button ────────────────────
+@Composable
+fun VashGoogleHeroButton(
     isLoading: Boolean,
+    enabled: Boolean = !isLoading,
     onClick: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
@@ -348,29 +378,29 @@ fun VashPrimaryButton(
     var pressed by remember { mutableStateOf(false) }
     val flashAnim = remember { Animatable(0f) }
 
-    val inf = rememberInfiniteTransition(label = "vash_pri_btn")
+    val inf = rememberInfiniteTransition(label = "vash_google_hero_btn")
     val sheen by inf.animateFloat(
         initialValue = -0.35f,
         targetValue = 1.35f,
         animationSpec = infiniteRepeatable(tween(3400, easing = EaseInOutSine), RepeatMode.Reverse),
-        label = "pri_sheen"
+        label = "g_sheen"
     )
     val pulse by inf.animateFloat(
         initialValue = 0.65f,
         targetValue = 1.0f,
         animationSpec = infiniteRepeatable(tween(2200, easing = EaseInOutSine), RepeatMode.Reverse),
-        label = "pri_pulse"
+        label = "g_pulse"
     )
 
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.955f else 1f,
-        animationSpec = spring(dampingRatio = 0.52f, stiffness = 420f),
-        label = "pri_scale"
+        targetValue = if (pressed) 0.96f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 420f),
+        label = "g_scale"
     )
     val pressBoost by animateFloatAsState(
-        targetValue = if (pressed) 1.5f else 1f,
+        targetValue = if (pressed) 1.45f else 1f,
         animationSpec = tween(if (pressed) 90 else 260),
-        label = "pri_boost"
+        label = "g_boost"
     )
     val glowPaint = remember {
         AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply { style = AndroidPaint.Style.FILL }
@@ -379,10 +409,10 @@ fun VashPrimaryButton(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(66.dp) // Room for unclipped outer golden halo!
+            .height(66.dp)
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .pointerInput(isLoading, onClick) {
-                if (isLoading) return@pointerInput
+            .pointerInput(enabled, isLoading, onClick) {
+                if (!enabled || isLoading) return@pointerInput
                 detectTapGestures(
                     onPress = {
                         pressed = true
@@ -399,19 +429,19 @@ fun VashPrimaryButton(
             },
         contentAlignment = Alignment.Center
     ) {
-        // Real unclipped BlurMaskFilter outer golden glow halo
+        // Outer Champagne Gold halo
         Canvas(modifier = Modifier.fillMaxSize()) {
             val hInset = 4.dp.toPx()
             val vInset = 6.dp.toPx()
             val r = (size.height - vInset * 2) / 2f
             val eff = (pulse * pressBoost).coerceIn(0.5f, 1.65f)
             drawIntoCanvas { canvas ->
-                glowPaint.color = android.graphics.Color.argb((105 * eff).toInt().coerceIn(0, 185), 255, 205, 65)
-                glowPaint.maskFilter = BlurMaskFilter(20.dp.toPx(), BlurMaskFilter.Blur.NORMAL)
+                glowPaint.color = android.graphics.Color.argb((85 * eff).toInt().coerceIn(0, 165), 243, 198, 79)
+                glowPaint.maskFilter = BlurMaskFilter(18.dp.toPx(), BlurMaskFilter.Blur.NORMAL)
                 canvas.nativeCanvas.drawRoundRect(hInset, vInset, size.width - hInset, size.height - vInset, r, r, glowPaint)
 
-                glowPaint.color = android.graphics.Color.argb((140 * eff).toInt().coerceIn(0, 215), 255, 236, 150)
-                glowPaint.maskFilter = BlurMaskFilter(8.dp.toPx(), BlurMaskFilter.Blur.NORMAL)
+                glowPaint.color = android.graphics.Color.argb((110 * eff).toInt().coerceIn(0, 185), 255, 229, 143)
+                glowPaint.maskFilter = BlurMaskFilter(7.dp.toPx(), BlurMaskFilter.Blur.NORMAL)
                 canvas.nativeCanvas.drawRoundRect(hInset, vInset, size.width - hInset, size.height - vInset, r, r, glowPaint)
             }
         }
@@ -423,256 +453,91 @@ fun VashPrimaryButton(
                 .height(54.dp)
                 .clip(RoundedCornerShape(100.dp))
                 .background(
-                    Brush.horizontalGradient(
-                        0.00f to Color(0xFFB87F12),
-                        0.22f to Color(0xFFF3C64F),
-                        0.50f to Color(0xFFFFF3B8),
-                        0.78f to Color(0xFFF3C64F),
-                        1.00f to Color(0xFFB87F12)
-                    )
+                    Brush.verticalGradient(listOf(Color(0xFF1B212E), Color(0xFF0E121B)))
                 )
                 .border(
                     1.2.dp,
-                    Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.88f), Color(0xFFF3C64F), Color(0xFF9C6908))),
-                    RoundedCornerShape(100.dp)
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            // Glossy top bevel reflection
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(23.dp)
-                    .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.40f), Color.Transparent)))
-            )
-            // Moving light beam sweep + press flash
-            Canvas(modifier = Modifier.matchParentSize()) {
-                val sx = size.width * sheen
-                drawRect(
-                    brush = Brush.linearGradient(
-                        colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.56f), Color.Transparent),
-                        start = Offset(sx - 56f, 0f),
-                        end = Offset(sx + 56f, size.height)
-                    )
-                )
-                val f = flashAnim.value
-                if (f > 0.01f) drawRect(color = Color.White.copy(alpha = f * 0.42f))
-            }
-
-            if (isLoading) {
-                CircularProgressIndicator(
-                    color = Color(0xFF0A0803),
-                    strokeWidth = 2.4.dp,
-                    modifier = Modifier.size(21.dp)
-                )
-            } else {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = label,
-                        fontFamily = AppFontFamily,
-                        fontSize = 15.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color(0xFF0A0803),
-                        letterSpacing = 0.2.sp
-                    )
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
-                        contentDescription = null,
-                        tint = Color(0xFF0A0803),
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-            }
-        }
-    }
-}
-
-// ── 6. Glowing Dark Glass Google Button ──────────────────────────────
-@Composable
-fun VashGoogleSlateButton(
-    enabled: Boolean,
-    onClick: () -> Unit
-) {
-    val haptic = LocalHapticFeedback.current
-    var pressed by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.968f else 1f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 420f),
-        label = "g_btn_scale"
-    )
-    val rimGlow by animateFloatAsState(
-        targetValue = if (pressed) 1f else 0.35f,
-        animationSpec = tween(if (pressed) 90 else 240),
-        label = "g_rim_glow"
-    )
-    val glowPaint = remember {
-        AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply { style = AndroidPaint.Style.STROKE }
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(58.dp)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .pointerInput(enabled, onClick) {
-                if (!enabled) return@pointerInput
-                detectTapGestures(
-                    onPress = {
-                        pressed = true
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        tryAwaitRelease()
-                        pressed = false
-                    },
-                    onTap = { onClick() }
-                )
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val inset = 3.dp.toPx()
-            val r = (size.height - inset * 2) / 2f
-            drawIntoCanvas { canvas ->
-                glowPaint.strokeWidth = 2.dp.toPx()
-                glowPaint.color = android.graphics.Color.argb((115 * rimGlow).toInt().coerceIn(0, 180), 243, 198, 79)
-                glowPaint.maskFilter = BlurMaskFilter(8.dp.toPx(), BlurMaskFilter.Blur.NORMAL)
-                canvas.nativeCanvas.drawRoundRect(inset, inset, size.width - inset, size.height - inset, r, r, glowPaint)
-            }
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 3.dp)
-                .height(52.dp)
-                .clip(RoundedCornerShape(100.dp))
-                .background(Brush.verticalGradient(listOf(Color(0xFF171B25), Color(0xFF0E1118))))
-                .border(
-                    1.dp,
                     Brush.horizontalGradient(
                         listOf(
-                            VashAuthColors.Champagne.copy(alpha = if (pressed) 0.95f else 0.45f),
-                            Color.White.copy(alpha = 0.25f),
-                            VashAuthColors.Champagne.copy(alpha = if (pressed) 0.95f else 0.45f)
+                            VashAuthColors.Champagne.copy(alpha = 0.72f),
+                            Color(0xFFFFF3B8).copy(alpha = 0.90f),
+                            VashAuthColors.Gold,
+                            VashAuthColors.Champagne.copy(alpha = 0.72f)
                         )
                     ),
                     RoundedCornerShape(100.dp)
                 ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
+            contentAlignment = Alignment.Center
         ) {
-            GoogleGIcon(modifier = Modifier.size(19.dp))
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = "Continue with Google",
-                fontFamily = AppFontFamily,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = VashAuthColors.Ivory
+            // Subtle top glass reflection
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(22.dp)
+                    .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.12f), Color.Transparent)))
             )
-        }
-    }
-}
-
-// ── 7. Glowing Focus-Halo Glass Input Field ──────────────────────────
-@Composable
-fun VashCleanInputField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    placeholder: String,
-    leadingIcon: ImageVector,
-    keyboardType: KeyboardType,
-    isPassword: Boolean = false,
-    passwordVisible: Boolean = false,
-    onTogglePassword: (() -> Unit)? = null
-) {
-    var focused by remember { mutableStateOf(false) }
-    val glow by animateFloatAsState(
-        targetValue = if (focused) 1f else 0.14f,
-        animationSpec = tween(240),
-        label = "inp_glow"
-    )
-    val glowPaint = remember {
-        AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply { style = AndroidPaint.Style.STROKE }
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(58.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val inset = 3.dp.toPx()
-            val r = 16.dp.toPx()
-            drawIntoCanvas { canvas ->
-                glowPaint.strokeWidth = 2.dp.toPx()
-                glowPaint.color = android.graphics.Color.argb((125 * glow).toInt().coerceIn(0, 175), 243, 198, 79)
-                glowPaint.maskFilter = BlurMaskFilter(9.dp.toPx(), BlurMaskFilter.Blur.NORMAL)
-                canvas.nativeCanvas.drawRoundRect(inset, inset, size.width - inset, size.height - inset, r, r, glowPaint)
-            }
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 3.dp)
-                .height(52.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(if (focused) Color(0xFF191E2A) else Color(0xFF131720))
-                .border(
-                    if (focused) 1.25.dp else 0.85.dp,
-                    if (focused) {
-                        Brush.horizontalGradient(listOf(Color(0xFFFFF3B8), VashAuthColors.Gold, Color(0xFFFFF3B8)))
-                    } else {
-                        Brush.horizontalGradient(listOf(VashAuthColors.Champagne.copy(alpha = 0.34f), VashAuthColors.Hairline))
-                    },
-                    RoundedCornerShape(16.dp)
-                )
-                .padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Icon(
-                imageVector = leadingIcon,
-                contentDescription = null,
-                tint = if (focused) VashAuthColors.Gold else VashAuthColors.Champagne.copy(alpha = 0.72f),
-                modifier = Modifier.size(19.dp)
-            )
-            Box(modifier = Modifier.weight(1f)) {
-                if (value.isEmpty()) {
-                    Text(
-                        text = placeholder,
-                        fontFamily = AppFontFamily,
-                        fontSize = 14.sp,
-                        color = Color.White.copy(alpha = 0.44f)
+            // Moving gold-ivory sheen sweep + tap flash
+            Canvas(modifier = Modifier.matchParentSize()) {
+                val sx = size.width * sheen
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(Color.Transparent, VashAuthColors.Champagne.copy(alpha = 0.16f), Color.Transparent),
+                        start = Offset(sx - 64f, 0f),
+                        end = Offset(sx + 64f, size.height)
                     )
-                }
-                BasicTextField(
-                    value = value,
-                    onValueChange = onValueChange,
-                    singleLine = true,
-                    textStyle = TextStyle(
+                )
+                val f = flashAnim.value
+                if (f > 0.01f) drawRect(color = VashAuthColors.Champagne.copy(alpha = f * 0.22f))
+            }
+
+            if (isLoading) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CircularProgressIndicator(
+                        color = VashAuthColors.Champagne,
+                        strokeWidth = 2.2.dp,
+                        modifier = Modifier.size(19.dp)
+                    )
+                    Text(
+                        text = "Connecting Google...",
                         fontFamily = AppFontFamily,
                         fontSize = 14.5.sp,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.SemiBold,
                         color = VashAuthColors.Ivory
-                    ),
-                    cursorBrush = SolidColor(VashAuthColors.Gold),
-                    visualTransformation = if (isPassword && !passwordVisible) PasswordVisualTransformation() else VisualTransformation.None,
-                    keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+                    )
+                }
+            } else {
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .onFocusChanged { focused = it.isFocused }
-                )
-            }
-            if (isPassword && onTogglePassword != null) {
-                IconButton(onClick = onTogglePassword, modifier = Modifier.size(30.dp)) {
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(Color.White),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        GoogleGIcon(modifier = Modifier.size(17.dp))
+                    }
+                    Text(
+                        text = "Continue with Google",
+                        fontFamily = AppFontFamily,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = VashAuthColors.Ivory,
+                        letterSpacing = 0.15.sp
+                    )
                     Icon(
-                        imageVector = if (passwordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                        contentDescription = "Toggle password",
-                        tint = VashAuthColors.Champagne.copy(alpha = 0.75f),
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                        contentDescription = null,
+                        tint = VashAuthColors.Champagne,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -681,33 +546,79 @@ fun VashCleanInputField(
     }
 }
 
-// ── 8. Minimal Divider & Feedback Banner ─────────────────────────────
+// ── 6. Security Pill & Legal Footer ──────────────────────────────────
 @Composable
-fun VashMinimalDivider() {
-    Row(
+fun VashTrustFooter(
+    onTermsClick: () -> Unit,
+    onPrivacyClick: () -> Unit
+) {
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Box(
-            Modifier.weight(1f).height(0.7.dp)
-                .background(Brush.horizontalGradient(listOf(Color.Transparent, VashAuthColors.Champagne.copy(alpha = 0.38f))))
-        )
-        Text(
-            text = "OR",
-            fontFamily = AppFontFamily,
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.Bold,
-            color = VashAuthColors.SoftGrey,
-            letterSpacing = 1.4.sp
-        )
-        Box(
-            Modifier.weight(1f).height(0.7.dp)
-                .background(Brush.horizontalGradient(listOf(VashAuthColors.Champagne.copy(alpha = 0.38f), Color.Transparent)))
-        )
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(100.dp))
+                .background(Color(0xFF121722))
+                .border(0.7.dp, VashAuthColors.Hairline, RoundedCornerShape(100.dp))
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Lock,
+                contentDescription = null,
+                tint = VashAuthColors.Champagne,
+                modifier = Modifier.size(12.dp)
+            )
+            Text(
+                text = "One-tap Google Sign-In • No password needed",
+                fontFamily = AppFontFamily,
+                fontSize = 11.sp,
+                color = VashAuthColors.SoftGrey
+            )
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = "By continuing, you agree to our ",
+                fontFamily = AppFontFamily,
+                fontSize = 11.sp,
+                color = VashAuthColors.DimGrey
+            )
+            Text(
+                text = "Terms",
+                fontFamily = AppFontFamily,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                color = VashAuthColors.Champagne.copy(alpha = 0.85f),
+                textDecoration = TextDecoration.Underline,
+                modifier = Modifier.clickable { onTermsClick() }
+            )
+            Text(
+                text = " & ",
+                fontFamily = AppFontFamily,
+                fontSize = 11.sp,
+                color = VashAuthColors.DimGrey
+            )
+            Text(
+                text = "Privacy Policy",
+                fontFamily = AppFontFamily,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                color = VashAuthColors.Champagne.copy(alpha = 0.85f),
+                textDecoration = TextDecoration.Underline,
+                modifier = Modifier.clickable { onPrivacyClick() }
+            )
+        }
     }
 }
 
+// ── 7. Feedback Banner ───────────────────────────────────────────────
 @Composable
 fun VashStatusMessage(errorMsg: String?, infoMsg: String?) {
     if (!errorMsg.isNullOrBlank()) {

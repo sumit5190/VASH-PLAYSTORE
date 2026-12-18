@@ -68,7 +68,6 @@ data class FeatureItem(
             titleEn in setOf(
                 "Smart Driving Mode",
                 "Incoming Call Control",
-                "Phone Calls & SMS",
                 "Camera & Selfie",
                 "Reminders & Alarms",
                 "Personal Memory",
@@ -126,6 +125,7 @@ fun FeaturesScreen(
     var geminiKeyInput by remember { mutableStateOf(prefs.googleApiKey) }
     var geminiKeySavedBanner by remember { mutableStateOf(false) }
     val isSubscribed by SubscriptionManager.isSubscribed.collectAsState()
+    val activePlan by SubscriptionManager.activePlan.collectAsState()
     val yearlyPrice by SubscriptionManager.yearlyPrice.collectAsState()
     val features = remember {
         listOf(
@@ -824,7 +824,7 @@ fun FeaturesScreen(
                                 .padding(horizontal = 8.dp, vertical = 3.dp)
                         ) {
                             Text(
-                                text = if (isSubscribed) "PRO UNLOCKED" else "PRO",
+                                text = if (isSubscribed) "${activePlan.title.uppercase()} UNLOCKED" else "PRO",
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 0.8.sp,

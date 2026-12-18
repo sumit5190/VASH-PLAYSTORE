@@ -16,8 +16,6 @@ activity = "1.8.0"
 constraintlayout = "2.1.4"
 foundation = "1.10.6"
 tvMaterial = "1.0.1"
-googleGmsGoogleServices = "4.4.4"
-firebaseDatabase = "22.0.1"
 playServicesLocation = "21.3.0"
 common = "18.11.0"
 material3 = "1.4.0"
@@ -46,7 +44,6 @@ androidx-activity = { group = "androidx.activity", name = "activity", version.re
 androidx-constraintlayout = { group = "androidx.constraintlayout", name = "constraintlayout", version.ref = "constraintlayout" }
 androidx-compose-foundation = { group = "androidx.compose.foundation", name = "foundation", version.ref = "foundation" }
 androidx-tv-material = { group = "androidx.tv", name = "tv-material", version.ref = "tvMaterial" }
-firebase-database = { group = "com.google.firebase", name = "firebase-database", version = "22.0.1" }
 play-services-location = { group = "com.google.android.gms", name = "play-services-location", version.ref = "playServicesLocation" }
 common = { group = "com.google.mlkit", name = "common", version.ref = "common" }
 androidx-material3 = { group = "androidx.compose.material3", name = "material3", version.ref = "material3" }
@@ -55,5 +52,4 @@ androidx-compose-animation = { group = "androidx.compose.animation", name = "ani
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
-google-gms-google-services = { id = "com.google.gms.google-services", version.ref = "googleGmsGoogleServices" }
 

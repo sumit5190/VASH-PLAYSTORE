@@ -66,6 +66,10 @@ class AppPreferences(context: Context) {
         get()      = prefs.getString("account_name", "") ?: ""
         set(value) = prefs.edit().putString("account_name", value).apply()
 
+    var fullName: String
+        get()      = prefs.getString("profile_full_name", "") ?: ""
+        set(value) = prefs.edit().putString("profile_full_name", value).apply()
+
     var userName: String
         get()      = prefs.getString("user_name", "") ?: ""
         set(value) = prefs.edit().putString("user_name", value).apply()
@@ -73,10 +77,13 @@ class AppPreferences(context: Context) {
     val callName: String
         get() = userName.trim().ifBlank { "Boss" }
 
-
     var onboardingName: String
         get() = prefs.getString("onboarding_name", "") ?: ""
         set(value) = prefs.edit().putString("onboarding_name", value).apply()
+
+    var onboardingCallName: String
+        get() = prefs.getString("onboarding_call_name", "") ?: ""
+        set(value) = prefs.edit().putString("onboarding_call_name", value).apply()
 
     var onboardingLanguage: String
         get() = prefs.getString("onboarding_language", "") ?: ""
@@ -103,6 +110,18 @@ class AppPreferences(context: Context) {
         get() = prefs.getInt("onboarding_current_step", 0)
         set(value) = prefs.edit().putInt("onboarding_current_step", value).apply()
 
+    var onboardingCurrentScene: String
+        get() = prefs.getString("onboarding_current_scene", "") ?: ""
+        set(value) = prefs.edit().putString("onboarding_current_scene", value).apply()
+
+    var onboardingOwnerUid: String
+        get() = prefs.getString("onboarding_owner_uid", "") ?: ""
+        set(value) = prefs.edit().putString("onboarding_owner_uid", value).apply()
+
+    var onboardingCompleted: Boolean
+        get() = prefs.getBoolean("onboarding_completed", false)
+        set(value) = prefs.edit().putBoolean("onboarding_completed", value).apply()
+
     var onboardingKeyVerified: Boolean
         get() = prefs.getBoolean("onboarding_key_verified", false)
         set(value) = prefs.edit().putBoolean("onboarding_key_verified", value).apply()
@@ -113,12 +132,14 @@ class AppPreferences(context: Context) {
     fun clearOnboardingCache() {
         prefs.edit()
             .remove("onboarding_name")
+            .remove("onboarding_call_name")
             .remove("onboarding_language")
             .remove("onboarding_access_key")
             .remove("onboarding_google_api_key")
             .remove("onboarding_openrouter_api_key")
             .remove("onboarding_mic_tested")
             .remove("onboarding_current_step")
+            .remove("onboarding_current_scene")
             .remove("onboarding_key_verified")
             .apply()
     }
@@ -575,6 +596,10 @@ class AppPreferences(context: Context) {
         get() = prefs.getString("auth_provider", "") ?: ""
         set(value) = prefs.edit().putString("auth_provider", value).apply()
 
+    var userPhotoUrl: String
+        get() = prefs.getString("auth_user_photo_url", "") ?: ""
+        set(value) = prefs.edit().putString("auth_user_photo_url", value).apply()
+
     var isSubscribed: Boolean
         get() = prefs.getBoolean("sub_is_active", false)
         set(value) = prefs.edit().putBoolean("sub_is_active", value).apply()
@@ -582,6 +607,67 @@ class AppPreferences(context: Context) {
     var subscriptionExpiryMs: Long
         get() = prefs.getLong("sub_expiry_ms", 0L)
         set(value) = prefs.edit().putLong("sub_expiry_ms", value).apply()
+
+    var activePlanId: String
+        get() = prefs.getString("sub_active_plan_id", "") ?: ""
+        set(value) = prefs.edit().putString("sub_active_plan_id", value).apply()
+
+    var activePlanName: String
+        get() = prefs.getString("sub_active_plan_name", "") ?: ""
+        set(value) = prefs.edit().putString("sub_active_plan_name", value).apply()
+
+    var hasSelectedInitialPlan: Boolean
+        get() = prefs.getBoolean("sub_has_selected_initial_plan", false)
+        set(value) = prefs.edit().putBoolean("sub_has_selected_initial_plan", value).apply()
+
+    var lastPaymentId: String
+        get() = prefs.getString("sub_last_payment_id", "") ?: ""
+        set(value) = prefs.edit().putString("sub_last_payment_id", value).apply()
+
+    var freeCreditsDate: String
+        get() = prefs.getString("free_credits_date", "") ?: ""
+        set(value) = prefs.edit().putString("free_credits_date", value).apply()
+
+    var freeCreditsUsed: Int
+        get() = prefs.getInt("free_credits_used", 0)
+        set(value) = prefs.edit().putInt("free_credits_used", value.coerceAtLeast(0)).apply()
+
+    var freeTalkSecondsUsed: Int
+        get() = prefs.getInt("free_talk_seconds_used", 0)
+        set(value) = prefs.edit().putInt("free_talk_seconds_used", value.coerceAtLeast(0)).apply()
+
+    var serverSessionToken: String
+        get() = prefs.getString("server_session_token", "") ?: ""
+        set(value) = prefs.edit().putString("server_session_token", value).apply()
+
+    var freeCreditsLimit: Int
+        get() = prefs.getInt("free_credits_limit", 100).coerceAtLeast(1)
+        set(value) = prefs.edit().putInt("free_credits_limit", value.coerceAtLeast(1)).apply()
+
+    /** Active assistant persona: "max" (default) or "nova" (MAX plan only) */
+    var activeAssistantPersona: String
+        get() = prefs.getString("active_assistant_persona", "max") ?: "max"
+        set(value) {
+            val normalized = if (value.equals("nova", ignoreCase = true)) "nova" else "max"
+            prefs.edit().putString("active_assistant_persona", normalized).apply()
+        }
+
+    val isNovaActive: Boolean
+        get() = activeAssistantPersona.equals("nova", ignoreCase = true) &&
+            hasActiveSubscription() &&
+            PlanTier.fromId(activePlanId) == PlanTier.MAX
+
+    var expiredPlanNoticePending: Boolean
+        get() = prefs.getBoolean("sub_expired_notice_pending", false)
+        set(value) = prefs.edit().putBoolean("sub_expired_notice_pending", value).apply()
+
+    var expiredPreviousPlanName: String
+        get() = prefs.getString("sub_expired_prev_plan_name", "") ?: ""
+        set(value) = prefs.edit().putString("sub_expired_prev_plan_name", value).apply()
+
+    var lastShownExpiredAtMs: Long
+        get() = prefs.getLong("sub_last_shown_expired_at", 0L)
+        set(value) = prefs.edit().putLong("sub_last_shown_expired_at", value).apply()
 
     fun hasActiveSubscription(): Boolean {
         if (!isSubscribed) return false
@@ -595,10 +681,39 @@ class AppPreferences(context: Context) {
             .remove("auth_user_uid")
             .remove("account_name")
             .remove("auth_user_email")
+            .remove("user_phone")
+            .remove("user_photo_path")
             .remove("auth_provider")
+            .remove("auth_user_photo_url")
+            .remove("onboarding_owner_uid")
+            .putBoolean("onboarding_completed", false)
+            .putBoolean("is_wake_word_trained", false)
+            .remove("user_name")
+            .remove("profile_full_name")
+            .remove("language")
+            .remove("access_key")
+            .remove("google_api_key")
+            .remove("openweather_api_key")
+            .remove("weather_city")
+            .remove("favorite_contacts")
+            .remove("emergency_contacts")
             .putBoolean("sub_is_active", false)
             .remove("sub_expiry_ms")
+            .remove("sub_active_plan_id")
+            .remove("sub_active_plan_name")
+            .putBoolean("sub_has_selected_initial_plan", false)
+            .remove("sub_last_payment_id")
+            .remove("free_credits_date")
+            .remove("free_credits_used")
+            .remove("free_talk_seconds_used")
+            .remove("free_credits_limit")
+            .remove("server_session_token")
+            .remove("active_assistant_persona")
+            .remove("sub_expired_notice_pending")
+            .remove("sub_expired_prev_plan_name")
+            .remove("sub_last_shown_expired_at")
             .putBoolean("service_enabled", false)
             .apply()
+        clearOnboardingCache()
     }
 }

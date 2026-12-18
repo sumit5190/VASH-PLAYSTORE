@@ -52,6 +52,7 @@ import androidx.compose.material.icons.outlined.AccessTime
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -551,16 +552,51 @@ private fun CallControlToggleRow(
 // ─────────────────────────────────────────────────────────────
 
 @Composable
+private fun PlanLockPill(
+    badgeText: String = "PRO",
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(100.dp))
+            .clickable { onClick() }
+            .background(Color(0x26F3C64F))
+            .border(0.7.dp, Color(0x88F3C64F), RoundedCornerShape(100.dp))
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.Lock,
+            contentDescription = "Locked",
+            tint = Color(0xFFF3C64F),
+            modifier = Modifier.size(12.dp)
+        )
+        Text(
+            text = badgeText,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFFF3C64F)
+        )
+    }
+}
+
+@Composable
 private fun ToolToggleRow(
     icon: ImageVector,
     label: String,
     description: String = "",
     checked: Boolean,
     onToggle: (Boolean) -> Unit,
-    accentColor: Color = HeroPurple
+    accentColor: Color = HeroPurple,
+    locked: Boolean = false,
+    lockBadge: String = "PRO",
+    onLockedClick: () -> Unit = {}
 ) {
     Row(
-        Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (locked) Modifier.clickable { onLockedClick() } else Modifier),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -579,16 +615,34 @@ private fun ToolToggleRow(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = W100,
+                    tint = if (locked) W25 else W100,
                     modifier = Modifier.size(16.dp)
                 )
             }
-            Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = W100)
+            Column {
+                Text(
+                    text = label,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (locked) W25 else W100
+                )
+                if (description.isNotBlank()) {
+                    Text(
+                        text = if (locked) "Locked • Upgrade to unlock" else description,
+                        fontSize = 10.5.sp,
+                        color = W25
+                    )
+                }
+            }
         }
-        NeumorphicSwitch(
-            checked = checked,
-            onCheckedChange = onToggle
-        )
+        if (locked) {
+            PlanLockPill(badgeText = lockBadge, onClick = onLockedClick)
+        } else {
+            NeumorphicSwitch(
+                checked = checked,
+                onCheckedChange = onToggle
+            )
+        }
     }
 }
 
@@ -797,14 +851,31 @@ fun SettingsScreen(
     onLanguageChanged: (String) -> Unit,
     onOpenSubscription: () -> Unit = {},
     onLoggedOut: () -> Unit = {},
+    onOnboardingCleared: () -> Unit = {},
     highlightGeminiSetup: Boolean = false,
     onGeminiKeySaved: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    DisposableEffect(Unit) {
+        OnboardingSyncManager.startAutoPrefsSync(context)
+        onDispose {
+            OnboardingSyncManager.saveFullUserDetailsBackground(context)
+        }
+    }
     val isSubscribed by SubscriptionManager.isSubscribed.collectAsState()
+    val activePlan by SubscriptionManager.activePlan.collectAsState()
+    val isFreePlan = activePlan == PlanTier.FREE && !isSubscribed
+    val isProOrMax = activePlan == PlanTier.STANDARD || activePlan == PlanTier.MAX
+    val isMaxPlan = activePlan == PlanTier.MAX
+    var selectedPersona by remember(isMaxPlan) {
+        mutableStateOf(if (isMaxPlan && prefs.activeAssistantPersona.equals("nova", ignoreCase = true)) "nova" else "max")
+    }
     val yearlyPrice by SubscriptionManager.yearlyPrice.collectAsState()
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showClearOnboardingConfirm by remember { mutableStateOf(false) }
+    var showAccessibilityDisclosure by remember { mutableStateOf(false) }
+    var isClearingOnboarding by remember { mutableStateOf(false) }
     var deleteError by remember { mutableStateOf<String?>(null) }
 
     var apiKey by remember { mutableStateOf(prefs.googleApiKey) }
@@ -1071,6 +1142,7 @@ fun SettingsScreen(
                             prefs.googleApiKey = apiKey.trim()
                             apiKey = prefs.googleApiKey
                             apiSaved = true
+                            OnboardingSyncManager.saveFullUserDetailsBackground(context)
                             onGeminiKeySaved()
                         }
                     }
@@ -1081,7 +1153,7 @@ fun SettingsScreen(
             item {
                 val colors = LocalAppColors.current
                 val accent = colors.glowColor
-                val green = Color(0xFF10B981)
+                val green = accent
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1119,7 +1191,7 @@ fun SettingsScreen(
                                 .padding(horizontal = 10.dp, vertical = 4.dp)
                         ) {
                             Text(
-                                text = if (isSubscribed) "PRO • 1 Year" else "Free Plan",
+                                text = if (isSubscribed) activePlan.shortBadge else "Free Plan",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (isSubscribed) green else accent
@@ -1127,7 +1199,7 @@ fun SettingsScreen(
                         }
                     }
 
-                    if (!isSubscribed) {
+                    if (activePlan != PlanTier.MAX) {
                         Button(
                             onClick = onOpenSubscription,
                             modifier = Modifier.fillMaxWidth().height(42.dp),
@@ -1135,7 +1207,7 @@ fun SettingsScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = accent)
                         ) {
                             Text(
-                                text = "Unlock Max Full Power",
+                                text = if (isSubscribed) "Change / Upgrade Plan" else "Unlock Max Full Power",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = colors.onAccent
@@ -1144,14 +1216,39 @@ fun SettingsScreen(
                     }
 
                     OutlinedButton(
+                        onClick = { showClearOnboardingConfirm = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Clear Data (Reset Onboarding)", fontSize = 12.sp, color = accent)
+                    }
+
+                    val activeModelLabel = (Build.MODEL ?: "").ifBlank { "this phone" }
+                    Text(
+                        text = "Single-Device Lock • Active on $activeModelLabel",
+                        fontSize = 11.sp,
+                        color = colors.textMuted
+                    )
+
+                    var isLoggingOut by remember { mutableStateOf(false) }
+                    OutlinedButton(
+                        enabled = !isLoggingOut,
                         onClick = {
-                            AuthManager.signOut(context)
-                            onLoggedOut()
+                            isLoggingOut = true
+                            scope.launch {
+                                AuthManager.signOutAndAwait(context)
+                                isLoggingOut = false
+                                onLoggedOut()
+                            }
                         },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Text("Logout", fontSize = 12.sp, color = colors.textDark)
+                        Text(
+                            text = if (isLoggingOut) "Logging out..." else "Logout",
+                            fontSize = 12.sp,
+                            color = colors.textDark
+                        )
                     }
                 }
             }
@@ -1178,6 +1275,126 @@ fun SettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.padding(vertical = 4.dp)
                         ) {
+                            // Nova X Max Persona Card
+                            SettingsCard(accentColor = HeroPurple) {
+                                CardHeader(
+                                    label = "Nova X Max • AI Assistant",
+                                    subtitle = if (isMaxPlan) {
+                                        "Choose default AI — or say 'Nova/Max ko activate karo' anytime"
+                                    } else {
+                                        "Max Plan mein Max & Nova dono saath mein unlock hote hain"
+                                    },
+                                    accentColor = HeroPurple
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    // MAX option
+                                    val maxSelected = selectedPersona == "max"
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable {
+                                                selectedPersona = "max"
+                                                prefs.activeAssistantPersona = "max"
+                                                WakeWordService.activeInstance?.switchAssistantPersona("max", speakHandoff = true)
+                                                OnboardingSyncManager.saveFullUserDetailsBackground(context)
+                                            }
+                                            .background(if (maxSelected) Color(0x22F3C64F) else W04)
+                                            .border(
+                                                if (maxSelected) 1.2.dp else 0.7.dp,
+                                                if (maxSelected) Color(0xFFF3C64F) else Color(0x28FFFFFF),
+                                                RoundedCornerShape(14.dp)
+                                            )
+                                            .padding(horizontal = 12.dp, vertical = 12.dp)
+                                    ) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(
+                                                text = "MAX",
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = if (maxSelected) Color(0xFFF3C64F) else W100
+                                            )
+                                            Text(
+                                                text = "Female • Warm & Caring",
+                                                fontSize = 10.5.sp,
+                                                color = W25
+                                            )
+                                            Text(
+                                                text = if (maxSelected) "✓ Active" else "Tap to select",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (maxSelected) Color(0xFF4ADE80) else W25
+                                            )
+                                        }
+                                    }
+
+                                    // NOVA option
+                                    val novaSelected = isMaxPlan && selectedPersona == "nova"
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable {
+                                                if (!isMaxPlan) {
+                                                    onOpenSubscription()
+                                                } else {
+                                                    selectedPersona = "nova"
+                                                    prefs.activeAssistantPersona = "nova"
+                                                    WakeWordService.activeInstance?.switchAssistantPersona("nova", speakHandoff = true)
+                                                    OnboardingSyncManager.saveFullUserDetailsBackground(context)
+                                                }
+                                            }
+                                            .background(if (novaSelected) Color(0x2260A5FA) else W04)
+                                            .border(
+                                                if (novaSelected) 1.2.dp else 0.7.dp,
+                                                if (novaSelected) Color(0xFF60A5FA) else Color(0x28FFFFFF),
+                                                RoundedCornerShape(14.dp)
+                                            )
+                                            .padding(horizontal = 12.dp, vertical = 12.dp)
+                                    ) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "NOVA",
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = if (novaSelected) Color(0xFF60A5FA) else W100
+                                                )
+                                                if (!isMaxPlan) {
+                                                    PlanLockPill(badgeText = "MAX", onClick = onOpenSubscription)
+                                                }
+                                            }
+                                            Text(
+                                                text = "Male • Sharp & Energetic",
+                                                fontSize = 10.5.sp,
+                                                color = W25
+                                            )
+                                            Text(
+                                                text = when {
+                                                    !isMaxPlan -> "Locked • Max Plan"
+                                                    novaSelected -> "✓ Active"
+                                                    else -> "Tap to select"
+                                                },
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = when {
+                                                    !isMaxPlan -> Color(0xFFF3C64F)
+                                                    novaSelected -> Color(0xFF4ADE80)
+                                                    else -> W25
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
                             // Nickname Card
                             SettingsCard(accentColor = HeroBlue) {
                                 CardHeader(
@@ -1185,20 +1402,50 @@ fun SettingsScreen(
                                     subtitle = "Vash will address you by this nickname instead of Boss",
                                     accentColor = HeroBlue
                                 )
-                                GlassTextField(
-                                    value = userName,
-                                    onValueChange = { userName = it; nameSaved = false },
-                                    placeholder = "e.g. Ankit, Boss, Bhai, Sir"
-                                )
-                                SaveButton(
-                                    saved = nameSaved,
-                                    label = "Save Nickname",
-                                    savedLabel = "✓  Nickname Saved",
-                                    onClick = {
-                                        prefs.userName = userName.trim()
-                                        nameSaved = true
+                                if (isFreePlan) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { onOpenSubscription() }
+                                            .background(W04)
+                                            .border(0.7.dp, Color(0x55F3C64F), RoundedCornerShape(12.dp))
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Boss",
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = W100
+                                            )
+                                            Text(
+                                                text = "Free Plan mein call name 'Boss' fixed rehta hai",
+                                                fontSize = 11.sp,
+                                                color = W25
+                                            )
+                                        }
+                                        PlanLockPill(badgeText = "UPGRADE", onClick = onOpenSubscription)
                                     }
-                                )
+                                } else {
+                                    GlassTextField(
+                                        value = userName,
+                                        onValueChange = { userName = it; nameSaved = false },
+                                        placeholder = "e.g. Ankit, Boss, Bhai, Sir"
+                                    )
+                                    SaveButton(
+                                        saved = nameSaved,
+                                        label = "Save Nickname",
+                                        savedLabel = "✓  Nickname Saved",
+                                        onClick = {
+                                            prefs.userName = userName.trim()
+                                            nameSaved = true
+                                            OnboardingSyncManager.saveFullUserDetailsBackground(context)
+                                        }
+                                    )
+                                }
                             }
                             
                             // Language Card
@@ -1272,6 +1519,7 @@ fun SettingsScreen(
                                     prefs.language = selectedLanguage
                                     languageSaved = true
                                     onLanguageChanged(selectedLanguage)
+                                    OnboardingSyncManager.saveFullUserDetailsBackground(context)
                                 }
                             )
 
@@ -1340,13 +1588,17 @@ fun SettingsScreen(
                                             lineHeight = 16.sp
                                         )
                                     }
-                                    NeumorphicSwitch(
-                                        checked = isProactiveIdleChatEnabled,
-                                        onCheckedChange = { checked ->
-                                            isProactiveIdleChatEnabled = checked
-                                            prefs.isProactiveIdleChatEnabled = checked
-                                        }
-                                    )
+                                    if (isFreePlan) {
+                                        PlanLockPill(badgeText = "BASIC+", onClick = onOpenSubscription)
+                                    } else {
+                                        NeumorphicSwitch(
+                                            checked = isProactiveIdleChatEnabled,
+                                            onCheckedChange = { checked ->
+                                                isProactiveIdleChatEnabled = checked
+                                                prefs.isProactiveIdleChatEnabled = checked
+                                            }
+                                        )
+                                    }
                                 }
 
                                 Spacer(Modifier.height(8.dp))
@@ -1576,13 +1828,17 @@ fun SettingsScreen(
                                             )
                                         }
                                     }
-                                    NeumorphicSwitch(
-                                        checked = findMyDeviceEnabled,
-                                        onCheckedChange = { active ->
-                                            findMyDeviceEnabled = active
-                                            prefs.findMyDeviceEnabled = active
-                                        }
-                                    )
+                                    if (!isProOrMax) {
+                                        PlanLockPill(badgeText = "STANDARD+", onClick = onOpenSubscription)
+                                    } else {
+                                        NeumorphicSwitch(
+                                            checked = findMyDeviceEnabled,
+                                            onCheckedChange = { active ->
+                                                findMyDeviceEnabled = active
+                                                prefs.findMyDeviceEnabled = active
+                                            }
+                                        )
+                                    }
                                 }
 
                                 Spacer(Modifier.height(4.dp))
@@ -1868,17 +2124,21 @@ fun SettingsScreen(
                                             )
                                         }
                                     }
-                                    NeumorphicSwitch(
-                                        checked = isDrivingModeActive,
-                                        onCheckedChange = { active ->
-                                            isDrivingModeActive = active
-                                            prefs.isDrivingModeActive = active
-                                            if (active) {
-                                                prefs.drivingModeMissedCalls = "[]"
-                                                drivingMissedCallsJson = "[]"
+                                    if (!isProOrMax) {
+                                        PlanLockPill(badgeText = "STANDARD+", onClick = onOpenSubscription)
+                                    } else {
+                                        NeumorphicSwitch(
+                                            checked = isDrivingModeActive,
+                                            onCheckedChange = { active ->
+                                                isDrivingModeActive = active
+                                                prefs.isDrivingModeActive = active
+                                                if (active) {
+                                                    prefs.drivingModeMissedCalls = "[]"
+                                                    drivingMissedCallsJson = "[]"
+                                                }
                                             }
-                                        }
-                                    )
+                                        )
+                                    }
                                 }
 
                                 Spacer(Modifier.height(4.dp))
@@ -2064,13 +2324,17 @@ fun SettingsScreen(
                                             )
                                         }
                                     }
-                                    NeumorphicSwitch(
-                                        checked = whatsAppAwayAutoReply,
-                                        onCheckedChange = { enabled ->
-                                            whatsAppAwayAutoReply = enabled
-                                            prefs.whatsAppAwayAutoReply = enabled
-                                        }
-                                    )
+                                    if (isFreePlan) {
+                                        PlanLockPill(badgeText = "BASIC+", onClick = onOpenSubscription)
+                                    } else {
+                                        NeumorphicSwitch(
+                                            checked = whatsAppAwayAutoReply,
+                                            onCheckedChange = { enabled ->
+                                                whatsAppAwayAutoReply = enabled
+                                                prefs.whatsAppAwayAutoReply = enabled
+                                            }
+                                        )
+                                    }
                                 }
 
                                 if (whatsAppAwayAutoReply) {
@@ -2108,25 +2372,25 @@ fun SettingsScreen(
                                     accentColor = HeroOrange
                                 )
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    ToolToggleRow(Icons.Outlined.DirectionsCar, "Driving Mode", "Auto-reject calls & SMS reply", toolDrivingMode, { toolDrivingMode = it; prefs.toolDrivingMode = it }, HeroOrange)
-                                    ToolToggleRow(Icons.Outlined.Phone, "Call Announce", "Incoming calls notification", toolCallAnnounce, { toolCallAnnounce = it; prefs.toolCallAnnounce = it }, HeroGreen)
-                                    ToolToggleRow(Icons.Outlined.Notifications, "Notifications", "App notifications reader", toolNotifications, { toolNotifications = it; prefs.toolNotifications = it }, HeroPink)
-                                    ToolToggleRow(Icons.Outlined.CameraAlt, "Camera", "Camera & photo control", toolCamera, { toolCamera = it; prefs.toolCamera = it }, HeroBlue)
+                                    ToolToggleRow(Icons.Outlined.DirectionsCar, "Driving Mode", "Auto-reject calls & SMS reply", toolDrivingMode, { toolDrivingMode = it; prefs.toolDrivingMode = it }, HeroOrange, locked = !isProOrMax, lockBadge = "STANDARD+", onLockedClick = onOpenSubscription)
+                                    ToolToggleRow(Icons.Outlined.Phone, "Call Announce", "Incoming calls notification", toolCallAnnounce, { toolCallAnnounce = it; prefs.toolCallAnnounce = it }, HeroGreen, locked = isFreePlan, lockBadge = "BASIC+", onLockedClick = onOpenSubscription)
+                                    ToolToggleRow(Icons.Outlined.Notifications, "Notifications", "App notifications reader", toolNotifications, { toolNotifications = it; prefs.toolNotifications = it }, HeroPink, locked = isFreePlan, lockBadge = "BASIC+", onLockedClick = onOpenSubscription)
+                                    ToolToggleRow(Icons.Outlined.CameraAlt, "Camera", "Camera & photo control", toolCamera, { toolCamera = it; prefs.toolCamera = it }, HeroBlue, locked = !isProOrMax, lockBadge = "STANDARD+", onLockedClick = onOpenSubscription)
                                     ToolToggleRow(Icons.Outlined.Lightbulb, "Flashlight", "Torch control", toolFlashlight, { toolFlashlight = it; prefs.toolFlashlight = it }, HeroPurple)
-                                    ToolToggleRow(Icons.Outlined.Chat, "WhatsApp", "WhatsApp messages", toolWhatsApp, { toolWhatsApp = it; prefs.toolWhatsApp = it }, HeroGreen)
-                                    ToolToggleRow(Icons.Outlined.Sms, "SMS", "Send text messages", toolSMS, { toolSMS = it; prefs.toolSMS = it }, HeroBlue)
-                                    ToolToggleRow(Icons.Outlined.Map, "Maps", "Navigation & places", toolMaps, { toolMaps = it; prefs.toolMaps = it }, HeroPink)
-                                    ToolToggleRow(Icons.Outlined.PlayArrow, "YouTube", "Video search & play", toolYouTube, { toolYouTube = it; prefs.toolYouTube = it }, Color(0xFFFF0000))
-                                    ToolToggleRow(Icons.Outlined.VolumeUp, "Volume Control", "Audio adjust control", toolVolumeControl, { toolVolumeControl = it; prefs.toolVolumeControl = it }, HeroOrange)
-                                    ToolToggleRow(Icons.Outlined.WbSunny, "Brightness", "Screen brightness", toolBrightnessControl, { toolBrightnessControl = it; prefs.toolBrightnessControl = it }, HeroPurple)
-                                    ToolToggleRow(Icons.Outlined.Wifi, "Network Toggles", "WiFi/Bluetooth controls", toolNetworkToggles, { toolNetworkToggles = it; prefs.toolNetworkToggles = it }, HeroBlue)
-                                    ToolToggleRow(Icons.Outlined.AccessTime, "Reminders", "Time-based alarms", toolReminders, { toolReminders = it; prefs.toolReminders = it }, HeroGreen)
-                                    ToolToggleRow(Icons.Outlined.MusicNote, "Spotify", "Music playback controls", toolSpotify, { toolSpotify = it; prefs.toolSpotify = it }, Color(0xFF1DB954))
-                                    ToolToggleRow(Icons.Outlined.Phone, "Phone Calls", "Make phone calls", toolPhoneCalls, { toolPhoneCalls = it; prefs.toolPhoneCalls = it }, HeroPink)
-                                    ToolToggleRow(Icons.Outlined.Info, "System Info", "Device stats info", toolSystemInfo, { toolSystemInfo = it; prefs.toolSystemInfo = it }, HeroPurple)
-                                    ToolToggleRow(Icons.Outlined.WbSunny, "Weather", "Current weather stats", toolWeather, { toolWeather = it; prefs.toolWeather = it }, HeroBlue)
-                                    ToolToggleRow(Icons.Outlined.Map, "Location", "GPS location query", toolLocation, { toolLocation = it; prefs.toolLocation = it }, HeroOrange)
-                                    ToolToggleRow(Icons.Outlined.Person, "App Launcher", "Launch installed apps", toolAppLauncher, { toolAppLauncher = it; prefs.toolAppLauncher = it }, HeroGreen)
+                                    ToolToggleRow(Icons.Outlined.Chat, "WhatsApp", "WhatsApp messages", toolWhatsApp, { toolWhatsApp = it; prefs.toolWhatsApp = it }, HeroGreen, locked = isFreePlan, lockBadge = "BASIC+", onLockedClick = onOpenSubscription)
+                                    ToolToggleRow(Icons.Outlined.Sms, "SMS", "Send text messages", toolSMS, { toolSMS = it; prefs.toolSMS = it }, HeroBlue, locked = isFreePlan, lockBadge = "BASIC+", onLockedClick = onOpenSubscription)
+                                    ToolToggleRow(Icons.Outlined.Map, "Maps", "Navigation & places", toolMaps, { toolMaps = it; prefs.toolMaps = it }, HeroPink, locked = !isProOrMax, lockBadge = "STANDARD+", onLockedClick = onOpenSubscription)
+                                    ToolToggleRow(Icons.Outlined.PlayArrow, "YouTube", "Video search & play", toolYouTube, { toolYouTube = it; prefs.toolYouTube = it }, Color(0xFFFF0000), locked = isFreePlan, lockBadge = "BASIC+", onLockedClick = onOpenSubscription)
+                                    ToolToggleRow(Icons.Outlined.VolumeUp, "Volume Control", "Audio adjust control", toolVolumeControl, { toolVolumeControl = it; prefs.toolVolumeControl = it }, HeroOrange, locked = isFreePlan, lockBadge = "BASIC+", onLockedClick = onOpenSubscription)
+                                    ToolToggleRow(Icons.Outlined.WbSunny, "Brightness", "Screen brightness", toolBrightnessControl, { toolBrightnessControl = it; prefs.toolBrightnessControl = it }, HeroPurple, locked = isFreePlan, lockBadge = "BASIC+", onLockedClick = onOpenSubscription)
+                                    ToolToggleRow(Icons.Outlined.Wifi, "Network Toggles", "WiFi/Bluetooth controls", toolNetworkToggles, { toolNetworkToggles = it; prefs.toolNetworkToggles = it }, HeroBlue, locked = isFreePlan, lockBadge = "BASIC+", onLockedClick = onOpenSubscription)
+                                    ToolToggleRow(Icons.Outlined.AccessTime, "Reminders", "Time-based alarms", toolReminders, { toolReminders = it; prefs.toolReminders = it }, HeroGreen, locked = isFreePlan, lockBadge = "BASIC+", onLockedClick = onOpenSubscription)
+                                    ToolToggleRow(Icons.Outlined.MusicNote, "Spotify", "Music playback controls", toolSpotify, { toolSpotify = it; prefs.toolSpotify = it }, Color(0xFF1DB954), locked = isFreePlan, lockBadge = "BASIC+", onLockedClick = onOpenSubscription)
+                                    ToolToggleRow(Icons.Outlined.Phone, "Phone Calls", "Make phone calls (Free)", toolPhoneCalls, { toolPhoneCalls = it; prefs.toolPhoneCalls = it }, HeroPink)
+                                    ToolToggleRow(Icons.Outlined.Info, "System Info", "Device stats info", toolSystemInfo, { toolSystemInfo = it; prefs.toolSystemInfo = it }, HeroPurple, locked = isFreePlan, lockBadge = "BASIC+", onLockedClick = onOpenSubscription)
+                                    ToolToggleRow(Icons.Outlined.WbSunny, "Weather", "Current weather stats", toolWeather, { toolWeather = it; prefs.toolWeather = it }, HeroBlue, locked = isFreePlan, lockBadge = "BASIC+", onLockedClick = onOpenSubscription)
+                                    ToolToggleRow(Icons.Outlined.Map, "Location", "GPS location query", toolLocation, { toolLocation = it; prefs.toolLocation = it }, HeroOrange, locked = !isProOrMax, lockBadge = "STANDARD+", onLockedClick = onOpenSubscription)
+                                    ToolToggleRow(Icons.Outlined.Person, "App Launcher", "Launch installed apps", toolAppLauncher, { toolAppLauncher = it; prefs.toolAppLauncher = it }, HeroGreen, locked = isFreePlan, lockBadge = "BASIC+", onLockedClick = onOpenSubscription)
                                 }
                             }
                         }
@@ -2169,17 +2433,21 @@ fun SettingsScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text("Enable Screen Awareness", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = W100)
-                                    NeumorphicSwitch(
-                                        checked = screenAwarenessEnabled,
-                                        onCheckedChange = {
-                                            screenAwarenessEnabled = it
-                                            prefs.screenAwarenessEnabled = it
-                                            val service = WakeWordService.activeInstance
-                                            if (service != null) {
-                                                if (it) service.startScreenMonitor() else service.stopScreenMonitor()
+                                    if (!isProOrMax) {
+                                        PlanLockPill(badgeText = "STANDARD+", onClick = onOpenSubscription)
+                                    } else {
+                                        NeumorphicSwitch(
+                                            checked = screenAwarenessEnabled,
+                                            onCheckedChange = {
+                                                screenAwarenessEnabled = it
+                                                prefs.screenAwarenessEnabled = it
+                                                val service = WakeWordService.activeInstance
+                                                if (service != null) {
+                                                    if (it) service.startScreenMonitor() else service.stopScreenMonitor()
+                                                }
                                             }
-                                        }
-                                    )
+                                        )
+                                    }
                                 }
 
                                 Spacer(Modifier.height(4.dp))
@@ -2719,7 +2987,11 @@ fun SettingsScreen(
                                     subtitle = "Required for WhatsApp, Amazon, Rapido & YouTube",
                                     isGranted = isAccessibilityOn,
                                     onClick = {
-                                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                        if (isAccessibilityOn) {
+                                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                        } else {
+                                            showAccessibilityDisclosure = true
+                                        }
                                     }
                                 )
                                 PermissionShortcutRow(
@@ -2822,6 +3094,7 @@ fun SettingsScreen(
                                         prefs.googleApiKey = apiKey.trim()
                                         apiKey = prefs.googleApiKey
                                         apiSaved = true
+                                        OnboardingSyncManager.saveFullUserDetailsBackground(context)
                                         onGeminiKeySaved()
                                     }
                                 }
@@ -2881,8 +3154,128 @@ fun SettingsScreen(
             onDismiss = { showLanguageDialog = false },
             onSelect = {
                 selectedLanguage = it
-                languageSaved = false
+                prefs.language = it
+                languageSaved = true
+                onLanguageChanged(it)
+                OnboardingSyncManager.saveFullUserDetailsBackground(context)
                 showLanguageDialog = false
+            }
+        )
+    }
+
+    if (showAccessibilityDisclosure) {
+        val dialogColors = LocalAppColors.current
+        val goldAccent = if (dialogColors.isDark) Color(0xFFF3C64F) else dialogColors.glowColor
+        DynamicGlassModal(
+            accent = goldAccent,
+            onDismiss = { showAccessibilityDisclosure = false }
+        ) {
+            Text(
+                text = "ACCESSIBILITY DISCLOSURE",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = goldAccent,
+                letterSpacing = 1.2.sp
+            )
+            Text(
+                text = "Accessibility Service Usage",
+                fontSize = 19.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = dialogColors.textDark
+            )
+            Text(
+                text = "Vash AI uses Android's AccessibilityService API only when you trigger a voice command to:\n• Perform hands-free typing/dictation into messaging apps\n• Read on-screen content aloud when requested\n• Tap or scroll UI elements on your behalf\n\nVash AI does NOT collect, store, or share personal or sensitive screen data through AccessibilityService. You can turn it off anytime in Android Settings.",
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp,
+                color = dialogColors.textMuted
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable {
+                        showAccessibilityDisclosure = false
+                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                    .background(
+                        Brush.horizontalGradient(listOf(goldAccent, Color(0xFFFDE68A), Color(0xFFE5A93C))),
+                        RoundedCornerShape(14.dp)
+                    )
+                    .border(0.9.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(14.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Accept & Open Settings",
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color(0xFF0A0B10)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { showAccessibilityDisclosure = false }
+                    .background(dialogColors.inputBg, RoundedCornerShape(14.dp))
+                    .border(0.8.dp, dialogColors.lineCol, RoundedCornerShape(14.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("Not Now", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = dialogColors.textMuted)
+            }
+        }
+    }
+
+    if (showClearOnboardingConfirm) {
+        val dialogColors = LocalAppColors.current
+        val dialogAccent = dialogColors.glowColor
+        AlertDialog(
+            onDismissRequest = { if (!isClearingOnboarding) showClearOnboardingConfirm = false },
+            containerColor = if (dialogColors.isDark) Color(0xFF12141C) else Color.White,
+            title = {
+                Text(
+                    text = "Clear Onboarding Data?",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = dialogColors.textDark
+                )
+            },
+            text = {
+                Text(
+                    text = "Yeh sirf aapki onboarding details (name, language, call name aur setup steps) clear karega aur aapko wapas Onboarding par le jayega. Aapka active plan (${activePlan.title}) wahi rahega.",
+                    fontSize = 13.sp,
+                    color = dialogColors.textMuted
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isClearingOnboarding,
+                    onClick = {
+                        isClearingOnboarding = true
+                        scope.launch {
+                            OnboardingSyncManager.clearOnboardingDataOnly(context)
+                            isClearingOnboarding = false
+                            showClearOnboardingConfirm = false
+                            onOnboardingCleared()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = dialogAccent)
+                ) {
+                    Text(
+                        text = if (isClearingOnboarding) "Clearing..." else "Clear & Restart",
+                        color = dialogColors.onAccent,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isClearingOnboarding,
+                    onClick = { showClearOnboardingConfirm = false }
+                ) {
+                    Text("Cancel", color = dialogColors.textMuted)
+                }
             }
         )
     }

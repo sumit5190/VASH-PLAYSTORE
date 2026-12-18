@@ -117,6 +117,9 @@ class WakeWordService : Service(),
     private var consecutivePartialWakeHits = 0
     private var isListeningForOfflineCommand = false
     private var offlineCommandTimeoutJob: Job? = null
+    private var systemAudioManager: AudioManager? = null
+    private var lastMediaCheckMs = 0L
+    @Volatile private var cachedExternalMediaPlaying = false
 
     // Persistent Unified Audio Capture Engine (Warm mic pipeline)
     private var audioCaptureEngine = AudioRecorderManager()
@@ -1572,7 +1575,7 @@ class WakeWordService : Service(),
 
     private fun buildVoskVocabularyJson(): String {
         val baseWords = linkedSetOf(
-            "max", "hello", "hey", "hi", "next", "tax", "box", "six", "relax", "match", "much",
+            "max", "mex", "mac", "marks", "nova", "nava", "noah", "hello", "hey", "hi", "next", "tax", "box", "six", "relax", "match", "much",
             "pack", "back", "open", "launch", "kholo", "run", "start", "play", "stop", "close",
             "set", "youtube", "whatsapp", "chrome", "instagram", "spotify", "facebook", "settings",
             "camera", "gallery", "phone", "messages", "maps", "gmail", "photos", "netflix",
@@ -1655,6 +1658,14 @@ class WakeWordService : Service(),
         }
 
         audioCaptureEngine.onVoskAudioChunkAvailable = { buffer, bytesRead ->
+            val nowVoskMs = System.currentTimeMillis()
+            if (nowVoskMs - lastMediaCheckMs >= 300L) {
+                lastMediaCheckMs = nowVoskMs
+                val am = systemAudioManager ?: (getSystemService(Context.AUDIO_SERVICE) as? AudioManager).also { systemAudioManager = it }
+                val ownPlayback = isMAXCurrentlySpeaking || OfflineTTS.isSpeaking || (audioPlayer?.isPlayingState == true)
+                cachedExternalMediaPlaying = (am?.isMusicActive == true) && !ownPlayback
+            }
+
             if (isVoskListening && !wakeWordJustDetected && recognizer != null) {
                 if (recognizer!!.acceptWaveForm(buffer, bytesRead)) {
                     consecutivePartialWakeHits = 0
@@ -1666,29 +1677,31 @@ class WakeWordService : Service(),
                         } else if (isListeningForOfflineCommand) {
                             mainScope.launch { handleOfflineCommand(text) }
                         } else {
-                            val (isWake, command) = extractWakeWordAndCommand(text)
+                            val (isWake, command) = extractWakeWordAndCommand(text, strictMediaMode = cachedExternalMediaPlaying)
                             if (isWake && !wakeWordJustDetected) {
                                 wakeWordJustDetected = true
                                 consecutivePartialWakeHits = 0
                                 recognizer?.reset()
+                                applyWakePersonaFromUtterance(text)
                                 mainScope.launch { onWakeWordDetected(command) }
                             }
                         }
                     }
-                } else {
+                } else if (!cachedExternalMediaPlaying) {
                     val text = extractPartialText(recognizer!!.partialResult)
                     if (text.isNotBlank() && !wakeWordJustDetected) {
                         if (isListeningForCallResponse) {
                             mainScope.launch { handleCallVoiceResponse(text) }
                         } else if (!isListeningForOfflineCommand) {
-                            val (isWake, command) = extractWakeWordAndCommand(text)
+                            val (isWake, command) = extractWakeWordAndCommand(text, strictMediaMode = false)
                             if (isWake) {
                                 consecutivePartialWakeHits++
-                                val isStableWake = (!command.isNullOrBlank()) || (consecutivePartialWakeHits >= 2)
+                                val isStableWake = (!command.isNullOrBlank()) || (consecutivePartialWakeHits >= 1)
                                 if (isStableWake && !wakeWordJustDetected) {
                                     wakeWordJustDetected = true
                                     consecutivePartialWakeHits = 0
                                     recognizer?.reset()
+                                    applyWakePersonaFromUtterance(text)
                                     mainScope.launch { onWakeWordDetected(command) }
                                 }
                             } else {
@@ -1698,6 +1711,8 @@ class WakeWordService : Service(),
                     } else {
                         consecutivePartialWakeHits = 0
                     }
+                } else {
+                    consecutivePartialWakeHits = 0
                 }
             }
         }
@@ -1795,9 +1810,9 @@ class WakeWordService : Service(),
 
 
 
-    private fun extractWakeWordAndCommand(text: String): Pair<Boolean, String?> {
+    private fun extractWakeWordAndCommand(text: String, strictMediaMode: Boolean = false): Pair<Boolean, String?> {
         val cleanText = text.lowercase().trim().replace(Regex("[,!?.()]"), " ").replace(Regex("\\s+"), " ")
-        val rawTokens = cleanText.split(" ").filter { it.isNotBlank() }
+        val rawTokens = cleanText.split(" ").filter { it.isNotBlank() }.dropWhile { it == "[unk]" }
         if (rawTokens.isEmpty()) return Pair(false, null)
 
         val validHelloWords = setOf("hello", "hey", "hi", "suno", "namaste")
@@ -1806,13 +1821,24 @@ class WakeWordService : Service(),
         } catch (e: Exception) {
             emptySet()
         }
-        val allWakeWords = (customWakeWords + "max").toSet()
+        val isMaxPlan = SubscriptionManager.activePlan.value == PlanTier.MAX
+        val phoneticMaxVariants = if (strictMediaMode) {
+            setOf("max")
+        } else {
+            setOf("max", "mex", "mac", "macs", "macks", "maks", "maqs")
+        }
+        val phoneticNovaVariants = if (!isMaxPlan) {
+            emptySet()
+        } else if (strictMediaMode) {
+            setOf("nova")
+        } else {
+            setOf("nova", "nava", "noah")
+        }
+        val allWakeWords = (customWakeWords + phoneticMaxVariants + phoneticNovaVariants).toSet()
 
-        // 1. Direct wake word at the very beginning (e.g., "max", "mex", "mac open youtube")
+        // 1. Direct wake word at the very beginning (e.g., "max", "mex", "nova", "mac open youtube")
         if (allWakeWords.contains(rawTokens[0])) {
             val commandTokens = rawTokens.drop(1)
-            // If Vosk could not recognize a word (e.g. unknown local place name [unk]), do NOT run a truncated command!
-            // Route cleanly to Gemini Live which has full cloud multilingual STT
             if (commandTokens.any { it == "[unk]" }) {
                 Log.d(TAG, "🎙️ Vosk command contains [unk] token — falling back to Gemini Live for full fidelity")
                 return Pair(true, null)
@@ -1821,8 +1847,10 @@ class WakeWordService : Service(),
             return Pair(true, command)
         }
 
-        // 2. Greeting + wake word (e.g., "hey max", "hello mex", "hi mac")
-        if (validHelloWords.contains(rawTokens[0]) && rawTokens.size > 1 && allWakeWords.contains(rawTokens[1])) {
+        // 2. Greeting + wake word (e.g., "hey max", "hey nova", "hello marks", "hi mac")
+        if (validHelloWords.contains(rawTokens[0]) && rawTokens.size > 1 &&
+            (allWakeWords.contains(rawTokens[1]) || (!strictMediaMode && rawTokens[1] == "marks"))
+        ) {
             val commandTokens = rawTokens.drop(2)
             if (commandTokens.any { it == "[unk]" }) {
                 Log.d(TAG, "🎙️ Vosk greeting command contains [unk] token — falling back to Gemini Live for full fidelity")
@@ -1832,7 +1860,19 @@ class WakeWordService : Service(),
             return Pair(true, command)
         }
 
-        // 3. Multi-token custom wake phrase check (e.g., "hey max", "namaste max", or user phrase)
+        // 3. Wake word anywhere in a short <=4 word phrase (disabled in strictMediaMode to avoid false positives)
+        if (!strictMediaMode) {
+            val wakeIdx = rawTokens.indexOfFirst {
+                phoneticMaxVariants.contains(it) || phoneticNovaVariants.contains(it) || customWakeWords.contains(it)
+            }
+            if (wakeIdx >= 0 && rawTokens.size <= 4) {
+                val after = rawTokens.drop(wakeIdx + 1)
+                val cmd = if (after.isEmpty() || after.any { it == "[unk]" }) null else after.joinToString(" ").trim()
+                return Pair(true, cmd)
+            }
+        }
+
+        // 4. Multi-token custom wake phrase check (e.g., "hey max", "namaste max", or user phrase)
         for (phrase in customWakeWords) {
             if (phrase.contains(" ") && cleanText.startsWith(phrase)) {
                 val remainder = cleanText.removePrefix(phrase).trim()
@@ -1843,6 +1883,30 @@ class WakeWordService : Service(),
 
         // Strict rejection: Any utterance that does NOT start with trained wake word is NOT a wake event
         return Pair(false, null)
+    }
+
+    private fun applyWakePersonaFromUtterance(text: String) {
+        if (SubscriptionManager.activePlan.value != PlanTier.MAX) return
+        val tokens = text.lowercase().trim()
+            .replace(Regex("[,!?.()]"), " ")
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() && it != "[unk]" }
+        val novaTokens = setOf("nova", "nava", "noah")
+        val maxTokens = setOf("max", "mex", "mac", "macs", "macks", "maks", "maqs", "marks")
+        val wakeToken = tokens.firstOrNull { novaTokens.contains(it) || maxTokens.contains(it) } ?: return
+        val isNovaWake = novaTokens.contains(wakeToken)
+        val currentIsNova = prefs.activeAssistantPersona.equals("nova", ignoreCase = true)
+        if (isNovaWake && !currentIsNova) {
+            prefs.activeAssistantPersona = "nova"
+            try { prewarmedSession?.disconnect(caller = "wakeWord", reason = "Switched to nova via wake word") } catch (_: Exception) {}
+            prewarmedSession = null
+            Log.i(TAG, "🎙️ Wake word 'Nova' detected -> switching active persona to NOVA (Charon)")
+        } else if (!isNovaWake && currentIsNova) {
+            prefs.activeAssistantPersona = "max"
+            try { prewarmedSession?.disconnect(caller = "wakeWord", reason = "Switched to max via wake word") } catch (_: Exception) {}
+            prewarmedSession = null
+            Log.i(TAG, "🎙️ Wake word 'Max' detected -> switching active persona to MAX (Aoede)")
+        }
     }
 
     // ══════════════════════════════════════════════════════
@@ -1913,7 +1977,8 @@ class WakeWordService : Service(),
                 .setContentTitle("Vash AI")
                 .setContentText(message)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(message))
-                .setSmallIcon(com.max.assistant.R.mipmap.ic_launcher)
+                .setSmallIcon(com.max.assistant.R.drawable.ic_notification_vash)
+                .setColor(0xFFF3C64F.toInt())
                 .setLargeIcon(android.graphics.BitmapFactory.decodeResource(resources, com.max.assistant.R.drawable.app_logo))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setDefaults(NotificationCompat.DEFAULT_ALL)
@@ -2543,6 +2608,11 @@ class WakeWordService : Service(),
         audioPlayer?.stopAndClear()
         OfflineTTS.stop()
 
+        if (SubscriptionManager.isFreeCreditExhausted(this)) {
+            speakCreditExhaustedAndDisconnect(caller = "startActiveSessionConversation")
+            return
+        }
+
         // Zero-latency instant switch to Conversation (AudioRecord is already warm)
         audioCaptureEngine.switchToConversation(effectiveGenId)
 
@@ -2559,6 +2629,52 @@ class WakeWordService : Service(),
         }
     }
 
+    fun switchAssistantPersona(targetPersona: String, speakHandoff: Boolean = true) {
+        val prefs = AppPreferences.getInstance(applicationContext)
+        val normalized = if (targetPersona.equals("nova", ignoreCase = true) &&
+            SubscriptionManager.activePlan.value == PlanTier.MAX
+        ) "nova" else "max"
+        prefs.activeAssistantPersona = normalized
+
+        try {
+            prewarmedSession?.disconnect(caller = "switchPersona", reason = "Persona switched to $normalized")
+        } catch (_: Exception) {}
+        prewarmedSession = null
+
+        val isCurrentlyLive = geminiSession != null ||
+            VoiceSessionController.currentState.value == VoiceSessionState.CONVERSATION ||
+            VoiceSessionController.currentState.value == VoiceSessionState.CONNECTING_GEMINI
+
+        if (!isCurrentlyLive) {
+            Log.i(TAG, "🔄 Active assistant persona set to $normalized (idle)")
+            return
+        }
+
+        mainScope.launch {
+            try {
+                try {
+                    geminiSession?.disconnect(caller = "switchPersona", reason = "Switching live session to $normalized")
+                } catch (_: Exception) {}
+                geminiSession = null
+                audioPlayer?.stopAndClear()
+                delay(240)
+
+                val nextGen = VoiceSessionController.nextGeneration()
+                val callName = prefs.callName
+                val handoffCmd = if (speakHandoff) {
+                    if (normalized == "nova") {
+                        "[SYSTEM] Max has just been turned off and you (NOVA) are now active. Greet $callName briefly in 1 short sentence as Nova and ask how you can help."
+                    } else {
+                        "[SYSTEM] Nova has just been turned off and you (MAX) are now active. Greet $callName briefly in 1 short sentence as Max and ask how you can help."
+                    }
+                } else null
+                connectGemini(initialCommand = handoffCmd, generationId = nextGen)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to switch assistant persona: ${e.message}", e)
+            }
+        }
+    }
+
     private fun prewarmGeminiSession() {
         if (isServiceDestroyed || activeInstance == null) return
         if (prewarmedSession?.isConnected == true) return
@@ -2566,6 +2682,7 @@ class WakeWordService : Service(),
         if (curState == VoiceSessionState.CONNECTING_GEMINI || curState == VoiceSessionState.CONVERSATION) return
 
         val prefs = AppPreferences(this)
+        if (SubscriptionManager.isFreeCreditExhausted(this)) return
         val apiKey = prefs.googleApiKey.trim()
         if (apiKey.isBlank()) return
 
@@ -2590,6 +2707,42 @@ class WakeWordService : Service(),
         }
     }
 
+    private fun speakCreditExhaustedAndDisconnect(caller: String) {
+        Log.w(TAG, "🔒 Free Plan daily voice credits exhausted ($caller) — speaking upgrade prompt & disconnecting.")
+        audioCaptureEngine.isMuted = true
+        VoiceSessionController.transitionTo(
+            VoiceSessionState.CONVERSATION,
+            caller = caller,
+            reason = "Speak credit exhausted notice"
+        )
+        ConversationalStateManager.transitionTo(
+            ConversationalState.SPEAKING,
+            "Free credit exhausted notice",
+            "WakeWordService"
+        )
+        mainScope.launch {
+            Toast.makeText(
+                applicationContext,
+                "Aapka aaj ka credit khatam ho gaya hai! Please upgrade kar lo.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+        val callName = AppPreferences(this).callName
+        val notice = "$callName, aapka aaj ka credit khatam ho gaya hai. Please upgrade kar lo, mujhe bhi aapse baatein karne ka mann hai! Raat 12 baje credits phir se reset ho jayenge."
+        OfflineTTS.speak(applicationContext, notice)
+        mainScope.launch {
+            delay(500L)
+            var waited = 0L
+            while (OfflineTTS.isSpeaking && waited < 9000L) {
+                delay(250L)
+                waited += 250L
+            }
+            delay(300L)
+            audioCaptureEngine.isMuted = false
+            endConversation(caller = caller, reason = "Free daily credits exhausted")
+        }
+    }
+
     @Volatile private var lastWakeFallbackCommand: String? = null
 
     private fun connectGemini(initialCommand: String? = null, generationId: Long = VoiceSessionController.currentSessionGeneration) {
@@ -2600,6 +2753,11 @@ class WakeWordService : Service(),
         } else generationId
 
         pendingWakeCommand = initialCommand
+
+        if (SubscriptionManager.isFreeCreditExhausted(this)) {
+            speakCreditExhaustedAndDisconnect(caller = "connectGemini")
+            return
+        }
 
         // Check if pre-warmed connection is already alive & ready
         val prewarmed = prewarmedSession
@@ -2617,6 +2775,7 @@ class WakeWordService : Service(),
         // Fallback: full connection if not already pre-warmed
         ensureAudioPlayerInitialized()
         val prefs = AppPreferences(this)
+        if (SubscriptionManager.isFreeCreditExhausted(this)) return
         val apiKey = prefs.googleApiKey.trim()
         if (apiKey.isBlank()) {
             Log.e(TAG, "❌ Cannot connect Gemini Live — API key is blank")
@@ -2899,7 +3058,8 @@ class WakeWordService : Service(),
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Vash AI")
             .setContentText("Say 'Max' to activate")
-            .setSmallIcon(com.max.assistant.R.mipmap.ic_launcher)
+            .setSmallIcon(com.max.assistant.R.drawable.ic_notification_vash)
+            .setColor(0xFFF3C64F.toInt())
             .setLargeIcon(android.graphics.BitmapFactory.decodeResource(resources, com.max.assistant.R.drawable.app_logo))
             .setOngoing(true)
             .setSilent(true)

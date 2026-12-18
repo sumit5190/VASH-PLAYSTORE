@@ -9,9 +9,11 @@ import android.content.pm.PackageManager
 import android.location.Geocoder
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.provider.MediaStore
+import android.view.WindowManager
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
@@ -43,6 +45,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -137,6 +141,10 @@ fun HomeScreen(
     val context = LocalContext.current
     val prefs = remember { AppPreferences(context) }
     val isSubscribed by SubscriptionManager.isSubscribed.collectAsState()
+    val activePlan by SubscriptionManager.activePlan.collectAsState()
+    val freeCreditsUsed by SubscriptionManager.freeCreditsUsed.collectAsState()
+    val freeCreditsLimit by SubscriptionManager.freeCreditsLimit.collectAsState()
+    val userDataVersion by OnboardingSyncManager.userDataVersion.collectAsState()
 
     var battery by remember { mutableStateOf(0) }
     var charging by remember { mutableStateOf(false) }
@@ -155,11 +163,14 @@ fun HomeScreen(
     }
 
     HomeContent(
-        callName = prefs.callName,
+        callName = remember(userDataVersion) { prefs.callName },
         isSubscribed = isSubscribed,
+        activePlan = activePlan,
+        freeCreditsUsed = freeCreditsUsed,
+        freeCreditsLimit = freeCreditsLimit,
         isRunning = isRunning,
         isDrivingModeActive = isDrivingModeActive,
-        hasApiKey = prefs.googleApiKey.isNotBlank(),
+        hasApiKey = remember(userDataVersion) { prefs.googleApiKey.isNotBlank() },
         battery = battery,
         charging = charging,
         ram = ram,
@@ -181,6 +192,9 @@ fun HomeScreen(
 fun HomeContent(
     callName: String,
     isSubscribed: Boolean,
+    activePlan: PlanTier = PlanTier.FREE,
+    freeCreditsUsed: Int = 0,
+    freeCreditsLimit: Int = SubscriptionManager.FREE_DAILY_CREDITS_LIMIT,
     isRunning: Boolean,
     isDrivingModeActive: Boolean,
     hasApiKey: Boolean,
@@ -220,6 +234,16 @@ fun HomeContent(
     var showWeatherModal by remember { mutableStateOf(false) }
     var showCalendarModal by remember { mutableStateOf(false) }
     var showTelemetryModal by remember { mutableStateOf(false) }
+    var showFreeUpgradePopup by remember { mutableStateOf(false) }
+
+    val handleOrbOrTalkTap: () -> Unit = {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        if (!isRunning && !isSubscribed) {
+            showFreeUpgradePopup = true
+        } else {
+            onStartStop()
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -285,8 +309,10 @@ fun HomeContent(
                                 )
                                 .padding(horizontal = 8.dp, vertical = 2.dp)
                         ) {
+                            val freeCreditsRemaining = (freeCreditsLimit - freeCreditsUsed).coerceAtLeast(0)
                             Text(
-                                text = if (isSubscribed) "👑 Pro" else "Free • Upgrade",
+                                text = if (isSubscribed) activePlan.shortBadge
+                                else "Free • ${freeCreditsRemaining}/${freeCreditsLimit}",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (isSubscribed) goldAccent
@@ -339,10 +365,7 @@ fun HomeContent(
                 orbState = orbState,
                 goldColor = goldAccent,
                 silverColor = silverAccent,
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onStartStop()
-                }
+                onClick = handleOrbOrTalkTap
             )
 
             // Minimal subtle assistant identity text
@@ -365,10 +388,7 @@ fun HomeContent(
             VoiceInteractionButton(
                 isListening = isRunning,
                 goldAccent = goldAccent,
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onStartStop()
-                }
+                onClick = handleOrbOrTalkTap
             )
         }
 
@@ -636,10 +656,132 @@ fun HomeContent(
             onDismiss = { showTelemetryModal = false }
         )
     }
+
+    if (showFreeUpgradePopup) {
+        val freeRemaining = (freeCreditsLimit - freeCreditsUsed).coerceAtLeast(0)
+        FreePlanUpgradePromptModal(
+            freeRemaining = freeRemaining,
+            freeLimit = freeCreditsLimit,
+            goldAccent = goldAccent,
+            onUpgradeClick = {
+                showFreeUpgradePopup = false
+                onOpenSubscription()
+            },
+            onContinueFree = {
+                showFreeUpgradePopup = false
+                onStartStop()
+            },
+            onDismiss = { showFreeUpgradePopup = false }
+        )
+    }
 }
 
 @Composable
-private fun DynamicGlassModal(
+fun FreePlanUpgradePromptModal(
+    freeRemaining: Int,
+    freeLimit: Int,
+    goldAccent: Color,
+    onUpgradeClick: () -> Unit,
+    onContinueFree: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = LocalAppColors.current
+    DynamicGlassModal(accent = goldAccent, onDismiss = onDismiss) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .background(goldAccent.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
+                        .border(0.8.dp, goldAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Outlined.WorkspacePremium, null, tint = goldAccent, modifier = Modifier.size(22.dp))
+                }
+                Column {
+                    Text(
+                        text = "Currently Using Free Plan",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = goldAccent,
+                        letterSpacing = 0.8.sp
+                    )
+                    Text(
+                        text = "Unlock Max's Full Power",
+                        fontSize = 17.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = colors.textDark
+                    )
+                }
+            }
+
+            Text(
+                text = "Aap abhi Free Plan par ho ($freeRemaining/$freeLimit credits left, Calls + Torch + Search). Paid plan par upgrade karke Max ke saare super-features unlock karein:",
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp,
+                color = colors.textMuted
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(goldAccent.copy(alpha = 0.08f))
+                    .border(0.7.dp, goldAccent.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text("⚡ Unlimited Voice & Text Talk (No Daily Cap)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.textDark)
+                Text("📱 WhatsApp, Phone Calls, Apps, Spotify & Controls", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.textDark)
+                Text("👁️ Live Camera Vision, 2-Way Translate & Shopping", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.textDark)
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .novaInteractiveTouch { onUpgradeClick() }
+                    .background(
+                        Brush.horizontalGradient(listOf(goldAccent, Color(0xFFFDE68A), Color(0xFFE5A93C))),
+                        RoundedCornerShape(14.dp)
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Unlock Power of Max (From 59/mo)",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color(0xFF0A0B10)
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .novaInteractiveTouch { onContinueFree() }
+                    .background(colors.inputBg, RoundedCornerShape(14.dp))
+                    .border(0.8.dp, colors.lineCol, RoundedCornerShape(14.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Continue with Free Plan",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textMuted
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun DynamicGlassModal(
     accent: Color,
     onDismiss: () -> Unit,
     content: @Composable ColumnScope.() -> Unit
@@ -653,12 +795,23 @@ private fun DynamicGlassModal(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect {
+            if (dialogWindow != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                runCatching {
+                    dialogWindow.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                    dialogWindow.attributes = dialogWindow.attributes.apply {
+                        blurBehindRadius = 42
+                    }
+                }
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.52f))
+                .background(Color.Black.copy(alpha = 0.46f))
                 .clickable { onDismiss() }
-                .padding(horizontal = 22.dp),
+                .padding(horizontal = 20.dp),
             contentAlignment = Alignment.Center
         ) {
             AnimatedVisibility(
@@ -670,33 +823,53 @@ private fun DynamicGlassModal(
                 exit = scaleOut(targetScale = 0.92f) + fadeOut(tween(160))
             ) {
                 val shape = RoundedCornerShape(28.dp)
-                Column(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(shape)
                         .background(
                             Brush.verticalGradient(
-                                if (isDark) listOf(Color(0xF2171B26), Color(0xF20D1018))
-                                else listOf(Color(0xFAFFFFFF), Color(0xFAFFF8EA))
+                                if (isDark) listOf(Color(0xE8161B28), Color(0xEB0B0E17))
+                                else listOf(Color(0xF5FFFFFF), Color(0xF5FFF8EA))
                             ),
                             shape
                         )
                         .border(
-                            1.dp,
+                            1.1.dp,
                             Brush.linearGradient(
                                 listOf(
-                                    Color.White.copy(alpha = if (isDark) 0.25f else 0.9f),
-                                    accent.copy(alpha = 0.55f),
-                                    Color.White.copy(alpha = 0.10f)
+                                    Color.White.copy(alpha = if (isDark) 0.28f else 0.95f),
+                                    accent.copy(alpha = 0.85f),
+                                    Color(0xFFFDE68A).copy(alpha = 0.45f),
+                                    Color.White.copy(alpha = 0.14f)
                                 )
                             ),
                             shape
                         )
                         .clickable(enabled = false) {}
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    content = content
-                )
+                ) {
+                    // Subtle upper frosted-glass specular highlight
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(68.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        accent.copy(alpha = if (isDark) 0.10f else 0.12f),
+                                        Color.Transparent
+                                    )
+                                )
+                            )
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(22.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        content = content
+                    )
+                }
             }
         }
     }

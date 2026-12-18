@@ -79,7 +79,7 @@ import kotlin.math.absoluteValue
 //  SCREEN ENUM
 // ═══════════════════════════════════════════════════════════════════════
 
-private enum class AppScreen { SPLASH, LOGIN, ONBOARDING, MAIN }
+private enum class AppScreen { SPLASH, LOGIN, ONBOARDING, CHOOSE_PLAN, MAIN }
 
 // ═══════════════════════════════════════════════════════════════════════
 //  MAIN ACTIVITY - OPTIMIZED (No Repeated Popups!)
@@ -100,6 +100,7 @@ class MainActivity : ComponentActivity() {
     private val isDarkModeState = mutableStateOf(true)
     private val isProcessingCommandState = mutableStateOf(false)
     private val redirectToInfoTrigger = mutableIntStateOf(0)
+    private val appOpenTrigger = mutableIntStateOf(0)
 
     // ✅ Permission tracking (SharedPreferences)
     private val permPrefs by lazy {
@@ -492,7 +493,9 @@ class MainActivity : ComponentActivity() {
         prefs = AppPreferences(this)
         messagesState.addAll(db.getRecentMessages(2))
         lifecycleScope.launch(Dispatchers.IO) {
+            OnboardingSyncManager.fetchLiveAppConfig(this@MainActivity)
             AuthManager.refreshSessionIfLoggedIn(this@MainActivity)
+            SubscriptionManager.syncFromPrefs(this@MainActivity)
             val fullHistory = db.getRecentMessages(50)
             withContext(Dispatchers.Main) {
                 messagesState.clear()
@@ -524,6 +527,7 @@ class MainActivity : ComponentActivity() {
                         onSendMessage = { text -> handleSendChatMessage(text) },
                         isProcessing = isProcessingCommandState.value,
                         redirectToInfoTrigger = redirectToInfoTrigger.intValue,
+                        appOpenTrigger = appOpenTrigger.intValue,
                         onStopServiceOnLogout = {
                             WakeWordService.activeInstance?.stopSelf()
                             stopService(Intent(this@MainActivity, WakeWordService::class.java))
@@ -545,10 +549,22 @@ class MainActivity : ComponentActivity() {
         startPermissionChain()
     }
 
+    override fun onStart() {
+        super.onStart()
+        appOpenTrigger.intValue++
+    }
+
     override fun onResume() {
         super.onResume()
+        if (prefs.isLoggedIn) {
+            AuthManager.startSessionMonitor(this@MainActivity)
+        }
         messagesState.clear()
         lifecycleScope.launch(Dispatchers.IO) {
+            AppControlManager.checkAppStatus(this@MainActivity)
+            if (prefs.isLoggedIn) {
+                AuthManager.refreshSessionIfLoggedIn(this@MainActivity)
+            }
             val fullHistory = db.getRecentMessages(50)
             withContext(Dispatchers.Main) {
                 if (messagesState.size != fullHistory.size ||
@@ -561,8 +577,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStop() {
+        super.onStop()
+        AuthManager.stopSessionMonitor()
+        if (prefs.isLoggedIn) {
+            OnboardingSyncManager.saveFullUserDetailsBackground(this)
+        }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
+        AuthManager.stopSessionMonitor()
         if (activeInstance == this) {
             activeInstance = null
         }
@@ -674,11 +699,28 @@ fun AppRoot(
     onSendMessage: (String) -> Unit = {},
     isProcessing: Boolean = false,
     redirectToInfoTrigger: Int = 0,
+    appOpenTrigger: Int = 0,
     onStopServiceOnLogout: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var screen  by remember { mutableStateOf(AppScreen.SPLASH) }
     var askNicknameAfterLogin by remember { mutableStateOf(false) }
+
+    val forcedLogoutReason by AuthManager.forcedLogoutReason.collectAsState()
+    val appControl by AppControlManager.state.collectAsState()
+    val gateScope = rememberCoroutineScope()
+    val isGateBlocked = appControl.maintenanceActive || appControl.forceUpdateRequired
+
+    LaunchedEffect(Unit) {
+        AppControlManager.checkAppStatus(context)
+    }
+
+    LaunchedEffect(forcedLogoutReason, screen) {
+        if (!forcedLogoutReason.isNullOrBlank() && screen != AppScreen.SPLASH && screen != AppScreen.LOGIN) {
+            onStopServiceOnLogout()
+            screen = AppScreen.LOGIN
+        }
+    }
 
     Box(
         Modifier
@@ -687,12 +729,13 @@ fun AppRoot(
     ) {
         AnimatedContent(
             targetState = screen,
+            modifier = Modifier.then(if (isGateBlocked) Modifier.blur(16.dp) else Modifier),
             transitionSpec = {
                 when {
                     initialState == AppScreen.SPLASH ->
                         fadeIn(tween(300)) togetherWith fadeOut(tween(250))
 
-                    initialState == AppScreen.LOGIN || initialState == AppScreen.ONBOARDING ->
+                    initialState == AppScreen.LOGIN || initialState == AppScreen.ONBOARDING || initialState == AppScreen.CHOOSE_PLAN ->
                         (fadeIn(tween(350)) + slideInVertically(tween(350, easing = EaseOutCubic)) { it / 6 }) togetherWith
                                  (fadeOut(tween(250)) + slideOutVertically(tween(250)) { -it / 6 })
 
@@ -705,14 +748,22 @@ fun AppRoot(
             AppScreen.SPLASH -> SplashScreen {
                 screen = when {
                     !prefs.isLoggedIn -> AppScreen.LOGIN
+                    !prefs.hasSelectedInitialPlan -> AppScreen.CHOOSE_PLAN
                     !isOnboardingComplete(context) -> AppScreen.ONBOARDING
                     else -> AppScreen.MAIN
                 }
             }
 
             AppScreen.LOGIN -> LoginScreen {
-                // Temporary: always route to Onboarding after login until backend is wired
-                screen = AppScreen.ONBOARDING
+                screen = when {
+                    !prefs.hasSelectedInitialPlan -> AppScreen.CHOOSE_PLAN
+                    !isOnboardingComplete(context) -> AppScreen.ONBOARDING
+                    else -> AppScreen.MAIN
+                }
+            }
+
+            AppScreen.CHOOSE_PLAN -> ChoosePlanScreen {
+                screen = if (isOnboardingComplete(context)) AppScreen.MAIN else AppScreen.ONBOARDING
             }
 
             AppScreen.ONBOARDING -> OnboardingScreen {
@@ -730,14 +781,158 @@ fun AppRoot(
                 onSendMessage  = onSendMessage,
                 isProcessing   = isProcessing,
                 redirectToInfoTrigger = redirectToInfoTrigger,
+                appOpenTrigger = appOpenTrigger,
                 askNicknameAfterLogin = askNicknameAfterLogin,
                 onNicknamePromptDismissed = { askNicknameAfterLogin = false },
                 onLoggedOut = {
                     onStopServiceOnLogout()
                     screen = AppScreen.LOGIN
+                },
+                onOnboardingCleared = {
+                    screen = AppScreen.ONBOARDING
                 }
             )
         }
+        }
+
+        if (isGateBlocked) {
+            val colors = LocalAppColors.current
+            val goldAccent = if (colors.isDark) Color(0xFFF3C64F) else colors.glowColor
+            BackHandler(enabled = true) { /* Blocked until maintenance ends or app updates */ }
+            DynamicGlassModal(
+                accent = goldAccent,
+                onDismiss = { /* Non-dismissible gate */ }
+            ) {
+                if (appControl.maintenanceActive) {
+                    Text(
+                        text = "SCHEDULED MAINTENANCE",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = goldAccent,
+                        letterSpacing = 1.3.sp
+                    )
+                    Text(
+                        text = appControl.maintenanceTitle,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = colors.textDark
+                    )
+                    if (appControl.maintenanceStartText.isNotBlank() || appControl.maintenanceEndText.isNotBlank()) {
+                        val windowText = listOf(appControl.maintenanceStartText, appControl.maintenanceEndText)
+                            .filter { it.isNotBlank() }
+                            .joinToString("  →  ")
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(goldAccent.copy(alpha = 0.14f))
+                                .border(0.8.dp, goldAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 12.dp, vertical = 9.dp)
+                        ) {
+                            Text(
+                                text = "⏳ $windowText",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = goldAccent
+                            )
+                        }
+                    }
+                    Text(
+                        text = appControl.maintenanceMessage,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = colors.textMuted
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(enabled = !appControl.isChecking) {
+                                gateScope.launch { AppControlManager.checkAppStatus(context) }
+                            }
+                            .background(
+                                Brush.horizontalGradient(listOf(goldAccent, Color(0xFFFDE68A), Color(0xFFE5A93C))),
+                                RoundedCornerShape(14.dp)
+                            )
+                            .border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(14.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (appControl.isChecking) "Checking..." else "Refresh Status",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFF0A0B10)
+                        )
+                    }
+                } else if (appControl.forceUpdateRequired) {
+                    Text(
+                        text = "UPDATE REQUIRED • v${appControl.minVersionName}",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = goldAccent,
+                        letterSpacing = 1.3.sp
+                    )
+                    Text(
+                        text = appControl.updateTitle,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = colors.textDark
+                    )
+                    Text(
+                        text = "${appControl.updateMessage}\n\nCurrent: v${appControl.currentVersionName} (${appControl.currentVersionCode}) • Required: v${appControl.minVersionName} (${appControl.minVersionCode})",
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = colors.textMuted
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(appControl.playStoreUrl))
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }
+                            }
+                            .background(
+                                Brush.horizontalGradient(listOf(goldAccent, Color(0xFFFDE68A), Color(0xFFE5A93C))),
+                                RoundedCornerShape(14.dp)
+                            )
+                            .border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(14.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Update on Play Store",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFF0A0B10)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(enabled = !appControl.isChecking) {
+                                gateScope.launch { AppControlManager.checkAppStatus(context) }
+                            }
+                            .background(colors.inputBg, RoundedCornerShape(14.dp))
+                            .border(0.8.dp, colors.lineCol, RoundedCornerShape(14.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (appControl.isChecking) "Verifying..." else "I've Updated • Verify",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textMuted
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -758,16 +953,38 @@ fun MainShell(
     onSendMessage: (String) -> Unit = {},
     isProcessing: Boolean = false,
     redirectToInfoTrigger: Int = 0,
+    appOpenTrigger: Int = 0,
     askNicknameAfterLogin: Boolean = false,
     onNicknamePromptDismissed: () -> Unit = {},
-    onLoggedOut: () -> Unit = {}
+    onLoggedOut: () -> Unit = {},
+    onOnboardingCleared: () -> Unit = {}
 ) {
     var selectedTab by remember { mutableStateOf(0) }
     val tabBackStack = remember { mutableStateListOf<Int>() }
     var showSubscriptionDialog by remember { mutableStateOf(false) }
+    var showFreeLaunchUpgradePopup by remember { mutableStateOf(false) }
+    var showNovaMaxPickerDialog by remember { mutableStateOf(false) }
     var highlightGeminiGuide by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val colors = LocalAppColors.current
+    val isSubscribed by SubscriptionManager.isSubscribed.collectAsState()
+    val activePlan by SubscriptionManager.activePlan.collectAsState()
+    val freeCreditsUsed by SubscriptionManager.freeCreditsUsed.collectAsState()
+    val freeCreditsLimit by SubscriptionManager.freeCreditsLimit.collectAsState()
+    val planExpiredNotice by SubscriptionManager.planExpiredNotice.collectAsState()
+
+    LaunchedEffect(appOpenTrigger) {
+        val isFreeUser = !isSubscribed && activePlan == PlanTier.FREE
+        if (isFreeUser && !showSubscriptionDialog && !askNicknameAfterLogin && planExpiredNotice == null) {
+            showFreeLaunchUpgradePopup = true
+        }
+    }
+
+    LaunchedEffect(isSubscribed, activePlan) {
+        if (isSubscribed || activePlan != PlanTier.FREE) {
+            showFreeLaunchUpgradePopup = false
+        }
+    }
 
     val navigateToTab: (Int) -> Unit = { target ->
         if (target != selectedTab) {
@@ -805,7 +1022,11 @@ fun MainShell(
     }
 
     val handleHomeStartStop: () -> Unit = {
-        onStartStop()
+        if (!isRunning && activePlan == PlanTier.MAX && isSubscribed) {
+            showNovaMaxPickerDialog = true
+        } else {
+            onStartStop()
+        }
     }
 
     val handleRequireApiKey: () -> Unit = {
@@ -819,7 +1040,7 @@ fun MainShell(
     }
 
     val shimmerInf = rememberInfiniteTransition(label = "global_shimmer_clock")
-    val sharedShimmer by shimmerInf.animateFloat(
+    val sharedShimmerState = shimmerInf.animateFloat(
         initialValue = -0.35f,
         targetValue = 1.35f,
         animationSpec = infiniteRepeatable(
@@ -829,9 +1050,19 @@ fun MainShell(
         label = "shared_sheen_x"
     )
 
+    val anyModalVisible = showSubscriptionDialog ||
+        showFreeLaunchUpgradePopup ||
+        showNovaMaxPickerDialog ||
+        (planExpiredNotice != null) ||
+        askNicknameAfterLogin
+
     LiquidGlassBackground {
-        CompositionLocalProvider(LocalNovaShimmer provides sharedShimmer) {
-        Column(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalNovaShimmerState provides sharedShimmerState) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .then(if (anyModalVisible) Modifier.blur(14.dp) else Modifier)
+        ) {
             Box(Modifier.weight(1f)) {
                 // Fast, zero-lag tab transition (no heavy simultaneous slide+scale overdraw)
                 Crossfade(
@@ -859,6 +1090,7 @@ fun MainShell(
                             onLanguageChanged = onLanguageChanged,
                             onOpenSubscription = { showSubscriptionDialog = true },
                             onLoggedOut = onLoggedOut,
+                            onOnboardingCleared = onOnboardingCleared,
                             highlightGeminiSetup = highlightGeminiGuide,
                             onGeminiKeySaved = { highlightGeminiGuide = false }
                         )
@@ -897,62 +1129,327 @@ fun MainShell(
             SubscriptionPaywallDialog(onDismiss = { showSubscriptionDialog = false })
         }
 
+        if (showFreeLaunchUpgradePopup && !showSubscriptionDialog && !askNicknameAfterLogin && planExpiredNotice == null) {
+            val goldAccent = if (colors.isDark) Color(0xFFF3C64F) else colors.glowColor
+            val freeRemaining = (freeCreditsLimit - freeCreditsUsed).coerceAtLeast(0)
+            FreePlanUpgradePromptModal(
+                freeRemaining = freeRemaining,
+                freeLimit = freeCreditsLimit,
+                goldAccent = goldAccent,
+                onUpgradeClick = {
+                    showFreeLaunchUpgradePopup = false
+                    showSubscriptionDialog = true
+                },
+                onContinueFree = { showFreeLaunchUpgradePopup = false },
+                onDismiss = { showFreeLaunchUpgradePopup = false }
+            )
+        }
+
+        if (showNovaMaxPickerDialog) {
+            NovaMaxChooserModal(
+                currentPersona = prefs.activeAssistantPersona,
+                onSelectMax = {
+                    prefs.activeAssistantPersona = "max"
+                    WakeWordService.activeInstance?.switchAssistantPersona("max", speakHandoff = false)
+                    showNovaMaxPickerDialog = false
+                    onStartStop()
+                },
+                onSelectNova = {
+                    prefs.activeAssistantPersona = "nova"
+                    WakeWordService.activeInstance?.switchAssistantPersona("nova", speakHandoff = false)
+                    showNovaMaxPickerDialog = false
+                    onStartStop()
+                },
+                onDismiss = { showNovaMaxPickerDialog = false }
+            )
+        }
+
+        if (planExpiredNotice != null && !showSubscriptionDialog) {
+            val stoppedName = planExpiredNotice ?: "Paid Plan"
+            val goldAccent = if (colors.isDark) Color(0xFFF3C64F) else colors.glowColor
+            DynamicGlassModal(
+                accent = goldAccent,
+                onDismiss = { SubscriptionManager.dismissPlanExpiredNotice(context) }
+            ) {
+                Text(
+                    text = "SUBSCRIPTION ENDED",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = goldAccent,
+                    letterSpacing = 1.2.sp
+                )
+                Text(
+                    text = "Your Plan Has Stopped",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = colors.textDark
+                )
+                Text(
+                    text = "Aapka $stoppedName band ho gaya hai. Max & Nova ke saare features aur unlimited talk wapis unlock karne ke liye abhi re-activate karein.",
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    color = colors.textMuted
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            SubscriptionManager.dismissPlanExpiredNotice(context)
+                            showSubscriptionDialog = true
+                        }
+                        .background(
+                            Brush.horizontalGradient(listOf(goldAccent, Color(0xFFFDE68A), Color(0xFFE5A93C))),
+                            RoundedCornerShape(14.dp)
+                        )
+                        .border(1.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Re-activate Plan",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFF0A0B10)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(42.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { SubscriptionManager.dismissPlanExpiredNotice(context) }
+                        .background(colors.inputBg, RoundedCornerShape(14.dp))
+                        .border(0.8.dp, colors.lineCol, RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Continue on Free Plan",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textMuted
+                    )
+                }
+            }
+        }
+
         if (askNicknameAfterLogin) {
             var nicknameInput by remember { mutableStateOf(prefs.userName) }
-            AlertDialog(
-                onDismissRequest = { onNicknamePromptDismissed() },
-                containerColor = Color(0xFF12141C),
-                titleContentColor = Color.White,
-                textContentColor = Color(0xFFCBD5E1),
-                title = {
-                    Text(
-                        text = "What should Vash call you?",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            text = "Enter your preferred nickname (separate from your login name).",
-                            fontSize = 13.sp,
-                            color = Color(0xFF94A3B8)
-                        )
-                        OutlinedTextField(
-                            value = nicknameInput,
-                            onValueChange = { nicknameInput = it },
-                            singleLine = true,
-                            placeholder = { Text("e.g. Boss, Bhai, Sir, Nickname") },
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White,
-                                focusedBorderColor = Color(0xFFF3C64F),
-                                unfocusedBorderColor = Color(0xFF334155)
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
+            val goldAccent = if (colors.isDark) Color(0xFFF3C64F) else colors.glowColor
+            DynamicGlassModal(
+                accent = goldAccent,
+                onDismiss = { onNicknamePromptDismissed() }
+            ) {
+                Text(
+                    text = "PERSONALIZE",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = goldAccent,
+                    letterSpacing = 1.2.sp
+                )
+                Text(
+                    text = "What should Vash call you?",
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = colors.textDark
+                )
+                Text(
+                    text = "Enter your preferred nickname (separate from your login name).",
+                    fontSize = 12.5.sp,
+                    color = colors.textMuted
+                )
+                OutlinedTextField(
+                    value = nicknameInput,
+                    onValueChange = { nicknameInput = it },
+                    singleLine = true,
+                    placeholder = { Text("e.g. Boss, Bhai, Sir, Nickname") },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = colors.textDark,
+                        unfocusedTextColor = colors.textDark,
+                        focusedBorderColor = goldAccent,
+                        unfocusedBorderColor = colors.lineCol
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                val canSave = nicknameInput.trim().length >= 2
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(enabled = canSave) {
                             val trimmed = nicknameInput.trim()
                             if (trimmed.isNotEmpty()) {
                                 prefs.userName = trimmed
                             }
                             onNicknamePromptDismissed()
-                        },
-                        enabled = nicknameInput.trim().length >= 2,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF3C64F))
-                    ) {
-                        Text("Save", color = Color.Black, fontWeight = FontWeight.Bold)
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { onNicknamePromptDismissed() }) {
-                        Text("Skip", color = Color(0xFF94A3B8))
-                    }
+                        }
+                        .background(
+                            if (canSave) Brush.horizontalGradient(listOf(goldAccent, Color(0xFFFDE68A), Color(0xFFE5A93C)))
+                            else Brush.horizontalGradient(listOf(colors.inputBg, colors.inputBg)),
+                            RoundedCornerShape(14.dp)
+                        )
+                        .border(0.9.dp, if (canSave) Color.White.copy(alpha = 0.5f) else colors.lineCol, RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Save Nickname",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (canSave) Color(0xFF0A0B10) else colors.textMuted
+                    )
                 }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { onNicknamePromptDismissed() }
+                        .background(colors.inputBg, RoundedCornerShape(14.dp))
+                        .border(0.8.dp, colors.lineCol, RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Skip", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = colors.textMuted)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NovaMaxChooserModal(
+    currentPersona: String,
+    onSelectMax: () -> Unit,
+    onSelectNova: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = LocalAppColors.current
+    val goldAccent = if (colors.isDark) Color(0xFFF3C64F) else colors.glowColor
+    val champagneAccent = Color(0xFFFDE68A)
+    DynamicGlassModal(accent = goldAccent, onDismiss = onDismiss) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = "NOVA × MAX",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = goldAccent,
+                letterSpacing = 1.4.sp
+            )
+            Text(
+                text = "Kise activate karna hai?",
+                fontSize = 20.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = colors.textDark
+            )
+        }
+        Text(
+            text = "MAX Plan mein aapke paas Max aur Nova dono hain. Kisi ko bhi choose karein — ya baat karte waqt bol kar switch karein.",
+            fontSize = 12.5.sp,
+            lineHeight = 18.sp,
+            color = colors.textMuted
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            val isMax = !currentPersona.equals("nova", ignoreCase = true)
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable { onSelectMax() }
+                    .background(
+                        Brush.verticalGradient(
+                            if (isMax) listOf(goldAccent.copy(alpha = 0.24f), goldAccent.copy(alpha = 0.08f))
+                            else listOf(Color(0x14FFFFFF), Color(0x06FFFFFF))
+                        ),
+                        RoundedCornerShape(18.dp)
+                    )
+                    .border(
+                        if (isMax) 1.4.dp else 0.8.dp,
+                        goldAccent.copy(alpha = if (isMax) 0.95f else 0.4f),
+                        RoundedCornerShape(18.dp)
+                    )
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "MAX",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = goldAccent
+                )
+                Text(
+                    text = "Female AI • Warm, Caring & Smart",
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                    color = colors.textMuted
+                )
+                Text(
+                    text = if (isMax) "★ Last Active" else "Tap to Start",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = goldAccent
+                )
+            }
+
+            val isNova = currentPersona.equals("nova", ignoreCase = true)
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable { onSelectNova() }
+                    .background(
+                        Brush.verticalGradient(
+                            if (isNova) listOf(champagneAccent.copy(alpha = 0.24f), goldAccent.copy(alpha = 0.08f))
+                            else listOf(Color(0x14FFFFFF), Color(0x06FFFFFF))
+                        ),
+                        RoundedCornerShape(18.dp)
+                    )
+                    .border(
+                        if (isNova) 1.4.dp else 0.8.dp,
+                        champagneAccent.copy(alpha = if (isNova) 0.95f else 0.4f),
+                        RoundedCornerShape(18.dp)
+                    )
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "NOVA",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = champagneAccent
+                )
+                Text(
+                    text = "Male AI • Sharp, Fast & Energetic",
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                    color = colors.textMuted
+                )
+                Text(
+                    text = if (isNova) "★ Last Active" else "Tap to Start",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = champagneAccent
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(42.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .clickable { onDismiss() }
+                .background(colors.inputBg, RoundedCornerShape(14.dp))
+                .border(0.8.dp, colors.lineCol, RoundedCornerShape(14.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "Cancel",
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textMuted
             )
         }
     }

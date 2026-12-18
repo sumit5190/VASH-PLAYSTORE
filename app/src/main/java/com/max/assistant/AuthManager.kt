@@ -2,13 +2,20 @@ package com.max.assistant
 
 import android.content.Context
 import android.util.Log
-import com.google.firebase.FirebaseApp
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.GoogleAuthProvider
-import com.google.firebase.auth.UserProfileChangeRequest
-import com.google.firebase.database.FirebaseDatabase
-import kotlinx.coroutines.tasks.await
+import com.google.android.gms.auth.api.signin.GoogleSignIn
+import com.google.android.gms.auth.api.signin.GoogleSignInOptions
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 data class AuthResult(
     val success: Boolean,
@@ -16,330 +23,225 @@ data class AuthResult(
     val uid: String = "",
     val name: String = "",
     val email: String = "",
-    val isSubscribed: Boolean = false
+    val photoUrl: String = "",
+    val isSubscribed: Boolean = false,
+    val activeOnOtherDevice: Boolean = false,
+    val activeDeviceModel: String = ""
 )
 
 /**
- * Handles Firebase Authentication (Email/Password + Google Gmail Sign-In)
- * and syncs user profile & subscription state to Firebase Realtime Database.
+ * Pure server-backed Authentication & Session manager.
+ * All Google token verification, Firebase user sync, and single-device session locking
+ * execute strictly on the backend server.
  */
 object AuthManager {
     private const val TAG = "AuthManager"
-    private const val USERS_NODE = "users"
 
-    fun isFirebaseConfigured(context: Context): Boolean {
-        return try {
-            if (FirebaseApp.getApps(context).isEmpty()) {
-                FirebaseApp.initializeApp(context) != null
-            } else {
-                true
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "Firebase not configured yet: ${e.message}")
-            false
-        }
-    }
+    private val monitorScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var monitorJob: Job? = null
 
-    private fun getAuthOrNull(context: Context): FirebaseAuth? {
-        return if (isFirebaseConfigured(context)) {
-            try {
-                FirebaseAuth.getInstance()
-            } catch (e: Exception) {
-                Log.e(TAG, "FirebaseAuth error: ${e.message}")
-                null
-            }
-        } else null
-    }
+    private val _forcedLogoutReason = MutableStateFlow<String?>(null)
+    val forcedLogoutReason: StateFlow<String?> = _forcedLogoutReason.asStateFlow()
 
-    private fun getDbOrNull(context: Context): FirebaseDatabase? {
-        return if (isFirebaseConfigured(context)) {
-            try {
-                FirebaseDatabase.getInstance(AppConfig.FIREBASE_DATABASE_URL)
-            } catch (e: Exception) {
-                Log.e(TAG, "FirebaseDatabase error: ${e.message}")
-                null
-            }
-        } else null
+    fun consumeForcedLogoutReason() {
+        _forcedLogoutReason.value = null
     }
 
     /**
-     * Sign up with Name, Email, and Password.
-     */
-    suspend fun signUpWithEmail(
-        context: Context,
-        name: String,
-        email: String,
-        password: String
-    ): AuthResult {
-        val cleanName = name.trim()
-        val cleanEmail = email.trim()
-        if (cleanName.isBlank()) return AuthResult(false, "Please enter your name.")
-        if (cleanEmail.isBlank() || !cleanEmail.contains("@")) return AuthResult(false, "Please enter a valid email address.")
-        if (password.length < 6) return AuthResult(false, "Password must be at least 6 characters.")
-
-        val auth = getAuthOrNull(context)
-            ?: return AuthResult(false, "Firebase is not configured. Please add google-services.json to app/ folder.")
-
-        return try {
-            val result = auth.createUserWithEmailAndPassword(cleanEmail, password).await()
-            val user = result.user ?: return AuthResult(false, "Account creation failed.")
-
-            val profileUpdates = UserProfileChangeRequest.Builder()
-                .setDisplayName(cleanName)
-                .build()
-            runCatching { user.updateProfile(profileUpdates).await() }
-
-            saveUserToFirebase(context, user, cleanName, "email", isNewUser = true)
-            cacheSession(context, user.uid, cleanName, cleanEmail, "email", false, 0L)
-
-            AuthResult(
-                success = true,
-                uid = user.uid,
-                name = cleanName,
-                email = cleanEmail,
-                isSubscribed = false
-            )
-        } catch (e: Exception) {
-            Log.e(TAG, "signUpWithEmail error: ${e.message}", e)
-            AuthResult(false, e.localizedMessage ?: "Sign up failed. Please try again.")
-        }
-    }
-
-    /**
-     * Login with Email and Password.
-     */
-    suspend fun signInWithEmail(
-        context: Context,
-        email: String,
-        password: String
-    ): AuthResult {
-        val cleanEmail = email.trim()
-        if (cleanEmail.isBlank() || !cleanEmail.contains("@")) return AuthResult(false, "Please enter a valid email address.")
-        if (password.isBlank()) return AuthResult(false, "Please enter your password.")
-
-        val auth = getAuthOrNull(context)
-            ?: return AuthResult(false, "Firebase is not configured. Please add google-services.json to app/ folder.")
-
-        return try {
-            val result = auth.signInWithEmailAndPassword(cleanEmail, password).await()
-            val user = result.user ?: return AuthResult(false, "Login failed.")
-
-            val synced = syncUserFromFirebase(context, user, "email")
-            AuthResult(
-                success = true,
-                uid = user.uid,
-                name = synced.first,
-                email = user.email ?: cleanEmail,
-                isSubscribed = synced.second
-            )
-        } catch (e: Exception) {
-            Log.e(TAG, "signInWithEmail error: ${e.message}", e)
-            AuthResult(false, e.localizedMessage ?: "Invalid email or password.")
-        }
-    }
-
-    /**
-     * Login with Google (Gmail) ID token from Play Services GoogleSignInAccount.
+     * Sends the Google ID token to the backend server, which verifies it, enforces
+     * single-device session locking, and returns a signed session token + full user snapshot.
      */
     suspend fun signInWithGoogleIdToken(
         context: Context,
-        idToken: String
-    ): AuthResult {
-        val auth = getAuthOrNull(context)
-            ?: return AuthResult(false, "Firebase is not configured. Please add google-services.json to app/ folder.")
+        idToken: String,
+        forceSwitchDevice: Boolean = false
+    ): AuthResult = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        _forcedLogoutReason.value = null
 
-        return try {
-            val credential = GoogleAuthProvider.getCredential(idToken, null)
-            val result = auth.signInWithCredential(credential).await()
-            val user = result.user ?: return AuthResult(false, "Google Sign-In failed.")
+        val body = JSONObject().apply {
+            put("id_token", idToken)
+            put("device_id", ServerApiClient.getDeviceId(appCtx))
+            put("device_model", ServerApiClient.getDeviceModel())
+            put("app_version", ServerApiClient.getAppVersion(appCtx))
+            put("force_switch_device", forceSwitchDevice)
+        }
 
-            val isNew = result.additionalUserInfo?.isNewUser == true
-            val displayName = user.displayName?.takeIf { it.isNotBlank() }
-                ?: user.email?.substringBefore("@")
-                ?: "Boss"
+        val resp = ServerApiClient.post(
+            context = appCtx,
+            path = "/api/playstore/auth/google",
+            body = body,
+            authenticated = false
+        )
+        val json = resp.json
 
-            if (isNew) {
-                saveUserToFirebase(context, user, displayName, "google", isNewUser = true)
-            }
-            val synced = syncUserFromFirebase(context, user, "google")
+        if (resp.ok && json != null) {
+            val prefs = AppPreferences(appCtx)
+            prefs.serverSessionToken = json.optString("sessionToken", "")
+            prefs.authProvider = "google"
 
-            AuthResult(
+            val snapshot = json.optJSONObject("snapshot")
+            val appConfig = json.optJSONObject("appConfig")
+            OnboardingSyncManager.applyServerPayload(appCtx, snapshot, appConfig)
+            AppControlManager.applyAppControlJson(appCtx, json.optJSONObject("appControl"))
+
+            startSessionMonitor(appCtx)
+
+            val subObj = snapshot?.optJSONObject("subscription")
+            return@withContext AuthResult(
                 success = true,
-                uid = user.uid,
-                name = synced.first.ifBlank { displayName },
-                email = user.email ?: "",
-                isSubscribed = synced.second
+                uid = snapshot?.optString("uid", "").orEmpty(),
+                name = snapshot?.optString("fullName", "").orEmpty()
+                    .ifBlank { snapshot?.optString("accountName", "").orEmpty() },
+                email = snapshot?.optString("email", "").orEmpty(),
+                photoUrl = snapshot?.optString("photoUrl", "").orEmpty(),
+                isSubscribed = subObj?.optBoolean("isSubscribed", false) ?: false
             )
-        } catch (e: Exception) {
-            Log.e(TAG, "signInWithGoogleIdToken error: ${e.message}", e)
-            AuthResult(false, e.localizedMessage ?: "Google Sign-In failed.")
+        }
+
+        if (json?.optBoolean("activeOnOtherDevice", false) == true) {
+            signOutLocalOnly(appCtx)
+            return@withContext AuthResult(
+                success = false,
+                errorMessage = resp.errorMessage,
+                email = json.optString("email", ""),
+                activeOnOtherDevice = true,
+                activeDeviceModel = json.optString("activeDeviceModel", "")
+            )
+        }
+
+        signOutLocalOnly(appCtx)
+        return@withContext AuthResult(
+            success = false,
+            errorMessage = resp.errorMessage ?: "Google Sign-In failed on server."
+        )
+    }
+
+    /**
+     * Refreshes session state, plan config, credits & profile from server on app launch/resume.
+     */
+    suspend fun refreshSessionIfLoggedIn(context: Context) = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        val prefs = AppPreferences(appCtx)
+        if (!prefs.isLoggedIn || prefs.serverSessionToken.isBlank()) return@withContext
+
+        registerRevocationHandler(appCtx)
+        val resp = ServerApiClient.post(
+            context = appCtx,
+            path = "/api/playstore/auth/session",
+            authenticated = true
+        )
+        if (resp.ok && resp.json != null) {
+            OnboardingSyncManager.applyServerPayload(
+                context = appCtx,
+                snapshot = resp.json.optJSONObject("snapshot"),
+                appConfig = resp.json.optJSONObject("appConfig")
+            )
+            AppControlManager.applyAppControlJson(appCtx, resp.json.optJSONObject("appControl"))
+        }
+    }
+
+    private fun registerRevocationHandler(appContext: Context) {
+        ServerApiClient.onSessionRevokedListener = { reason ->
+            if (AppPreferences(appContext).isLoggedIn) {
+                Log.w(TAG, "Server revoked session: $reason")
+                stopSessionMonitor()
+                signOutLocalOnly(appContext)
+                _forcedLogoutReason.value = reason
+            }
         }
     }
 
     /**
-     * Send password reset email.
+     * Periodically syncs live server state (credits, plan, profile, single-device lock)
+     * while the app is open in the foreground. Stopped cleanly on onStop().
      */
-    suspend fun sendPasswordReset(context: Context, email: String): Pair<Boolean, String> {
-        val cleanEmail = email.trim()
-        if (cleanEmail.isBlank() || !cleanEmail.contains("@")) {
-            return Pair(false, "Enter your registered email first.")
-        }
-        val auth = getAuthOrNull(context)
-            ?: return Pair(false, "Firebase is not configured.")
-        return try {
-            auth.sendPasswordResetEmail(cleanEmail).await()
-            Pair(true, "Password reset link sent to $cleanEmail")
-        } catch (e: Exception) {
-            Pair(false, e.localizedMessage ?: "Failed to send reset email.")
+    fun startSessionMonitor(context: Context) {
+        val appCtx = context.applicationContext
+        val prefs = AppPreferences(appCtx)
+        if (!prefs.isLoggedIn || prefs.serverSessionToken.isBlank()) return
+
+        registerRevocationHandler(appCtx)
+        OnboardingSyncManager.startAutoPrefsSync(appCtx)
+        if (monitorJob?.isActive == true) return
+
+        monitorJob = monitorScope.launch {
+            while (isActive) {
+                delay(5000L)
+                val curPrefs = AppPreferences(appCtx)
+                if (!curPrefs.isLoggedIn || curPrefs.serverSessionToken.isBlank()) break
+                val resp = ServerApiClient.get(
+                    context = appCtx,
+                    path = "/api/playstore/user/sync",
+                    authenticated = true
+                )
+                if (resp.ok && resp.json != null) {
+                    OnboardingSyncManager.applyServerPayload(
+                        context = appCtx,
+                        snapshot = resp.json.optJSONObject("snapshot"),
+                        appConfig = resp.json.optJSONObject("appConfig")
+                    )
+                }
+            }
         }
     }
 
-    /**
-     * Refresh current user's subscription state from Firebase on app launch/resume.
-     */
-    suspend fun refreshSessionIfLoggedIn(context: Context) {
-        val auth = getAuthOrNull(context) ?: return
-        val user = auth.currentUser ?: return
+    fun stopSessionMonitor() {
+        monitorJob?.cancel()
+        monitorJob = null
+        OnboardingSyncManager.stopAutoPrefsSync()
+    }
+
+    private fun signOutLocalOnly(context: Context) {
         runCatching {
-            syncUserFromFirebase(context, user, AppPreferences(context).authProvider.ifBlank { "email" })
+            val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN).build()
+            GoogleSignIn.getClient(context, gso).signOut()
         }
-    }
-
-    /**
-     * Update subscription status in Firebase Realtime Database + local prefs.
-     */
-    suspend fun updateSubscriptionStatus(
-        context: Context,
-        isSubscribed: Boolean,
-        expiryMs: Long,
-        productId: String = AppConfig.SUBSCRIPTION_PRODUCT_ID,
-        purchaseToken: String = ""
-    ) {
-        val prefs = AppPreferences(context)
-        prefs.isSubscribed = isSubscribed
-        prefs.subscriptionExpiryMs = expiryMs
-
-        val uid = getAuthOrNull(context)?.currentUser?.uid ?: prefs.userUid
-        if (uid.isBlank()) return
-
-        val db = getDbOrNull(context) ?: return
-        try {
-            val updates = mapOf(
-                "isSubscribed" to isSubscribed,
-                "subscriptionExpiryMs" to expiryMs,
-                "subscriptionProductId" to productId,
-                "lastPurchaseToken" to purchaseToken,
-                "subscriptionUpdatedAt" to System.currentTimeMillis()
-            )
-            db.getReference(USERS_NODE).child(uid).updateChildren(updates).await()
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to update subscription in Firebase: ${e.message}")
-        }
-    }
-
-    fun signOut(context: Context) {
-        runCatching { getAuthOrNull(context)?.signOut() }
         AppPreferences(context).clearAuthSession()
     }
 
-    suspend fun deleteAccount(context: Context): Pair<Boolean, String> {
-        val auth = getAuthOrNull(context)
-            ?: return Pair(false, "Firebase is not configured.")
-        val user = auth.currentUser ?: return Pair(false, "No user signed in.")
-        return try {
-            val uid = user.uid
-            runCatching { getDbOrNull(context)?.getReference(USERS_NODE)?.child(uid)?.removeValue()?.await() }
-            user.delete().await()
-            AppPreferences(context).clearAuthSession()
+    /**
+     * Syncs final local state & releases single-device lock on server before clearing local session.
+     */
+    suspend fun signOutAndAwait(context: Context) = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        stopSessionMonitor()
+        _forcedLogoutReason.value = null
+
+        val prefs = AppPreferences(appCtx)
+        if (prefs.isLoggedIn && prefs.serverSessionToken.isNotBlank()) {
+            val payload = OnboardingSyncManager.buildFullUserDetailsJson(appCtx)
+            runCatching {
+                ServerApiClient.post(
+                    context = appCtx,
+                    path = "/api/playstore/auth/logout",
+                    body = payload,
+                    authenticated = true
+                )
+            }
+        }
+        signOutLocalOnly(appCtx)
+    }
+
+    fun signOut(context: Context) {
+        monitorScope.launch {
+            signOutAndAwait(context)
+        }
+    }
+
+    suspend fun deleteAccount(context: Context): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        stopSessionMonitor()
+        val resp = ServerApiClient.post(
+            context = appCtx,
+            path = "/api/playstore/auth/delete-account",
+            authenticated = true
+        )
+        return@withContext if (resp.ok) {
+            signOutLocalOnly(appCtx)
             Pair(true, "Account deleted.")
-        } catch (e: Exception) {
-            Pair(false, e.localizedMessage ?: "Please re-login before deleting your account.")
+        } else {
+            Pair(false, resp.errorMessage ?: "Unable to delete account right now.")
         }
-    }
-
-    private suspend fun saveUserToFirebase(
-        context: Context,
-        user: FirebaseUser,
-        name: String,
-        provider: String,
-        isNewUser: Boolean
-    ) {
-        val db = getDbOrNull(context) ?: return
-        try {
-            val ref = db.getReference(USERS_NODE).child(user.uid)
-            val now = System.currentTimeMillis()
-            val data = mutableMapOf<String, Any>(
-                "uid" to user.uid,
-                "name" to name,
-                "email" to (user.email ?: ""),
-                "authProvider" to provider,
-                "lastLoginAt" to now
-            )
-            if (isNewUser) {
-                data["createdAt"] = now
-                data["isSubscribed"] = false
-                data["subscriptionExpiryMs"] = 0L
-            }
-            ref.updateChildren(data).await()
-        } catch (e: Exception) {
-            Log.e(TAG, "saveUserToFirebase error: ${e.message}")
-        }
-    }
-
-    private suspend fun syncUserFromFirebase(
-        context: Context,
-        user: FirebaseUser,
-        provider: String
-    ): Pair<String, Boolean> {
-        val fallbackName = user.displayName?.takeIf { it.isNotBlank() }
-            ?: user.email?.substringBefore("@")
-            ?: "Boss"
-        val db = getDbOrNull(context)
-        if (db == null) {
-            cacheSession(context, user.uid, fallbackName, user.email ?: "", provider, false, 0L)
-            return Pair(fallbackName, false)
-        }
-
-        return try {
-            val ref = db.getReference(USERS_NODE).child(user.uid)
-            val snap = ref.get().await()
-            if (!snap.exists()) {
-                saveUserToFirebase(context, user, fallbackName, provider, isNewUser = true)
-                cacheSession(context, user.uid, fallbackName, user.email ?: "", provider, false, 0L)
-                Pair(fallbackName, false)
-            } else {
-                val remoteName = snap.child("name").getValue(String::class.java)?.takeIf { it.isNotBlank() } ?: fallbackName
-                val remoteSub = snap.child("isSubscribed").getValue(Boolean::class.java) ?: false
-                val remoteExpiry = snap.child("subscriptionExpiryMs").getValue(Long::class.java) ?: 0L
-                val isSubActive = remoteSub && (remoteExpiry == 0L || remoteExpiry > System.currentTimeMillis())
-
-                runCatching { ref.child("lastLoginAt").setValue(System.currentTimeMillis()).await() }
-                cacheSession(context, user.uid, remoteName, user.email ?: "", provider, isSubActive, remoteExpiry)
-                Pair(remoteName, isSubActive)
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "syncUserFromFirebase error: ${e.message}")
-            cacheSession(context, user.uid, fallbackName, user.email ?: "", provider, false, 0L)
-            Pair(fallbackName, false)
-        }
-    }
-
-    private fun cacheSession(
-        context: Context,
-        uid: String,
-        name: String,
-        email: String,
-        provider: String,
-        isSubscribed: Boolean,
-        expiryMs: Long
-    ) {
-        val prefs = AppPreferences(context)
-        prefs.isLoggedIn = true
-        prefs.userUid = uid
-        prefs.accountName = name
-        prefs.userEmail = email
-        prefs.authProvider = provider
-        prefs.isSubscribed = isSubscribed
-        prefs.subscriptionExpiryMs = expiryMs
     }
 }

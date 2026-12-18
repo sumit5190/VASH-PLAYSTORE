@@ -70,6 +70,16 @@ object TextCommandManager {
         val (isActivated, extractedCommand) = isMaxActivated(rawInput)
         val command = if (isActivated) extractedCommand else rawInput.trim()
 
+        if (SubscriptionManager.isFreeCreditExhausted(context)) {
+            val dailyLimit = SubscriptionManager.getFreeCreditsLimit(context)
+            val limitMsg = if (isHinglish) {
+                "Credit limit reached ($dailyLimit/$dailyLimit). Come after 24 hrs — credits daily night 12 baje reset ho jaate hain! Please upgrade kar lo, mujhe bhi aapse baatein karne ka mann hai."
+            } else {
+                "Credit limit reached ($dailyLimit/$dailyLimit). Come after 24 hrs — credits reset daily at 12:00 AM midnight, or upgrade anytime for unlimited conversations!"
+            }
+            return@withContext limitMsg
+        }
+
         // 1. If user just typed "max" without a command
         if (command.isBlank()) {
             val greeting = if (isHinglish) {
@@ -249,11 +259,15 @@ object TextCommandManager {
                 return@withContext SpokenResponseFormatter.cleanForDisplay(cleanedToolTag, prefs.userName)
             }
             if (lastToolResult.isNotBlank()) {
-                return@withContext SpokenResponseFormatter.cleanForDisplay(lastToolResult, prefs.userName)
+                val res = SpokenResponseFormatter.cleanForDisplay(lastToolResult, prefs.userName)
+                SubscriptionManager.recordSpokenCredits(context, spokenText = res)
+                return@withContext res
             }
         }
 
         // Clean the text response (remove tool tags, formatting)
-        return@withContext SpokenResponseFormatter.cleanForDisplay(cleanedToolTag, prefs.userName)
+        val finalReply = SpokenResponseFormatter.cleanForDisplay(cleanedToolTag, prefs.userName)
+        SubscriptionManager.recordSpokenCredits(context, spokenText = finalReply)
+        return@withContext finalReply
     }
 }

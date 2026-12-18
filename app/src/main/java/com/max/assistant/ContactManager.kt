@@ -1,4 +1,4 @@
-﻿package com.max.assistant
+package com.max.assistant
 
 import android.Manifest
 import android.content.Context
@@ -465,24 +465,31 @@ object ContactManager {
 
         if (exactMatches.isNotEmpty()) {
             Log.d(TAG, "🎯 EXACT MATCH FOUND (${exactMatches.size} entries for '$cleanedQuery')")
-            val bestExact = exactMatches.maxByOrNull { raw ->
-                var score = 0.0
-                val isFav = favorites.any { normalizeNumber(it.number) == normalizeNumber(raw.number) } || raw.starred
-                if (isFav) score += 1000.0
-                score += raw.timesContacted * 2.0
-                if (raw.label == "Mobile") score += 5.0
-                score
-            }!!
-            val contact = Contact(
-                name = bestExact.name,
-                number = bestExact.number,
-                label = bestExact.label,
-                isFavorite = favorites.any { normalizeNumber(it.number) == normalizeNumber(bestExact.number) } || bestExact.starred,
-                timesContacted = bestExact.timesContacted,
-                lastContactTime = bestExact.lastContactTime
-            )
-            Log.d(TAG, "👑 DIRECT EXACT WINNER: '${contact.name}' -> ${contact.number}")
-            return@withContext listOf(contact)
+            val uniqueExactByNumber = exactMatches
+                .groupBy { normalizeNumber(it.number).ifBlank { it.number } }
+                .values
+                .map { group ->
+                    group.maxByOrNull { raw ->
+                        var score = 0.0
+                        val isFav = favorites.any { normalizeNumber(it.number) == normalizeNumber(raw.number) } || raw.starred
+                        if (isFav) score += 1000.0
+                        score += raw.timesContacted * 2.0
+                        if (raw.label == "Mobile") score += 5.0
+                        score
+                    }!!
+                }
+                .map { raw ->
+                    Contact(
+                        name = raw.name,
+                        number = raw.number,
+                        label = raw.label,
+                        isFavorite = favorites.any { normalizeNumber(it.number) == normalizeNumber(raw.number) } || raw.starred,
+                        timesContacted = raw.timesContacted,
+                        lastContactTime = raw.lastContactTime
+                    )
+                }
+            Log.d(TAG, "👑 UNIQUE EXACT MATCHES: ${uniqueExactByNumber.size} for '$cleanedQuery'")
+            return@withContext uniqueExactByNumber.take(3)
         }
 
         // ══════════════════════════════════════════════════════════════
@@ -556,9 +563,9 @@ object ContactManager {
                 listOf(strongFavCandidates[0].first)
             }
             else -> {
-                // Multiple non-exact, non-favorite contacts exist
-                Log.d(TAG, "⚠️ No exact/favorite match for '$cleanedQuery' (found ${deduped.size} non-exact candidates). Returning empty.")
-                emptyList()
+                // Return up to 3 deduplicated candidates so caller can pick ("1, 2, or 3")
+                Log.d(TAG, "📋 Returning ${minOf(deduped.size, 3)} deduplicated candidates for '$cleanedQuery'")
+                deduped.take(3).map { it.first }
             }
         }
 
@@ -582,9 +589,10 @@ object ContactManager {
     // UTILITY FUNCTIONS
     // ═══════════════════════════════════════════════════════════════════════
 
-    fun makeCall(context: Context, number: String, enableSpeaker: Boolean = false) {
-        try {
+    fun makeCall(context: Context, number: String, enableSpeaker: Boolean = false): Boolean {
+        return try {
             val cleanNumber = number.replace(Regex("[^0-9+]"), "")
+            if (cleanNumber.isBlank()) return false
             val uri = Uri.parse("tel:$cleanNumber")
 
             // 0. Wake up the screen if it is turned off or locked
@@ -626,6 +634,7 @@ object ContactManager {
             }
 
             // 2. Fallback to Intent.ACTION_CALL with FLAG_ACTIVITY_NEW_TASK & FLAG_ACTIVITY_REORDER_TO_FRONT
+            var placedViaIntent = false
             if (!placedViaTelecom) {
                 val intent = Intent(Intent.ACTION_CALL).apply {
                     data = uri
@@ -633,14 +642,17 @@ object ContactManager {
                     addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
                 }
                 context.startActivity(intent)
+                placedViaIntent = true
                 Log.d(TAG, "📞 Calling via Intent: $cleanNumber (speaker=$enableSpeaker)")
             }
 
-            if (enableSpeaker) {
+            if (enableSpeaker && (placedViaTelecom || placedViaIntent)) {
                 CallAnswerManager.enableSpeakerphone(context, durationMs = 8000L)
             }
+            placedViaTelecom || placedViaIntent
         } catch (e: Exception) {
             Log.e(TAG, "❌ Call error: ${e.message}")
+            false
         }
     }
 

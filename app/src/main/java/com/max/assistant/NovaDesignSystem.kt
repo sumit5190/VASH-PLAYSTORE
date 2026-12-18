@@ -34,6 +34,7 @@ import com.max.assistant.theme.LocalAppColors
  * with only ONE animation loop across the whole app (zero lag!).
  */
 val LocalNovaShimmer = compositionLocalOf { 0.5f }
+val LocalNovaShimmerState = staticCompositionLocalOf<State<Float>> { mutableFloatStateOf(0.5f) }
 
 /**
  * Unified NOVA Design System Tokens
@@ -74,16 +75,7 @@ fun Modifier.novaSmokedGlass(
     val top = if (colors.isDark) Color(0xBF161A24) else Color(0xD9FFFFFF)
     val mid = if (colors.isDark) Color(0x9E0E1118) else Color(0xB8FFFDF8)
     val bot = if (colors.isDark) Color(0xA8080A0E) else Color(0xA6FFF8E8)
-    val inf = rememberInfiniteTransition(label = "smoked_glow")
-    val sheenX by inf.animateFloat(
-        initialValue = -0.35f,
-        targetValue = 1.35f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(4200, easing = EaseInOutSine),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "smoked_x"
-    )
+    val sheenState = LocalNovaShimmerState.current
 
     this
         .shadow(
@@ -96,8 +88,8 @@ fun Modifier.novaSmokedGlass(
         .background(Brush.verticalGradient(listOf(top, mid, bot)), shape)
         .drawWithContent {
             drawContent()
-            // Living internal color-matched shimmer sweep
-            val sx = size.width * sheenX
+            // Living internal color-matched shimmer sweep (draw-phase only, zero recomposition)
+            val sx = size.width * sheenState.value
             drawRect(
                 brush = Brush.linearGradient(
                     colors = listOf(
@@ -169,16 +161,7 @@ fun Modifier.novaAtmosphericGlass(
     val top = if (colors.isDark) Color(0xBF1B2434) else Color(0xD9F0F6FF)
     val mid = if (colors.isDark) Color(0x9E121926) else Color(0xB8FFFFFF)
     val bot = if (colors.isDark) Color(0xB30B0F17) else Color(0xA6E6EEF8)
-    val inf = rememberInfiniteTransition(label = "atmo_glow")
-    val sheenX by inf.animateFloat(
-        initialValue = -0.35f,
-        targetValue = 1.35f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(4800, easing = EaseInOutSine),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "atmo_x"
-    )
+    val sheenState = LocalNovaShimmerState.current
 
     this
         .shadow(
@@ -191,8 +174,8 @@ fun Modifier.novaAtmosphericGlass(
         .background(Brush.verticalGradient(listOf(top, mid, bot)), shape)
         .drawWithContent {
             drawContent()
-            // Living sky-mist shimmer sweep
-            val sx = size.width * sheenX
+            // Living sky-mist shimmer sweep (draw-phase only, zero recomposition)
+            val sx = size.width * sheenState.value
             drawRect(
                 brush = Brush.linearGradient(
                     colors = listOf(
@@ -241,16 +224,7 @@ fun Modifier.novaPrecisionTelemetryPanel(
     val shape = RoundedCornerShape(radius)
     val top = if (colors.isDark) Color(0xCC161A20) else Color(0xD9F8FAFC)
     val bot = if (colors.isDark) Color(0xCC0A0C10) else Color(0xB8EDF2F7)
-    val inf = rememberInfiniteTransition(label = "tele_glow")
-    val sheenX by inf.animateFloat(
-        initialValue = -0.35f,
-        targetValue = 1.35f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(4400, easing = EaseInOutSine),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "tele_x"
-    )
+    val sheenState = LocalNovaShimmerState.current
 
     this
         .shadow(
@@ -263,8 +237,8 @@ fun Modifier.novaPrecisionTelemetryPanel(
         .background(Brush.linearGradient(listOf(top, bot)), shape)
         .drawWithContent {
             drawContent()
-            // Living telemetry shimmer sweep
-            val sx = size.width * sheenX
+            // Living telemetry shimmer sweep (draw-phase only, zero recomposition)
+            val sx = size.width * sheenState.value
             drawRect(
                 brush = Brush.linearGradient(
                     colors = listOf(
@@ -531,7 +505,7 @@ fun Modifier.novaShimmerLoading(
 ): Modifier = composed {
     val colors = LocalAppColors.current
     val inf = rememberInfiniteTransition(label = "nova_shimmer")
-    val progress by inf.animateFloat(
+    val progressState = inf.animateFloat(
         initialValue = -0.4f,
         targetValue = 1.4f,
         animationSpec = infiniteRepeatable(tween(1150, easing = LinearEasing)),
@@ -544,7 +518,7 @@ fun Modifier.novaShimmerLoading(
         .background(base)
         .drawWithContent {
             drawContent()
-            val x = size.width * progress
+            val x = size.width * progressState.value
             drawRect(
                 brush = Brush.linearGradient(
                     colors = listOf(Color.Transparent, peak.copy(alpha = 0.72f), Color.Transparent),

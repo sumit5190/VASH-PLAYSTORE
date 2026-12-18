@@ -1,4 +1,4 @@
-﻿package com.max.assistant
+package com.max.assistant
 
 import java.util.regex.Pattern
 
@@ -116,6 +116,10 @@ object FeminineGrammarEnforcer {
      */
     fun enforceFemininePersona(text: String): String {
         if (text.isBlank()) return text
+        val isNova = runCatching {
+            WakeWordService.activeInstance?.let { AppPreferences.getInstance(it).isNovaActive } == true
+        }.getOrDefault(false)
+        if (isNova) return text
 
         var transformed = text
         for (rule in RULES) {

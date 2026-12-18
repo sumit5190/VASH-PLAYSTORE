@@ -3,23 +3,19 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-if (file("google-services.json").exists()) {
-    apply(plugin = "com.google.gms.google-services")
-}
-
 android {
 
     namespace = "com.max.assistant"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.max.assistant"
 
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
 
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 6
+        versionName = "1.5"
 
         testInstrumentationRunner =
             "androidx.test.runner.AndroidJUnitRunner"
@@ -39,8 +35,15 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
-            isShrinkResources = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+            ndk {
+                debugSymbolLevel = "SYMBOL_TABLE"
+            }
         }
     }
 
@@ -149,11 +152,11 @@ dependencies {
 
     // ML Kit
     implementation(
-        "com.google.mlkit:translate:17.0.2"
+        "com.google.mlkit:translate:17.0.3"
     )
 
     implementation(
-        "com.google.mlkit:common:18.10.0"
+        "com.google.mlkit:common:18.11.0"
     )
 
     implementation(
@@ -161,7 +164,7 @@ dependencies {
     )
 
     // CameraX
-    val camera = "1.3.4"
+    val camera = "1.4.2"
 
     implementation(
         "androidx.camera:camera-core:$camera"
@@ -221,19 +224,14 @@ dependencies {
 
     // Vosk
     implementation(
-        "com.alphacephei:vosk-android:0.3.47"
+        "com.alphacephei:vosk-android:0.3.75"
     )
 
-    // Firebase (Auth + Realtime Database)
-    implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
-    implementation("com.google.firebase:firebase-auth-ktx")
-    implementation("com.google.firebase:firebase-database-ktx")
-
-    // Google Sign-In (Gmail Login)
+    // Google Sign-In (Gmail ID Token verified on backend server)
     implementation("com.google.android.gms:play-services-auth:21.3.0")
 
-    // Google Play Billing (1-Year Subscription)
-    implementation("com.android.billingclient:billing-ktx:7.1.1")
+    // Google Play Billing
+    implementation("com.android.billingclient:billing-ktx:8.0.0")
 
     // Testing
     testImplementation(

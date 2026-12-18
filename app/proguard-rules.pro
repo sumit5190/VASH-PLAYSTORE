@@ -1,9 +1,13 @@
-﻿# Nova / Max Release ProGuard Rules
+# Nova / Max Release ProGuard Rules
 -keepattributes SourceFile,LineNumberTable
 -keepattributes Signature,InnerClasses,EnclosingMethod
 
-# Keep app components & reflection targets (ITelephony, BroadcastReceivers, Services)
--keep class com.max.assistant.** { *; }
+# Keep reflection & WebView JS bridge targets while letting R8 optimize & obfuscate app code
+-keepattributes *Annotation*,JavascriptInterface
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keep class com.max.assistant.RazorpayCheckoutActivity$RazorpayBridge { *; }
 -keepclassmembers class android.telephony.TelephonyManager { *; }
 -keep interface com.android.internal.telephony.ITelephony { *; }
 
