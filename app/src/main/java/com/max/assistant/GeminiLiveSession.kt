@@ -72,15 +72,21 @@ class GeminiLiveSession(
         }
 
         val BYE_PHRASES = listOf(
-            "bye bye", "bye mj", "goodbye", "good bye",
+            "bye bye", "bye max", "bye nova", "bye mj", "goodbye", "good bye",
             "alvida", "ok bye", "okay bye", "tata",
             "that's all", "thats all",
             "see you", "see ya", "close session",
             "stop session", "i'm done", "im done", "farewell", "gotta go",
             "going now", "chalta hoon", "chalti hoon", "milte hain", "phir milenge",
-            "chal bye", "acha bye", "accha bye", "chalo bye"
+            "chal bye", "acha bye", "accha bye", "chalo bye",
+            // Hindi (Devanagari) transcriptions from Gemini inputTranscription
+            "बाय बाय", "बाय मैक्स", "बाय नोवा", "ओके बाय", "अच्छा बाय", "चलो बाय",
+            "चल बाय", "अलविदा", "टाटा", "मिलते हैं", "फिर मिलेंगे", "चलता हूं", "चलती हूं"
         )
-        val EXACT_BYE = listOf("bye", "bye.", "tata", "bye-bye", "goodbye", "ok bye", "okay bye")
+        val EXACT_BYE = listOf(
+            "bye", "tata", "byebye", "goodbye", "ok bye", "okay bye",
+            "बाय", "टाटा", "अलविदा"
+        )
 
         val BYPASS_LOCK_TOOLS = setOf(
             // Time, Date, Battery info
@@ -880,15 +886,25 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                     }
 
                     if (!isGreetingTurn && !byeTriggered) {
-                        val accumulated = currentUserSpeech.toString().lowercase().trim()
-                        val isBye = BYE_PHRASES.any { accumulated == it || accumulated.endsWith(" $it") || accumulated.startsWith("$it ") } ||
-                                EXACT_BYE.any { accumulated == it || accumulated == "$it." || accumulated.endsWith(" $it") }
+                        val accumulated = currentUserSpeech.toString()
+                            .lowercase()
+                            .replace(Regex("[.,!?।\\-]+"), " ")
+                            .replace(Regex("\\s+"), " ")
+                            .trim()
+                        val isBye = BYE_PHRASES.any {
+                            accumulated == it ||
+                                accumulated.endsWith(" $it") ||
+                                accumulated.startsWith("$it ") ||
+                                accumulated.contains(" $it ")
+                        } || EXACT_BYE.any {
+                            accumulated == it || accumulated.endsWith(" $it")
+                        }
 
                         if (isBye) {
                             Log.d(TAG, "👋 Bye detected: '$accumulated'")
                             byeTriggered = true
                             scope.launch(Dispatchers.Main) {
-                                delay(2500)
+                                delay(1500)
                                 onByeDetected?.invoke()
                             }
                         }

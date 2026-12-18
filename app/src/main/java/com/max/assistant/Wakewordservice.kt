@@ -120,6 +120,9 @@ class WakeWordService : Service(),
     private var systemAudioManager: AudioManager? = null
     private var lastMediaCheckMs = 0L
     @Volatile private var cachedExternalMediaPlaying = false
+    @Volatile private var cachedMusicOnlyMode = false
+    private var lastKnownMediaAppIsMusic = false
+    private var lastKnownFgPkg = ""
 
     // Persistent Unified Audio Capture Engine (Warm mic pipeline)
     private var audioCaptureEngine = AudioRecorderManager()
@@ -162,12 +165,12 @@ class WakeWordService : Service(),
     @Volatile
     private var maxConnectRms = 0.0
     // ══════════════════════════════════════════════════════
-    // SILENCE TIMER (Responsive: 5-8s max during conversation)
+    // SILENCE TIMER (Respects user-configured maxActiveTimeout, min 5s)
     // ══════════════════════════════════════════════════════
 
     private var silenceJob: Job? = null
     private val SILENCE_TIMEOUT_MS: Long
-        get() = minOf(maxOf(prefs.maxActiveTimeout * 1000L, 5000L), 8000L)
+        get() = maxOf(prefs.maxActiveTimeout * 1000L, 5000L)
 
 
     // ✅ NEW: Track tool execution and activity
@@ -1303,11 +1306,15 @@ class WakeWordService : Service(),
                 pendingNotifications.add(Triple(tag, message, ""))
             }
             else -> {
-                // Instant Offline Google TTS (Indian voice) for automatic background events & reminders
+                // Speak background events & reminders using Gemini Live voice (falls back to OfflineTTS only if Gemini fails/times out)
                 val callName = prefs.callName
                 val ttsMsg = if (tag == "__REMINDER__") "$callName, yaad hai na, $message" else message
                 boostAnnouncementVolume()
-                OfflineTTS.speak(applicationContext, ttsMsg)
+                startOneShot(
+                    message = message,
+                    isReminder = (tag == "__REMINDER__"),
+                    fallbackText = ttsMsg
+                )
             }
         }
     }
@@ -1339,10 +1346,13 @@ class WakeWordService : Service(),
                     if (geminiSession != null && VoiceSessionController.isConversationActive()) {
                         val callName = prefs.callName
                         geminiSession?.injectMessage("[SYSTEM] $notifMsg. $callName ko ek baar batao.")
+                    } else if (notifSessionActive) {
+                        // Queue so Gemini reads it right after the active one-shot finishes
+                        pendingNotifications.add(Triple(appName, title, body))
                     } else {
-                        // Instant Offline Google TTS (Indian voice) for automatic background notifications
+                        // Read notification using Gemini Live voice (falls back to OfflineTTS only if Gemini fails/times out)
                         boostAnnouncementVolume()
-                        OfflineTTS.speak(applicationContext, notifMsg)
+                        startOneShot(notifMsg, isReminder = false, fallbackText = notifMsg)
                     }
                 }
             } else {
@@ -1439,9 +1449,9 @@ class WakeWordService : Service(),
         scope.launch {
             var oneShotConnected = false
             val oneShotTimeoutJob = launch {
-                delay(2800L)
+                delay(7000L)
                 if (!oneShotConnected && notifSessionActive) {
-                    Log.w(TAG, "⏱ One-shot Gemini didn't respond within 2.8s — falling back to Offline Google TTS")
+                    Log.w(TAG, "⏱ One-shot Gemini didn't respond within 7s — falling back to Offline Google TTS")
                     OfflineTTS.speak(applicationContext, fallbackText)
                     cleanupNotifSession()
                 }
@@ -1493,7 +1503,6 @@ class WakeWordService : Service(),
         }
 
         mainScope.launch {
-            delay(200)
             notifGeminiSession?.connect()
         }
     }
@@ -1583,7 +1592,9 @@ class WakeWordService : Service(),
 
     private fun buildVoskVocabularyJson(): String {
         val baseWords = linkedSetOf(
-            "max", "mex", "mac", "marks", "nova", "nava", "noah", "hello", "hey", "hi", "next", "tax", "box", "six", "relax", "match", "much",
+            "max", "mex", "maks", "mac", "marks", "nova", "nava", "noah",
+            "hello", "hey", "hi", "ok", "okay", "suno", "namaste",
+            "next", "tax", "box", "six", "relax", "match", "much",
             "pack", "back", "open", "launch", "kholo", "run", "start", "play", "stop", "close",
             "set", "youtube", "whatsapp", "chrome", "instagram", "spotify", "facebook", "settings",
             "camera", "gallery", "phone", "messages", "maps", "gmail", "photos", "netflix",
@@ -1672,22 +1683,42 @@ class WakeWordService : Service(),
                 val am = systemAudioManager ?: (getSystemService(Context.AUDIO_SERVICE) as? AudioManager).also { systemAudioManager = it }
                 val ownPlayback = isMAXCurrentlySpeaking || OfflineTTS.isSpeaking || (audioPlayer?.isPlayingState == true)
                 val rawMediaPlaying = (am?.isMusicActive == true) && !ownPlayback
-                if (rawMediaPlaying) {
-                    lastExternalMediaSeenMs = nowVoskMs
-                }
-                val fgPkg = try {
+                val rawFgPkg = try {
                     MJAccessibilityService.instance?.rootInActiveWindow?.packageName?.toString()?.lowercase() ?: ""
                 } catch (_: Exception) { "" }
-                val inReelsOrVideoApp = fgPkg.isNotEmpty() && (
+                if (rawFgPkg.isNotEmpty() && !rawFgPkg.contains("systemui") && !rawFgPkg.contains(packageName.lowercase())) {
+                    lastKnownFgPkg = rawFgPkg
+                }
+                val fgPkg = rawFgPkg.ifEmpty { lastKnownFgPkg }
+                val isMusicApp = fgPkg.isNotEmpty() && (
+                    fgPkg.contains("spotify") || fgPkg.contains("youtube.music") ||
+                    fgPkg.contains("jiosaavn") || fgPkg.contains("saavn") ||
+                    fgPkg.contains("wynk") || fgPkg.contains("gaana") ||
+                    fgPkg.contains("bsbportal.music") || fgPkg.contains("apple.android.music") ||
+                    fgPkg.contains("amazon.mp3")
+                )
+                val inReelsOrVideoApp = fgPkg.isNotEmpty() && !isMusicApp && (
                     fgPkg.contains("instagram") || fgPkg.contains("youtube") ||
                     fgPkg.contains("musically") || fgPkg.contains("tiktok") ||
                     fgPkg.contains("snapchat") || fgPkg.contains("mohalla") ||
                     fgPkg.contains("shortvideos") || fgPkg.contains("netflix") ||
-                    fgPkg.contains("hotstar") || fgPkg.contains("spotify") ||
-                    fgPkg.contains("facebook.katana")
+                    fgPkg.contains("hotstar") || fgPkg.contains("facebook.katana")
                 )
-                // Sticky 3s cooldown prevents false wakes during brief silence between scrolling Reels
-                cachedExternalMediaPlaying = rawMediaPlaying || inReelsOrVideoApp || (nowVoskMs - lastExternalMediaSeenMs < 3000L)
+                if (isMusicApp) {
+                    lastKnownMediaAppIsMusic = true
+                } else if (inReelsOrVideoApp) {
+                    lastKnownMediaAppIsMusic = false
+                }
+                val isBackgroundMusic = rawMediaPlaying && !inReelsOrVideoApp && (isMusicApp || lastKnownMediaAppIsMusic)
+                if (rawMediaPlaying && !isBackgroundMusic) {
+                    lastExternalMediaSeenMs = nowVoskMs
+                }
+                // Strict mode for Reels/Shorts/Video apps OR any unknown external media playback (with 3s sticky cooldown)
+                cachedExternalMediaPlaying = inReelsOrVideoApp ||
+                    (rawMediaPlaying && !isBackgroundMusic) ||
+                    (nowVoskMs - lastExternalMediaSeenMs < 3000L)
+                // Music-only mode strictly for known music apps (foreground or playing in background)
+                cachedMusicOnlyMode = isBackgroundMusic && !cachedExternalMediaPlaying
             }
 
             if (isVoskListening && !wakeWordJustDetected && recognizer != null) {
@@ -1701,7 +1732,11 @@ class WakeWordService : Service(),
                         } else if (isListeningForOfflineCommand) {
                             mainScope.launch { handleOfflineCommand(text) }
                         } else {
-                            val (isWake, command) = extractWakeWordAndCommand(text, strictMediaMode = cachedExternalMediaPlaying)
+                            val (isWake, command) = extractWakeWordAndCommand(
+                                text,
+                                strictMediaMode = cachedExternalMediaPlaying,
+                                musicMode = cachedMusicOnlyMode
+                            )
                             if (isWake && !wakeWordJustDetected) {
                                 Log.i("VoiceSession", "🗣️ [VOSK_FINAL_WAKE] text='$text' command='$command'")
                                 wakeWordJustDetected = true
@@ -1718,11 +1753,15 @@ class WakeWordService : Service(),
                         if (isListeningForCallResponse) {
                             mainScope.launch { handleCallVoiceResponse(text) }
                         } else if (!isListeningForOfflineCommand) {
-                            val (isWake, command) = extractWakeWordAndCommand(text, strictMediaMode = false)
+                            val (isWake, command) = extractWakeWordAndCommand(
+                                text,
+                                strictMediaMode = false,
+                                musicMode = cachedMusicOnlyMode
+                            )
                             if (isWake) {
                                 consecutivePartialWakeHits++
-                                // Wait ~300ms on bare wake word so trailing command ("Max mujhe time batao") can be captured
-                                val isStableWake = (!command.isNullOrBlank()) || (consecutivePartialWakeHits >= 4)
+                                // Trigger faster on bare wake word while still avoiding single-frame glitches
+                                val isStableWake = (!command.isNullOrBlank()) || (consecutivePartialWakeHits >= 2)
                                 if (isStableWake && !wakeWordJustDetected) {
                                     Log.i("VoiceSession", "🗣️ [VOSK_PARTIAL_WAKE] text='$text' command='$command'")
                                     wakeWordJustDetected = true
@@ -1865,9 +1904,13 @@ class WakeWordService : Service(),
 
     private var lastExternalMediaSeenMs = 0L
 
-    private fun extractWakeWordAndCommand(text: String, strictMediaMode: Boolean = false): Pair<Boolean, String?> {
+    private fun extractWakeWordAndCommand(
+        text: String,
+        strictMediaMode: Boolean = false,
+        musicMode: Boolean = false
+    ): Pair<Boolean, String?> {
         val cleanText = text.lowercase().trim().replace(Regex("[,!?.()]"), " ").replace(Regex("\\s+"), " ")
-        val hadLeadingUnk = cleanText.startsWith("[unk]")
+        val hadLeadingUnk = if (strictMediaMode) cleanText.startsWith("[unk]") else false
         val rawTokens = cleanText.split(" ").filter { it.isNotBlank() }.dropWhile { it == "[unk]" }
         if (rawTokens.isEmpty()) return Pair(false, null)
 
@@ -1881,7 +1924,7 @@ class WakeWordService : Service(),
         val phoneticMaxVariants = if (strictMediaMode) {
             setOf("max")
         } else {
-            setOf("max", "maks", "mex")
+            setOf("max", "maks", "mex", "mac")
         }
         val phoneticNovaVariants = if (!isMaxPlan) {
             emptySet()
@@ -3025,6 +3068,7 @@ class WakeWordService : Service(),
     private fun endConversation(caller: String = "Unknown", reason: String = "Conversation ended") {
         val curState = VoiceSessionController.currentState.value
         if (curState == VoiceSessionState.WAKE_WORD_LISTENING || curState == VoiceSessionState.IDLE) {
+            dismissOverlayUI()
             return
         }
 
