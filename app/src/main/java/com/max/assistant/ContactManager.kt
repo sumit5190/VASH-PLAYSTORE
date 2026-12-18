@@ -557,6 +557,39 @@ object ContactManager {
         }
     }
 
+    /**
+     * Returns ALL matching contacts for a query (for counting / listing contacts like "kitne harsh hai").
+     */
+    suspend fun findAllMatchingContacts(context: Context, query: String): List<Contact> = withContext(Dispatchers.Default) {
+        val cleanedQuery = cleanName(query.trim())
+        if (cleanedQuery.isEmpty()) return@withContext emptyList()
+        val normQuery = normalize(cleanedQuery)
+        val allContacts = loadAllContacts(context)
+
+        val matches = allContacts.mapNotNull { raw ->
+            val cleanRaw = cleanName(raw.name)
+            val normRaw = normalize(cleanRaw)
+            val isDirectContain = cleanRaw.contains(cleanedQuery, ignoreCase = true) ||
+                (normQuery.length >= 2 && normRaw.contains(normQuery))
+            val sim = maxOf(
+                fuzzyMatch(cleanedQuery, raw.name),
+                fuzzyMatch(cleanedQuery, raw.name.split(" ").firstOrNull() ?: raw.name) * 0.95
+            )
+            if (isDirectContain || sim >= 0.78) {
+                Contact(
+                    name = raw.name,
+                    number = raw.number,
+                    label = raw.label,
+                    isFavorite = raw.starred,
+                    timesContacted = raw.timesContacted,
+                    lastContactTime = raw.lastContactTime
+                ) to (if (isDirectContain) 1.0 else sim)
+            } else null
+        }
+
+        deduplicateContacts(matches).sortedByDescending { it.second }.map { it.first }
+    }
+
     // ═══════════════════════════════════════════════════════════════════════
     // UTILITY FUNCTIONS
     // ═══════════════════════════════════════════════════════════════════════

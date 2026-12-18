@@ -290,7 +290,10 @@ object ToolHandler {
                 t.startsWith("make_call ") ||
                 t.startsWith("select_contact:") ||
                 t.startsWith("pick_contact:") ||
-                t.startsWith("choose_contact:")
+                t.startsWith("choose_contact:") ||
+                t.startsWith("check_contact:") ||
+                t.startsWith("search_contact:") ||
+                t.startsWith("find_contact:")
     }
 
     /**
@@ -2320,6 +2323,29 @@ object ToolHandler {
                 }
             }
 
+            tool.startsWith("check_contact:") || tool.startsWith("search_contact:") || tool.startsWith("find_contact:") -> {
+                val query = toolName.substringAfter(":").trim()
+                if (query.isBlank()) {
+                    "Kaunsa contact check karna hai Boss?"
+                } else {
+                    val hasPerm = androidx.core.content.ContextCompat.checkSelfPermission(
+                        context, android.Manifest.permission.READ_CONTACTS
+                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    if (!hasPerm) {
+                        "Contacts permission nahi hai Boss! Settings mein Contacts permission allow karein."
+                    } else {
+                        val matches = ContactManager.findAllMatchingContacts(context, query)
+                        if (matches.isEmpty()) {
+                            "Contacts mein '$query' naam se koi contact nahi mila Boss."
+                        } else {
+                            val names = matches.take(8).joinToString(", ") { it.name }
+                            val extra = if (matches.size > 8) " aur ${matches.size - 8} aur" else ""
+                            "Contacts mein '$query' naam se ${matches.size} contact${if (matches.size > 1) "s" else ""} mile hain: $names$extra."
+                        }
+                    }
+                }
+            }
+
             tool.startsWith("call_speaker:") || tool.startsWith("call_speaker ") ||
                     tool.startsWith("call:") || tool.startsWith("call ") ||
                     tool.startsWith("phone_call:") || tool.startsWith("phone_call ") ||
@@ -2641,6 +2667,7 @@ object ToolHandler {
                     "${prefs.callName}, Nova sirf MAX Plan (239/mo) mein unlock hota hai. Profile ya Settings se MAX Plan upgrade karein."
                 } else {
                     prefs.activeAssistantPersona = target
+                    WakeWordService.activeInstance?.syncPersonaOverlayState()
                     WakeWordService.activeInstance?.switchAssistantPersona(target, speakHandoff = true)
                     if (target == "nova") {
                         "Max off ho gayi hai, ab Nova activate ho raha hai."
@@ -2904,8 +2931,26 @@ object ToolHandler {
         return deferred.await()
     }
 
+    private var lastPlacedCallNumber: String = ""
+    private var lastPlacedCallTimeMs: Long = 0L
+
+    private fun placeCallOnce(context: Context, number: String, displayName: String, withSpeaker: Boolean): String {
+        val norm = number.replace(Regex("[^0-9]"), "").takeLast(10)
+        val now = System.currentTimeMillis()
+        if (norm.isNotBlank() && norm == lastPlacedCallNumber && (now - lastPlacedCallTimeMs) < 12_000L) {
+            Log.w(TAG, "🛑 Skipping duplicate call to $displayName ($norm) within 12s cooldown")
+            return "$displayName ko call abhi just lagayi thi Boss."
+        }
+        val ok = ContactManager.makeCall(context, number, enableSpeaker = withSpeaker)
+        if (ok) {
+            lastPlacedCallNumber = norm
+            lastPlacedCallTimeMs = now
+        }
+        val suff = if (withSpeaker) " speaker par" else ""
+        return if (ok) "$displayName ko$suff call kar diya Boss!" else "Call nahi lag paya Boss — CALL_PHONE permission ya dialer check karo."
+    }
+
     private fun handleCall(context: Context, contactName: String, withSpeaker: Boolean = false): String {
-        val speakerSuffix = if (withSpeaker) " speaker par" else ""
         val pronounSet = setOf("him", "her", "usko", "usse", "unhe", "isko", "ise", "is person", "this person", "is bande", "is bande ko", "is person ko")
         if (contactName.isBlank() || pronounSet.contains(contactName.lowercase().trim())) {
             clearPendingState()
@@ -2958,8 +3003,7 @@ object ToolHandler {
         val cleanNumber = contactName.replace(Regex("[^0-9+]"), "")
         if (cleanNumber.length >= 7 && (contactName.all { it.isDigit() || it == '+' || it == ' ' || it == '-' })) {
             clearPendingState()
-            val ok = ContactManager.makeCall(context, cleanNumber, enableSpeaker = withSpeaker)
-            return if (ok) "$contactName ko$speakerSuffix call kar diya Boss!" else "Call nahi lag paya Boss — CALL_PHONE permission ya dialer check karo."
+            return placeCallOnce(context, cleanNumber, contactName, withSpeaker)
         }
 
         // 3. Broad hybrid discovery against ContactsContract
@@ -2971,8 +3015,7 @@ object ToolHandler {
             }
             contacts.size == 1 -> {
                 clearPendingState()
-                val ok = ContactManager.makeCall(context, contacts[0].number, enableSpeaker = withSpeaker)
-                if (ok) "${contacts[0].rawName} ko$speakerSuffix call kar diya Boss!" else "Call nahi lag paya Boss — CALL_PHONE permission ya dialer check karo."
+                placeCallOnce(context, contacts[0].number, contacts[0].rawName, withSpeaker)
             }
             else -> {
                 // Preserve ALL retrieved candidates in EntityDisambiguationStore; never auto-dial on ambiguity

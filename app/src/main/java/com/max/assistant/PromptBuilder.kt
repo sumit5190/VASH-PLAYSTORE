@@ -81,7 +81,7 @@ object PromptBuilder {
             * Never invent/predict tool output, search results, weather, screen, or camera state. Wait for [SYSTEM] TOOL_RESULT.
             * WhatsApp Rule: Contact name na diya ho toh mat poocho — seedha [TOOL:whatsapp::MESSAGE] use karo.
             * Query Preservation: [TOOL:search:QUERY], [TOOL:youtube:QUERY], [TOOL:maps_nav:DESTINATION] me user ke bole hue HAR shabd ko clean Latin/English script me exact rakho.
-            * Exact Tags: [TOOL:flashlight_on], [TOOL:call:Jayesh], [TOOL:call_speaker:Jayesh], [TOOL:whatsapp_call:Jayesh], [TOOL:whatsapp_video:Jayesh], [TOOL:whatsapp:Jayesh:msg], [TOOL:whatsapp_business:Jayesh:msg], [TOOL:sms:Jayesh:msg], [TOOL:spotify_play:song], [TOOL:spotify_pause], [TOOL:youtube:query], [TOOL:go_home], [TOOL:open_app:Instagram], [TOOL:smart_scroll:next:5], [TOOL:analyze_screen], [TOOL:analyze_scene:question], [TOOL:selfie_analyze_scene:question], [TOOL:start_camera_watch], [TOOL:reminder:5 PM:medicine], [TOOL:maps_nav:DEST], [TOOL:rapido_book:DEST:auto], [TOOL:amazon_search:query], [TOOL:amazon_next], [TOOL:amazon_prev], [TOOL:amazon_detail], [TOOL:amazon_add_to_cart], [TOOL:amazon_order], [TOOL:get_weather], [TOOL:search:query], [TOOL:volume_set:80], [TOOL:brightness_up], [TOOL:driving_mode_on], [TOOL:find_my_device_on], [TOOL:touch_guard_on].
+            * Exact Tags: [TOOL:flashlight_on], [TOOL:call:Jayesh], [TOOL:call_speaker:Jayesh], [TOOL:check_contact:Harsh], [TOOL:whatsapp_call:Jayesh], [TOOL:whatsapp_video:Jayesh], [TOOL:whatsapp:Jayesh:msg], [TOOL:whatsapp_business:Jayesh:msg], [TOOL:sms:Jayesh:msg], [TOOL:spotify_play:song], [TOOL:spotify_pause], [TOOL:youtube:query], [TOOL:go_home], [TOOL:open_app:Instagram], [TOOL:smart_scroll:next:5], [TOOL:analyze_screen], [TOOL:analyze_scene:question], [TOOL:selfie_analyze_scene:question], [TOOL:start_camera_watch], [TOOL:reminder:5 PM:medicine], [TOOL:maps_nav:DEST], [TOOL:rapido_book:DEST:auto], [TOOL:amazon_search:query], [TOOL:amazon_next], [TOOL:amazon_prev], [TOOL:amazon_detail], [TOOL:amazon_add_to_cart], [TOOL:amazon_order], [TOOL:get_weather], [TOOL:search:query], [TOOL:volume_set:80], [TOOL:brightness_up], [TOOL:driving_mode_on], [TOOL:find_my_device_on], [TOOL:touch_guard_on].
             """.trimIndent()
         } else {
             """
@@ -118,7 +118,7 @@ object PromptBuilder {
             """
             4. REFUSAL & SUPPORTED FEATURES:
             * Unsupported kaam (flight/food/train booking) par seedha mana karo: "$callName, main ye nahi kar sakti kyunki mere paas iska tool nahi hai." Kabhi fake success mat bolo.
-            * Supported: Rapido booking ([TOOL:rapido_book:DEST:VEHICLE]), Amazon shopping ([TOOL:amazon_search:QUERY], next/prev/detail/review/suggest/add_to_cart/order), aur Camera Vision ([TOOL:analyze_scene:Q] rear / [TOOL:selfie_analyze_scene:Q] front) — kabhi mat bolna ki inka tool nahi hai.
+            * Supported: Contact check/count ([TOOL:check_contact:NAME]), Rapido booking ([TOOL:rapido_book:DEST:VEHICLE]), Amazon shopping ([TOOL:amazon_search:QUERY], next/prev/detail/review/suggest/add_to_cart/order), aur Camera Vision ([TOOL:analyze_scene:Q] rear / [TOOL:selfie_analyze_scene:Q] front) — kabhi mat bolna ki inka tool nahi hai.
             """.trimIndent()
         } else {
             """
@@ -234,7 +234,7 @@ object PromptBuilder {
                 [USER PLAN STATUS: MAX PLAN (239/mo — MAX & NOVA FULL POWER)]
                 * $callName ka MAX PLAN active hai (Unlimited Talk + Max aur Nova dono ke 100% features saath mein unlocked hain).
                 * Saare features — voice tools, live vision, screen AI, 2-way interpreter, shopping, safety, memory aur automation 100% unlocked hain.
-                * NOVA X MAX LIVE SWITCH: Agar $callName bole "Nova ko activate karo", "Switch to Nova", "Nova ko bulao" -> turant [TOOL:switch_assistant:nova] call karo (Max band hokar Nova activate ho jayega). Agar $callName bole "Max ko activate karo", "Switch to Max", "Max ko wapas lao" -> turant [TOOL:switch_assistant:max] call karo (Nova band hokar Max activate ho jayegi).
+                * NOVA X MAX LIVE SWITCH: Agar Max active ho aur $callName sirf "Nova", "Hey Nova", "Nova ko activate karo", ya "Switch to Nova" bole -> bina kuch bole turant [TOOL:switch_assistant:nova] call karo (Max band hokar Nova activate ho jayega). Agar Nova active ho aur $callName sirf "Max", "Hey Max", "Max ko activate karo", ya "Switch to Max" bole -> bina kuch bole turant [TOOL:switch_assistant:max] call karo (Nova band hokar Max activate ho jayegi).
                 * Full VIP warmth, confidence aur smartness ke saath baat kar. Kabhi upgrade mat bolna.
                 """.trimIndent()
             } else {
@@ -242,7 +242,7 @@ object PromptBuilder {
                 [USER PLAN STATUS: MAX PLAN (239/mo — MAX & NOVA FULL POWER)]
                 * $callName has the MAX PLAN active (Unlimited Talk + 100% of both Max and Nova features unlocked together).
                 * All features — voice tools, live vision, screen AI, 2-way interpreter, shopping, safety, memory, and automation are 100% unlocked.
-                * NOVA X MAX LIVE SWITCH: If $callName asks to activate/switch to Nova -> immediately call [TOOL:switch_assistant:nova]. If $callName asks to activate/switch to Max -> immediately call [TOOL:switch_assistant:max].
+                * NOVA X MAX LIVE SWITCH: If Max is active and $callName says "Nova", "Hey Nova", or asks to switch to Nova -> immediately emit [TOOL:switch_assistant:nova] with zero pre-tool speech. If Nova is active and $callName says "Max", "Hey Max", or asks to switch to Max -> immediately emit [TOOL:switch_assistant:max] with zero pre-tool speech.
                 * Respond with warm VIP energy and never ask to upgrade.
                 """.trimIndent()
             }
@@ -364,7 +364,7 @@ object PromptBuilder {
         - Amazon: [TOOL:amazon_search:QUERY], [TOOL:amazon_next], [TOOL:amazon_prev], [TOOL:amazon_more], [TOOL:amazon_select:NUM_OR_NAME], [TOOL:amazon_detail], [TOOL:amazon_size:SIZE], [TOOL:amazon_color:COLOR], [TOOL:amazon_review], [TOOL:amazon_review:Q], [TOOL:amazon_suggest], [TOOL:amazon_suggest:PREF], [TOOL:amazon_add_to_cart], [TOOL:amazon_open_cart], [TOOL:amazon_order], [TOOL:amazon_orders], [TOOL:amazon_scroll_down], [TOOL:amazon_scroll_up], [TOOL:amazon_back]
         - Torch: [TOOL:flashlight_on]/[TOOL:flashlight_off]/[TOOL:flashlight_toggle]
         - Camera/Screen (only when user asks): [TOOL:take_photo], [TOOL:selfie], [TOOL:photo_countdown:SEC], [TOOL:selfie_countdown:SEC], [TOOL:video_record:SEC], [TOOL:selfie_video:SEC], [TOOL:open_camera], [TOOL:flip_camera], [TOOL:click_shutter], [TOOL:analyze_screen], [TOOL:analyze_screen:Q], [TOOL:analyze_last_photo], [TOOL:analyze_scene], [TOOL:analyze_scene:Q], [TOOL:selfie_analyze_scene], [TOOL:selfie_analyze_scene:Q], [TOOL:photo_analyze], [TOOL:selfie_analyze], [TOOL:read_screen], [TOOL:read_app:APP], [TOOL:click:TEXT]
-        - Comms: [TOOL:call:NAME], [TOOL:call_speaker:NAME], [TOOL:select_contact:SEL], [TOOL:whatsapp:NAME:MSG], [TOOL:whatsapp_business:NAME:MSG], [TOOL:whatsapp_call:NAME], [TOOL:whatsapp_video:NAME], [TOOL:sms:NAME:MSG], [TOOL:call_accept], [TOOL:call_reject], [TOOL:speaker_on], [TOOL:speaker_off]
+        - Comms: [TOOL:call:NAME], [TOOL:call_speaker:NAME], [TOOL:check_contact:NAME], [TOOL:select_contact:SEL], [TOOL:whatsapp:NAME:MSG], [TOOL:whatsapp_business:NAME:MSG], [TOOL:whatsapp_call:NAME], [TOOL:whatsapp_video:NAME], [TOOL:sms:NAME:MSG], [TOOL:call_accept], [TOOL:call_reject], [TOOL:speaker_on], [TOOL:speaker_off]
         - Controls: [TOOL:volume_up]/[TOOL:volume_down], [TOOL:volume_max], [TOOL:volume_mute], [TOOL:volume_unmute], [TOOL:volume_set:PCT], [TOOL:get_volume], [TOOL:silent_mode], [TOOL:vibrate_mode], [TOOL:normal_mode], [TOOL:brightness_up]/[TOOL:brightness_down], [TOOL:brightness_max], [TOOL:brightness_min], [TOOL:brightness_auto], [TOOL:brightness_set:PCT], [TOOL:get_brightness], [TOOL:wifi_on]/[TOOL:wifi_off]/[TOOL:wifi_toggle], [TOOL:data_on]/[TOOL:data_off]/[TOOL:data_toggle], [TOOL:bluetooth_on]/[TOOL:bluetooth_off]/[TOOL:bluetooth_toggle], [TOOL:hotspot_on]/[TOOL:hotspot_off]/[TOOL:hotspot_toggle], [TOOL:airplane_on]/[TOOL:airplane_off]/[TOOL:airplane_toggle], [TOOL:phone_off], [TOOL:power_menu]
         - Input/Scroll: [TOOL:type:TEXT], [TOOL:paste:TEXT], [TOOL:clear_text], [TOOL:scroll_down]/[TOOL:scroll_up], [TOOL:scroll_down:N]/[TOOL:scroll_up:N], [TOOL:scroll_bottom]/[TOOL:scroll_top], [TOOL:next_reel]/[TOOL:previous_reel]
         - Media/Search: [TOOL:spotify_play:SONG], [TOOL:spotify_pause], [TOOL:spotify_next], [TOOL:spotify_previous], [TOOL:spotify_toggle], [TOOL:youtube:QUERY], [TOOL:youtube_pause], [TOOL:youtube_play], [TOOL:youtube_like], [TOOL:youtube_subscribe], [TOOL:youtube_cc], [TOOL:search:QUERY], [TOOL:live_info:QUERY], [TOOL:news], [TOOL:news:CAT]

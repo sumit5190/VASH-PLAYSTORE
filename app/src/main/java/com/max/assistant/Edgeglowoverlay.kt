@@ -136,7 +136,8 @@ fun EdgeGlowOverlay(
     isUserSpeaking: Boolean,
     isMJSpeaking: Boolean,
     isConnected: Boolean,
-    shouldDismiss: Boolean
+    shouldDismiss: Boolean,
+    isNovaActive: Boolean = false
 ) {
     val context = LocalContext.current
     val infiniteTransition = rememberInfiniteTransition(label = "edgeglow")
@@ -263,26 +264,35 @@ fun EdgeGlowOverlay(
         label = "edgeW"
     )
 
-    // ── App Theme Matched Colors: Silver, White & Gold Combo ────────────────
+    // ── App Theme Matched Colors: Max (Gold/Silver/White) vs Nova (Emerald/Champagne/Pearl White) ──
     val targetC0 = when {
-        isMJSpeaking   -> Color(0xFFF3C64F)   // Signature Vash Gold (speaking boost)
-        else           -> Color(0xFFE5B842)   // Warm Luxury Gold
+        isNovaActive && isMJSpeaking -> Color(0xFF34D399)   // Nova Luminous Emerald (speaking boost)
+        isNovaActive                 -> Color(0xFF10B981)   // Nova Signature Theme Emerald
+        isMJSpeaking                 -> Color(0xFFF3C64F)   // Max Signature Vash Gold (speaking boost)
+        else                         -> Color(0xFFE5B842)   // Max Warm Luxury Gold
     }
     val targetC1 = when {
-        isMJSpeaking   -> Color(0xFFFFF8E7)   // Luminous Champagne White
-        else           -> Color(0xFFFFFBEB)   // Soft Ivory White
+        isNovaActive && isMJSpeaking -> Color(0xFFECFDF5)   // Nova Crisp Mint-Pearl White
+        isNovaActive                 -> Color(0xFFD1FAE5)   // Nova Soft Mint White
+        isMJSpeaking                 -> Color(0xFFFFF8E7)   // Max Luminous Champagne White
+        else                         -> Color(0xFFFFFBEB)   // Max Soft Ivory White
     }
     val targetC2 = when {
-        isMJSpeaking   -> Color(0xFFE2E8F0)   // Bright Platinum Silver
-        else           -> Color(0xFFCBD5E1)   // Soft Metallic Silver
+        isNovaActive && isMJSpeaking -> Color(0xFFFDE68A)   // Nova Soft Champagne Accent
+        isNovaActive                 -> Color(0xFFE2E8F0)   // Nova Platinum Silver
+        isMJSpeaking                 -> Color(0xFFE2E8F0)   // Max Bright Platinum Silver
+        else                         -> Color(0xFFCBD5E1)   // Max Soft Metallic Silver
     }
     val targetC3 = when {
-        isMJSpeaking   -> Color(0xFFFFFFFF)   // Pure Crystal White
-        else           -> Color(0xFFF1F5F9)   // Soft Pearl White
+        isMJSpeaking                 -> Color(0xFFFFFFFF)   // Pure Crystal White
+        isNovaActive                 -> Color(0xFFF8FAFC)   // Nova Pearl White
+        else                         -> Color(0xFFF1F5F9)   // Max Soft Pearl White
     }
     val targetC4 = when {
-        isMJSpeaking   -> Color(0xFFD4AF37)   // Royal Gold
-        else           -> Color(0xFFC9A227)   // Deep Satin Gold
+        isNovaActive && isMJSpeaking -> Color(0xFF059669)   // Nova Rich Jade Emerald
+        isNovaActive                 -> Color(0xFF0D9488)   // Nova Deep Teal-Emerald
+        isMJSpeaking                 -> Color(0xFFD4AF37)   // Max Royal Gold
+        else                         -> Color(0xFFC9A227)   // Max Deep Satin Gold
     }
 
     val c0 by animateColorAsState(targetC0, tween(1200, easing = ColorEase), label = "c0")

@@ -153,6 +153,7 @@ class WakeWordService : Service(),
     private val isMAXSpeakingState = mutableStateOf(false)
     private val isConnectedState = mutableStateOf(false)
     private val shouldDismissState = mutableStateOf(false)
+    private val isNovaActiveState = mutableStateOf(false)
     // ══════════════════════════════════════════════════════
     // SILENCE TIMER (Responsive: 5-8s max during conversation)
     // ══════════════════════════════════════════════════════
@@ -1898,11 +1899,13 @@ class WakeWordService : Service(),
         val currentIsNova = prefs.activeAssistantPersona.equals("nova", ignoreCase = true)
         if (isNovaWake && !currentIsNova) {
             prefs.activeAssistantPersona = "nova"
+            isNovaActiveState.value = true
             try { prewarmedSession?.disconnect(caller = "wakeWord", reason = "Switched to nova via wake word") } catch (_: Exception) {}
             prewarmedSession = null
             Log.i(TAG, "🎙️ Wake word 'Nova' detected -> switching active persona to NOVA (Charon)")
         } else if (!isNovaWake && currentIsNova) {
             prefs.activeAssistantPersona = "max"
+            isNovaActiveState.value = false
             try { prewarmedSession?.disconnect(caller = "wakeWord", reason = "Switched to max via wake word") } catch (_: Exception) {}
             prewarmedSession = null
             Log.i(TAG, "🎙️ Wake word 'Max' detected -> switching active persona to MAX (Aoede)")
@@ -2259,6 +2262,7 @@ class WakeWordService : Service(),
     // ══════════════════════════════════════════════════════
 
     private fun showOverlay() {
+        isNovaActiveState.value = prefs.isNovaActive
         if (!Settings.canDrawOverlays(this)) {
             Log.e(TAG, "No overlay permission")
             endConversation(caller = "showOverlay", reason = "No overlay permission")
@@ -2305,7 +2309,8 @@ class WakeWordService : Service(),
                         isUserSpeaking = isUserSpeakingState.value,
                         isMJSpeaking   = isMAXSpeakingState.value,
                         isConnected    = isConnectedState.value,
-                        shouldDismiss  = shouldDismissState.value
+                        shouldDismiss  = shouldDismissState.value,
+                        isNovaActive   = isNovaActiveState.value
                     )
 
                     val coords = ghostPointerCoordinates.value
@@ -2629,12 +2634,17 @@ class WakeWordService : Service(),
         }
     }
 
+    fun syncPersonaOverlayState() {
+        isNovaActiveState.value = AppPreferences.getInstance(applicationContext).isNovaActive
+    }
+
     fun switchAssistantPersona(targetPersona: String, speakHandoff: Boolean = true) {
         val prefs = AppPreferences.getInstance(applicationContext)
         val normalized = if (targetPersona.equals("nova", ignoreCase = true) &&
             SubscriptionManager.activePlan.value == PlanTier.MAX
         ) "nova" else "max"
         prefs.activeAssistantPersona = normalized
+        isNovaActiveState.value = (normalized == "nova")
 
         try {
             prewarmedSession?.disconnect(caller = "switchPersona", reason = "Persona switched to $normalized")
