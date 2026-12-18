@@ -1721,7 +1721,8 @@ class WakeWordService : Service(),
                             val (isWake, command) = extractWakeWordAndCommand(text, strictMediaMode = false)
                             if (isWake) {
                                 consecutivePartialWakeHits++
-                                val isStableWake = (!command.isNullOrBlank()) || (consecutivePartialWakeHits >= 1)
+                                // Wait ~300ms on bare wake word so trailing command ("Max mujhe time batao") can be captured
+                                val isStableWake = (!command.isNullOrBlank()) || (consecutivePartialWakeHits >= 3)
                                 if (isStableWake && !wakeWordJustDetected) {
                                     Log.i("VoiceSession", "🗣️ [VOSK_PARTIAL_WAKE] text='$text' command='$command'")
                                     wakeWordJustDetected = true
@@ -2240,11 +2241,10 @@ class WakeWordService : Service(),
         // 4. Show overlay UI
         showOverlay()
 
-        // 5. Connect / reuse Gemini Live session on critical path
-        // DO NOT inject Vosk's offline transcription into Gemini Live!
-        // Keep a fallback copy in case Gemini fails/times out within 3s.
-        lastWakeFallbackCommand = command
-        connectGemini(null, genId)
+        // 5. Connect / reuse Gemini Live session and forward wake command so assistant answers directly instead of greeting
+        val cleanWakeCmd = command?.trim()?.takeIf { it.isNotEmpty() }
+        lastWakeFallbackCommand = cleanWakeCmd
+        connectGemini(cleanWakeCmd, genId)
     }
 
     private fun resolveOfflineTool(text: String): String? {
@@ -2719,10 +2719,13 @@ class WakeWordService : Service(),
         lastActivityTime = System.currentTimeMillis()
         startSilenceTimer()
 
-        if (command != null) {
-            geminiSession?.injectMessage(command)
-        } else if (hadSpeechDuringConnect) {
-            // Safety fallback: if Gemini doesn't respond to buffered speech within 2.2s, send greeting so session never dies silently
+        if (!command.isNullOrBlank()) {
+            Log.i(TAG, "⚡ Wake command present — skipping greeting and answering directly: '$command'")
+            geminiSession?.injectMessage(
+                "[SYSTEM] User woke you up and directly asked: \"$command\". Do NOT greet or say 'Ji Boss, boliye' — directly answer or execute their request right now."
+            )
+        } else if (hadSpeechDuringConnect || isUserSpeakingState.value) {
+            // Safety fallback: if Gemini doesn't respond to buffered/active speech within 2.2s, send greeting so session never dies silently
             mainScope.launch {
                 delay(2200L)
                 if (VoiceSessionController.currentSessionGeneration == effectiveGenId &&
