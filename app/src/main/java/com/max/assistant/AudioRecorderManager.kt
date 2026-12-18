@@ -48,9 +48,13 @@ class AudioRecorderManager {
         private const val MIN_SPEECH_FRAMES = 2
         private const val SILENCE_HANGOVER_FRAMES = 6
         private const val ABSOLUTE_MIN_RMS = 120.0f
-        private const val MAX_LOOKBACK_CHUNKS = 4
+        private const val MAX_LOOKBACK_CHUNKS = 10 // 500ms lookback so word right after "Max" is never clipped
         private const val CONVERSATION_PRE_ROLL_CHUNKS = 6 // 300ms lookback buffer prior to speech onset
         private const val CONVERSATION_SILENCE_HANGOVER_FRAMES = 14 // ~700ms silence hangover delivered to Gemini server VAD
+        private const val WAKE_TARGET_RMS = 2800.0f
+        private const val MAX_WAKE_GAIN = 6.0f
+        private const val CONV_TARGET_RMS = 1600.0f
+        private const val MAX_CONV_GAIN = 3.5f
     }
 
     private var audioRecord: AudioRecord? = null
@@ -270,8 +274,8 @@ class AudioRecorderManager {
                         val currentMode = captureMode
 
                         if (currentMode == AudioCaptureMode.WAKE_WORD) {
-                            val copyChunk = buffer.copyOf(bytesRead)
-                            lookbackBuffer.addLast(copyChunk)
+                            val convPreBuffer = applyFarFieldGain(buffer, bytesRead, rms, maxGain = 3.5f, targetRms = 1800.0f)
+                            lookbackBuffer.addLast(convPreBuffer.copyOf(bytesRead))
                             while (lookbackBuffer.size > MAX_LOOKBACK_CHUNKS) {
                                 lookbackBuffer.pollFirst()
                             }
@@ -283,8 +287,7 @@ class AudioRecorderManager {
                             }
                         } else {
                             // ── CONVERSATION MODE: Continuous audio stream to Gemini Server VAD ──
-                            // Never drop audio frames with client-side gating; let Gemini's server VAD
-                            // hear soft speech and short words accurately without clipped syllables.
+                            // Boost quiet far-field speech cleanly so words like "time" right after "Max" aren't lost
                             isStreamingGated = false
                             if (!isMuted) {
                                 val boostedForGemini = applyFarFieldGain(buffer, bytesRead, rms, maxGain = 3.5f, targetRms = 1800.0f)
@@ -400,6 +403,28 @@ class AudioRecorderManager {
         } finally {
             _micState.value = MicState.MIC_OFF
         }
+    }
+
+    private fun boostPcm16(
+        buffer: ByteArray,
+        bytesRead: Int,
+        rms: Float,
+        targetRms: Float,
+        maxGain: Float
+    ): ByteArray {
+        if (rms !in 20.0f..targetRms) return buffer
+        val gain = (targetRms / rms).coerceIn(1.0f, maxGain)
+        if (gain <= 1.05f) return buffer
+        val boosted = ByteArray(bytesRead)
+        for (i in 0 until bytesRead step 2) {
+            val low = buffer[i].toInt() and 0xFF
+            val high = buffer[i + 1].toInt()
+            val sample = (high shl 8) or low
+            val scaled = (sample * gain).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+            boosted[i] = (scaled and 0xFF).toByte()
+            boosted[i + 1] = ((scaled shr 8) and 0xFF).toByte()
+        }
+        return boosted
     }
 
     fun release() {

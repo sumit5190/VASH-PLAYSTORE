@@ -154,6 +154,13 @@ class WakeWordService : Service(),
     private val isConnectedState = mutableStateOf(false)
     private val shouldDismissState = mutableStateOf(false)
     private val isNovaActiveState = mutableStateOf(false)
+    private val pendingConnectAudioBuffer = java.util.concurrent.ConcurrentLinkedDeque<ByteArray>()
+    @Volatile
+    private var speechDetectedDuringConnect = false
+    @Volatile
+    private var connectSpeechFrames = 0
+    @Volatile
+    private var maxConnectRms = 0.0
     // ══════════════════════════════════════════════════════
     // SILENCE TIMER (Responsive: 5-8s max during conversation)
     // ══════════════════════════════════════════════════════
@@ -1696,6 +1703,7 @@ class WakeWordService : Service(),
                         } else {
                             val (isWake, command) = extractWakeWordAndCommand(text, strictMediaMode = cachedExternalMediaPlaying)
                             if (isWake && !wakeWordJustDetected) {
+                                Log.i("VoiceSession", "🗣️ [VOSK_FINAL_WAKE] text='$text' command='$command'")
                                 wakeWordJustDetected = true
                                 consecutivePartialWakeHits = 0
                                 recognizer?.reset()
@@ -1715,6 +1723,7 @@ class WakeWordService : Service(),
                                 consecutivePartialWakeHits++
                                 val isStableWake = (!command.isNullOrBlank()) || (consecutivePartialWakeHits >= 1)
                                 if (isStableWake && !wakeWordJustDetected) {
+                                    Log.i("VoiceSession", "🗣️ [VOSK_PARTIAL_WAKE] text='$text' command='$command'")
                                     wakeWordJustDetected = true
                                     consecutivePartialWakeHits = 0
                                     recognizer?.reset()
@@ -1735,8 +1744,34 @@ class WakeWordService : Service(),
         }
 
         audioCaptureEngine.onRawAudioChunkAvailable = { bytes, len ->
-            if (VoiceSessionController.isConversationActive()) {
-                geminiSession?.sendRawAudioChunk(bytes, len)
+            val session = geminiSession
+            if (VoiceSessionController.isConversationActive() && session?.isConnected == true) {
+                session.sendRawAudioChunk(bytes, len)
+            } else if (VoiceSessionController.currentState.value == VoiceSessionState.CONNECTING_GEMINI) {
+                pendingConnectAudioBuffer.addLast(bytes.copyOf(len))
+                while (pendingConnectAudioBuffer.size > 60) {
+                    pendingConnectAudioBuffer.pollFirst()
+                }
+                if (!speechDetectedDuringConnect) {
+                    var sumSq = 0.0
+                    val count = len / 2
+                    for (i in 0 until len - 1 step 2) {
+                        val lo = bytes[i].toInt() and 0xFF
+                        val hi = bytes[i + 1].toInt()
+                        val s = (hi shl 8) or lo
+                        sumSq += (s * s).toDouble()
+                    }
+                    val rms = if (count > 0) kotlin.math.sqrt(sumSq / count) else 0.0
+                    if (rms > maxConnectRms) maxConnectRms = rms
+                    if (rms > 280.0 || isUserSpeakingState.value) {
+                        connectSpeechFrames++
+                        if (connectSpeechFrames >= 2 || isUserSpeakingState.value) {
+                            speechDetectedDuringConnect = true
+                        }
+                    } else {
+                        connectSpeechFrames = 0
+                    }
+                }
             } else if (notifSessionActive && notifGeminiSession != null) {
                 notifGeminiSession?.sendRawAudioChunk(bytes, len)
             }
@@ -2192,12 +2227,14 @@ class WakeWordService : Service(),
 
         // 2. Pause Vosk & switch persistent audio pipeline to Conversation (0ms delay + lookback pre-roll!)
         stopVoskListening()
-        audioCaptureEngine.switchToConversation(genId)
-
-        // 3. Transition state to CONNECTING_GEMINI
+        pendingConnectAudioBuffer.clear()
+        speechDetectedDuringConnect = false
+        connectSpeechFrames = 0
+        maxConnectRms = 0.0
         val wakeReason = if (command.isNullOrBlank()) "Wake word 'max' detected" else "Wake word 'max' with command: '$command'"
         ConversationalStateManager.transitionTo(ConversationalState.LISTENING, wakeReason, "WakeWordService")
         VoiceSessionController.transitionTo(VoiceSessionState.CONNECTING_GEMINI, caller = "onWakeWordDetected", reason = wakeReason)
+        audioCaptureEngine.switchToConversation(genId)
         Log.i("VoiceSession", "[VOICE] GEMINI_CONNECTING")
 
         // 4. Show overlay UI
@@ -2664,13 +2701,61 @@ class WakeWordService : Service(),
         VoiceSessionController.transitionTo(VoiceSessionState.CONVERSATION, caller = "startActiveSessionConversation", reason = "Conversation active")
         Log.i("VoiceSession", "[VOICE] CONVERSATION_STARTED (Instant Activation)")
 
+        // Flush any speech spoken while Gemini WebSocket was connecting (e.g. "Max time kya ho raha hai")
+        val hadSpeechDuringConnect = speechDetectedDuringConnect
+        speechDetectedDuringConnect = false
+        var flushedChunks = 0
+        while (pendingConnectAudioBuffer.isNotEmpty()) {
+            val chunk = pendingConnectAudioBuffer.pollFirst() ?: break
+            geminiSession?.sendRawAudioChunk(chunk, chunk.size)
+            flushedChunks++
+        }
+        Log.i(
+            "VoiceSession",
+            "⚡ Flushed $flushedChunks buffered chunks to Gemini (hadSpeech=$hadSpeechDuringConnect, maxRms=${maxConnectRms.toInt()}, cmd='$command')"
+        )
+        maxConnectRms = 0.0
+
         lastActivityTime = System.currentTimeMillis()
         startSilenceTimer()
 
         if (command != null) {
             geminiSession?.injectMessage(command)
+        } else if (hadSpeechDuringConnect) {
+            // Safety fallback: if Gemini doesn't respond to buffered speech within 2.2s, send greeting so session never dies silently
+            mainScope.launch {
+                delay(2200L)
+                if (VoiceSessionController.currentSessionGeneration == effectiveGenId &&
+                    VoiceSessionController.isConversationActive() &&
+                    !isMAXSpeakingState.value &&
+                    !isToolExecuting &&
+                    ConversationalStateManager.currentState.value == ConversationalState.LISTENING
+                ) {
+                    geminiSession?.sendGreetingTrigger()
+                }
+            }
         } else {
-            geminiSession?.sendGreetingTrigger()
+            // Wait briefly before greeting so continuous speech after "Max" flows straight into Gemini
+            mainScope.launch {
+                var userSpoke = isUserSpeakingState.value
+                var elapsed = 0L
+                while (elapsed < 750L && !userSpoke) {
+                    delay(75L)
+                    elapsed += 75L
+                    if (VoiceSessionController.currentSessionGeneration != effectiveGenId ||
+                        !VoiceSessionController.isConversationActive() ||
+                        isMAXSpeakingState.value
+                    ) {
+                        return@launch
+                    }
+                    if (isUserSpeakingState.value) {
+                        userSpoke = true
+                    }
+                }
+                if (!userSpoke && VoiceSessionController.currentSessionGeneration == effectiveGenId) {
+                    geminiSession?.sendGreetingTrigger()
+                }
+            }
         }
     }
 
