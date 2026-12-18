@@ -108,6 +108,11 @@ class RazorpayCheckoutActivity : ComponentActivity() {
             setBackgroundColor(AndroidColor.parseColor("#07090E"))
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            // Remove WebView marker ("; wv") so Razorpay Checkout.js renders mobile UPI Intent/QR options
+            // instead of falling back to card-only mode inside embedded Android WebView.
+            settings.userAgentString = settings.userAgentString
+                .replace("; wv", "")
+                .replace(Regex("""Version/\d+\.\d+\s+"""), "")
             settings.allowFileAccess = false
             settings.allowContentAccess = false
             @Suppress("DEPRECATION")
@@ -171,11 +176,19 @@ class RazorpayCheckoutActivity : ComponentActivity() {
 
     private fun handleCustomScheme(uri: Uri): Boolean {
         val scheme = uri.scheme?.lowercase().orEmpty()
-        if (scheme == "http" || scheme == "https" || scheme == "about") return false
+        if (scheme == "http" || scheme == "https" || scheme == "about" || scheme == "data" || scheme == "blob") {
+            return false
+        }
 
+        var fallbackUrl: String? = null
         return try {
             val intent = if (scheme == "intent") {
-                Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME)
+                Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME).also {
+                    fallbackUrl = it.getStringExtra("browser_fallback_url")
+                    it.addCategory(Intent.CATEGORY_BROWSABLE)
+                    it.component = null
+                    it.selector = null
+                }
             } else {
                 Intent(Intent.ACTION_VIEW, uri)
             }
@@ -183,6 +196,9 @@ class RazorpayCheckoutActivity : ComponentActivity() {
             true
         } catch (e: Exception) {
             Log.w(TAG, "Unable to launch external payment URI ($uri): ${e.message}")
+            if (!fallbackUrl.isNullOrBlank()) {
+                runCatching { webView.loadUrl(fallbackUrl!!) }
+            }
             true
         }
     }
