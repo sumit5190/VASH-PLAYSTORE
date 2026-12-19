@@ -1713,10 +1713,10 @@ class WakeWordService : Service(),
                 if (rawMediaPlaying && !isBackgroundMusic) {
                     lastExternalMediaSeenMs = nowVoskMs
                 }
-                // Strict mode for Reels/Shorts/Video apps OR any unknown external media playback (with 3s sticky cooldown)
-                cachedExternalMediaPlaying = inReelsOrVideoApp ||
-                    (rawMediaPlaying && !isBackgroundMusic) ||
-                    (nowVoskMs - lastExternalMediaSeenMs < 3000L)
+                // Strict false-wake filtering only when non-music external media is actively playing
+                // (or during a brief 1.2s gap while scrolling between Reels/Shorts).
+                cachedExternalMediaPlaying = (rawMediaPlaying && !isBackgroundMusic) ||
+                    (inReelsOrVideoApp && (nowVoskMs - lastExternalMediaSeenMs < 1200L))
                 // Music-only mode strictly for known music apps (foreground or playing in background)
                 cachedMusicOnlyMode = isBackgroundMusic && !cachedExternalMediaPlaying
             }
@@ -1747,7 +1747,7 @@ class WakeWordService : Service(),
                             }
                         }
                     }
-                } else if (!cachedExternalMediaPlaying) {
+                } else {
                     val text = extractPartialText(recognizer!!.partialResult)
                     if (text.isNotBlank() && !wakeWordJustDetected) {
                         if (isListeningForCallResponse) {
@@ -1755,15 +1755,16 @@ class WakeWordService : Service(),
                         } else if (!isListeningForOfflineCommand) {
                             val (isWake, command) = extractWakeWordAndCommand(
                                 text,
-                                strictMediaMode = false,
+                                strictMediaMode = cachedExternalMediaPlaying,
                                 musicMode = cachedMusicOnlyMode
                             )
                             if (isWake) {
                                 consecutivePartialWakeHits++
-                                // Trigger faster on bare wake word while still avoiding single-frame glitches
-                                val isStableWake = (!command.isNullOrBlank()) || (consecutivePartialWakeHits >= 2)
+                                // Stay snappy in normal/music mode (2 hits), slightly stricter during active Reels/video (5 hits)
+                                val requiredHits = if (cachedExternalMediaPlaying) 5 else 2
+                                val isStableWake = (!command.isNullOrBlank()) || (consecutivePartialWakeHits >= requiredHits)
                                 if (isStableWake && !wakeWordJustDetected) {
-                                    Log.i("VoiceSession", "🗣️ [VOSK_PARTIAL_WAKE] text='$text' command='$command'")
+                                    Log.i("VoiceSession", "🗣️ [VOSK_PARTIAL_WAKE] text='$text' command='$command' mediaMode=$cachedExternalMediaPlaying")
                                     wakeWordJustDetected = true
                                     consecutivePartialWakeHits = 0
                                     recognizer?.reset()
@@ -1777,8 +1778,6 @@ class WakeWordService : Service(),
                     } else {
                         consecutivePartialWakeHits = 0
                     }
-                } else {
-                    consecutivePartialWakeHits = 0
                 }
             }
         }
@@ -1934,10 +1933,22 @@ class WakeWordService : Service(),
         val allWakeWords = (customWakeWords + phoneticMaxVariants + phoneticNovaVariants).toSet()
 
         // During Reels / Video / Media playback:
-        // Reject bare 1-word "max"/"nova" and reject noisy background audio with leading [unk] or long dialogue.
+        // Keep listening for exact wake words ("max"/"nova"/"hey max"/"max <command>"),
+        // but block false triggers from random dialogue:
+        // - reject fuzzy phonetic variants (handled above via phoneticMaxVariants)
+        // - reject utterances with leading [unk] chatter
+        // - reject mid-sentence wake words (rule 3 below is disabled when strictMediaMode == true)
         if (strictMediaMode) {
-            if (hadLeadingUnk || rawTokens.size > 6) {
+            if (hadLeadingUnk) {
                 return Pair(false, null)
+            }
+            if (allWakeWords.contains(rawTokens[0])) {
+                val commandTokens = rawTokens.drop(1)
+                if (commandTokens.any { it == "[unk]" }) {
+                    return Pair(true, null)
+                }
+                val command = if (commandTokens.isEmpty()) null else commandTokens.joinToString(" ").trim()
+                return Pair(true, command)
             }
             if (validHelloWords.contains(rawTokens[0]) && rawTokens.size > 1 && allWakeWords.contains(rawTokens[1])) {
                 val commandTokens = rawTokens.drop(2)
