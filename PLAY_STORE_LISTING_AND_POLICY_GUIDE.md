@@ -75,7 +75,7 @@ Google Play reviewers manually verify sensitive permissions. Use these exact jus
 ## 3. Data Safety Form Answers
 
 - **Does your app collect or share any required user data types?** **Yes**
-- **Is all user data collected encrypted in transit?** **Yes** *(Note: Before production release, point `AppConfig.SERVER_BASE_URL` to HTTPS with an SSL certificate — e.g. `https://api.novavoiceassistant.com` — instead of `http://89.116.134.248:8000` so all traffic is encrypted in transit!)*
+- **Is all user data collected encrypted in transit?** **Yes** *(Note: Before production release, point `AppConfig.SERVER_BASE_URL` to HTTPS with an SSL certificate — e.g. `https://api.novavoiceassistant.com` — instead of `http://62.72.12.100:8000` so all traffic is encrypted in transit!)*
 - **Do you provide a way for users to request that their data is deleted?** **Yes** (In-app under **Settings -> Delete Account**).
 - **Data types collected**:
   - **Personal Info**: Name, Email Address (Account management & personalization)
@@ -88,7 +88,7 @@ Google Play reviewers manually verify sensitive permissions. Use these exact jus
 ## 4. Pre-Upload Release Checklist
 
 1. **HTTPS for Backend (`AppConfig.SERVER_BASE_URL`)**:
-   - Switch `http://89.116.134.248:8000` to HTTPS (e.g. via Nginx + Let's Encrypt SSL on your domain) before submitting to Play Console, and set `android:usesCleartextTraffic="false"` in `AndroidManifest.xml` for maximum security compliance.
+   - Switch `http://62.72.12.100:8000` to HTTPS (e.g. via Nginx + Let's Encrypt SSL on your domain) before submitting to Play Console, and set `android:usesCleartextTraffic="false"` in `AndroidManifest.xml` for maximum security compliance.
 2. **Release Signing & `.aab` Build**:
    - In Android Studio: **Build > Generate Signed Bundle / APK > Android App Bundle (.aab)**.
    - Keep your upload keystore `.jks` file backed up safely.
