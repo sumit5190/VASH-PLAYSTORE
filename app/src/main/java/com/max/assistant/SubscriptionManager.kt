@@ -152,7 +152,7 @@ data class BrowserCheckoutState(
 )
 
 /**
- * Manages the 4 monthly tiers (Free, Basic ₹89, Standard ₹149, Max ₹239),
+ * Manages the 4 monthly tiers (Free, Basic ₹59, Standard ₹149, Max ₹239),
  * Free daily talk credits, Razorpay Test/SDK Checkout, and Firebase sync.
  */
 object SubscriptionManager : PurchasesUpdatedListener {
