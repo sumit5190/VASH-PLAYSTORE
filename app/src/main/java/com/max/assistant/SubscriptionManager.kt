@@ -3,11 +3,14 @@ package com.max.assistant
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.util.Log
 import com.android.billingclient.api.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -136,6 +139,18 @@ data class PlanUnlockCelebration(
     val email: String
 )
 
+enum class BrowserCheckoutPhase {
+    IDLE, WAITING, CANCELLED, FAILED, TIMEOUT
+}
+
+data class BrowserCheckoutState(
+    val phase: BrowserCheckoutPhase = BrowserCheckoutPhase.IDLE,
+    val plan: PlanTier? = null,
+    val sessionId: String = "",
+    val checkoutUrl: String = "",
+    val message: String = ""
+)
+
 /**
  * Manages the 4 monthly tiers (Free, Basic ₹89, Standard ₹149, Max ₹239),
  * Free daily talk credits, Razorpay Test/SDK Checkout, and Firebase sync.
@@ -193,6 +208,10 @@ object SubscriptionManager : PurchasesUpdatedListener {
     private val _popupAlert = MutableStateFlow<Pair<String, String>?>(null)
     val popupAlert: StateFlow<Pair<String, String>?> = _popupAlert.asStateFlow()
 
+    private val _browserCheckoutState = MutableStateFlow(BrowserCheckoutState())
+    val browserCheckoutState: StateFlow<BrowserCheckoutState> = _browserCheckoutState.asStateFlow()
+
+    @Volatile private var checkoutPollJob: Job? = null
     @Volatile private var pendingLivePlan: PlanTier? = null
     @Volatile private var pendingLiveSubscriptionId: String = ""
     @Volatile private var pendingSpeechSecondsBucket: Int = 0
@@ -399,6 +418,13 @@ object SubscriptionManager : PurchasesUpdatedListener {
      * (never a one-time order) with User UID & email embedded in its description,
      * and launches the in-app RazorpayCheckoutActivity.
      */
+    /**
+     * Tamper-proof Server-Authoritative Chrome Checkout:
+     * 1. App sends ONLY `plan_id` (server resolves authoritative price from Firebase RTDB).
+     * 2. Server returns HMAC-signed checkout URL bound to uid + email + session_id.
+     * 3. App immediately shows live WAITING loading dialog & opens Chrome browser.
+     * 4. 2-second poller unlocks plan on verified `paid` OR immediately shows Retry/Cancel on cancel/close/timeout.
+     */
     fun startPaidPlanPurchase(activity: Activity, plan: PlanTier) {
         appContext = activity.applicationContext
         if (!plan.isPaid) {
@@ -406,44 +432,168 @@ object SubscriptionManager : PurchasesUpdatedListener {
             return
         }
 
+        checkoutPollJob?.cancel()
+        pendingLivePlan = plan
         _isLoading.value = true
         _loadingPlanId.value = plan.id
-        _statusMessage.value = "Creating Razorpay monthly subscription..."
+        _browserCheckoutState.value = BrowserCheckoutState(
+            phase = BrowserCheckoutPhase.WAITING,
+            plan = plan,
+            message = "Opening secure checkout in Chrome..."
+        )
 
         scope.launch {
             val body = JSONObject().apply { put("plan_id", plan.serverPlanId) }
             val resp = ServerApiClient.post(
                 context = activity.applicationContext,
-                path = "/api/playstore/subscriptions/create",
+                path = "/api/playstore/billing/create-checkout-link",
                 body = body,
                 authenticated = true
             )
             val json = resp.json
-            val subscriptionId = json?.optString("subscription_id", "").orEmpty()
+            val checkoutUrl = json?.optString("checkout_url", "").orEmpty()
+            val sessionId = json?.optString("session_id", "").orEmpty()
 
-            if (!resp.ok || !subscriptionId.startsWith("sub_")) {
-                val msg = resp.errorMessage ?: "Could not start Razorpay subscription."
-                _isLoading.value = false
-                _loadingPlanId.value = null
-                _statusMessage.value = msg
-                _popupAlert.value = "Subscription Error" to msg
+            _isLoading.value = false
+            _loadingPlanId.value = null
+
+            if (!resp.ok || checkoutUrl.isBlank() || sessionId.isBlank()) {
+                val msg = resp.errorMessage ?: "Could not start secure checkout."
+                _browserCheckoutState.value = BrowserCheckoutState(
+                    phase = BrowserCheckoutPhase.FAILED,
+                    plan = plan,
+                    message = msg
+                )
                 return@launch
             }
 
-            pendingLivePlan = plan
-            pendingLiveSubscriptionId = subscriptionId
-            val checkoutUrl = ServerApiClient.buildCheckoutUrl(activity.applicationContext, subscriptionId)
+            _browserCheckoutState.value = BrowserCheckoutState(
+                phase = BrowserCheckoutPhase.WAITING,
+                plan = plan,
+                sessionId = sessionId,
+                checkoutUrl = checkoutUrl,
+                message = "Waiting for payment in Chrome... Unlock happens automatically once verified."
+            )
 
             withContext(Dispatchers.Main) {
-                _isLoading.value = false
-                _loadingPlanId.value = null
-                _statusMessage.value = null
-                val intent = Intent(activity, RazorpayCheckoutActivity::class.java).apply {
-                    putExtra(RazorpayCheckoutActivity.EXTRA_CHECKOUT_URL, checkoutUrl)
-                    putExtra(RazorpayCheckoutActivity.EXTRA_PLAN_TITLE, plan.title)
-                }
-                activity.startActivity(intent)
+                openUrlInChrome(activity, checkoutUrl)
             }
+
+            startCheckoutStatusPoller(activity.applicationContext, plan, sessionId, checkoutUrl)
+        }
+    }
+
+    private fun openUrlInChrome(activity: Activity, url: String) {
+        val uri = Uri.parse(url)
+        val chromeIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+            setPackage("com.android.chrome")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            activity.startActivity(chromeIntent)
+        } catch (_: Exception) {
+            try {
+                activity.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to launch browser checkout: ${e.message}")
+            }
+        }
+    }
+
+    fun reopenBrowserCheckout(activity: Activity) {
+        val url = _browserCheckoutState.value.checkoutUrl
+        if (url.isNotBlank()) openUrlInChrome(activity, url)
+    }
+
+    fun retryBrowserCheckout(activity: Activity) {
+        val plan = _browserCheckoutState.value.plan ?: pendingLivePlan ?: PlanTier.STANDARD
+        startPaidPlanPurchase(activity, plan)
+    }
+
+    fun cancelBrowserCheckout() {
+        checkoutPollJob?.cancel()
+        checkoutPollJob = null
+        _browserCheckoutState.value = BrowserCheckoutState(phase = BrowserCheckoutPhase.IDLE)
+    }
+
+    private fun startCheckoutStatusPoller(
+        context: Context,
+        plan: PlanTier,
+        sessionId: String,
+        checkoutUrl: String
+    ) {
+        checkoutPollJob?.cancel()
+        checkoutPollJob = scope.launch {
+            val maxTicks = 90 // 90 * 2s = 3 minutes
+            for (tick in 0 until maxTicks) {
+                delay(2000L)
+                val resp = ServerApiClient.get(
+                    context = context,
+                    path = "/api/playstore/billing/checkout-status?sessionId=$sessionId",
+                    authenticated = true
+                )
+                val json = resp.json ?: continue
+                val status = json.optString("status", "pending").lowercase(Locale.US)
+                val reason = json.optString("reason", "")
+
+                when (status) {
+                    "paid" -> {
+                        val subObj = json.optJSONObject("subscription")
+                        val activePlanId = json.optString("plan_id", plan.serverPlanId)
+                        val activeTier = PlanTier.fromId(activePlanId)
+                        val payId = subObj?.optString("razorpayPaymentId", "").orEmpty()
+                        pendingLivePlan = null
+                        _activePlan.value = activeTier
+                        _isSubscribed.value = true
+                        _browserCheckoutState.value = BrowserCheckoutState(phase = BrowserCheckoutPhase.IDLE)
+                        _unlockedCelebration.value = PlanUnlockCelebration(
+                            plan = activeTier,
+                            paymentId = payId,
+                            email = AppPreferences(context).userEmail
+                        )
+                        try { OnboardingSyncManager.fetchLiveAppConfig(context) } catch (_: Exception) {}
+                        return@launch
+                    }
+                    "cancelled" -> {
+                        _browserCheckoutState.value = BrowserCheckoutState(
+                            phase = BrowserCheckoutPhase.CANCELLED,
+                            plan = plan,
+                            sessionId = sessionId,
+                            checkoutUrl = checkoutUrl,
+                            message = reason.ifBlank { "Payment was cancelled or Chrome tab was closed." }
+                        )
+                        return@launch
+                    }
+                    "failed" -> {
+                        _browserCheckoutState.value = BrowserCheckoutState(
+                            phase = BrowserCheckoutPhase.FAILED,
+                            plan = plan,
+                            sessionId = sessionId,
+                            checkoutUrl = checkoutUrl,
+                            message = reason.ifBlank { "Payment failed. Please retry." }
+                        )
+                        return@launch
+                    }
+                    "timeout" -> {
+                        _browserCheckoutState.value = BrowserCheckoutState(
+                            phase = BrowserCheckoutPhase.TIMEOUT,
+                            plan = plan,
+                            sessionId = sessionId,
+                            checkoutUrl = checkoutUrl,
+                            message = reason.ifBlank { "Payment session timed out." }
+                        )
+                        return@launch
+                    }
+                }
+            }
+            // Local 3-minute timeout reached
+            _browserCheckoutState.value = BrowserCheckoutState(
+                phase = BrowserCheckoutPhase.TIMEOUT,
+                plan = plan,
+                sessionId = sessionId,
+                checkoutUrl = checkoutUrl,
+                message = "Payment timed out. If money was deducted, your plan will unlock automatically."
+            )
         }
     }
 

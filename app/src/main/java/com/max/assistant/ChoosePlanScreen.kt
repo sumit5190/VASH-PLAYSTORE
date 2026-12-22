@@ -64,6 +64,7 @@ fun ChoosePlanScreen(
     val remotePlanPrices by SubscriptionManager.remotePlanPrices.collectAsState()
     val unlockedCelebration by SubscriptionManager.unlockedCelebration.collectAsState()
     val popupAlert by SubscriptionManager.popupAlert.collectAsState()
+    val browserCheckoutState by SubscriptionManager.browserCheckoutState.collectAsState()
     var activatingFree by remember { mutableStateOf(false) }
 
     var entered by remember { mutableStateOf(false) }
@@ -272,6 +273,138 @@ fun ChoosePlanScreen(
             message = message,
             onDismiss = { SubscriptionManager.clearPopupAlert() }
         )
+    }
+
+    if (browserCheckoutState.phase != BrowserCheckoutPhase.IDLE) {
+        BrowserCheckoutOverlayDialog(
+            state = browserCheckoutState,
+            onOpenBrowser = { activity?.let { SubscriptionManager.reopenBrowserCheckout(it) } },
+            onRetry = { activity?.let { SubscriptionManager.retryBrowserCheckout(it) } },
+            onCancel = { SubscriptionManager.cancelBrowserCheckout() }
+        )
+    }
+}
+
+@Composable
+fun BrowserCheckoutOverlayDialog(
+    state: BrowserCheckoutState,
+    onOpenBrowser: () -> Unit,
+    onRetry: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val isWaiting = state.phase == BrowserCheckoutPhase.WAITING
+    val titleText = when (state.phase) {
+        BrowserCheckoutPhase.WAITING -> "Waiting for Payment..."
+        BrowserCheckoutPhase.CANCELLED -> "Payment Cancelled"
+        BrowserCheckoutPhase.FAILED -> "Payment Failed"
+        BrowserCheckoutPhase.TIMEOUT -> "Payment Timed Out"
+        BrowserCheckoutPhase.IDLE -> ""
+    }
+    Dialog(
+        onDismissRequest = { /* Keep modal explicit via Cancel/Retry */ },
+        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)
+    ) {
+        val cardShape = RoundedCornerShape(26.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(cardShape)
+                .background(Brush.verticalGradient(listOf(Color(0xFF141824), Color(0xFF0A0D14))))
+                .border(1.2.dp, VashAuthColors.Champagne.copy(alpha = if (isWaiting) 0.65f else 0.45f), cardShape)
+                .padding(horizontal = 24.dp, vertical = 26.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            if (isWaiting) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(54.dp),
+                    color = VashAuthColors.Champagne,
+                    trackColor = Color(0x33D4AF37),
+                    strokeWidth = 4.dp
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x28F59E0B))
+                        .border(1.2.dp, Color(0x88FCD34D), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.WarningAmber,
+                        contentDescription = null,
+                        tint = Color(0xFFFCD34D),
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = titleText,
+                fontFamily = AppFontFamily,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = VashAuthColors.Ivory,
+                textAlign = TextAlign.Center
+            )
+
+            Text(
+                text = state.message.ifBlank {
+                    if (isWaiting) "Complete payment in Chrome. Your plan will unlock automatically."
+                    else "Payment was not completed. Please retry or cancel."
+                },
+                fontFamily = AppFontFamily,
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+                color = VashAuthColors.SoftGrey,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            if (isWaiting) {
+                if (state.checkoutUrl.isNotBlank()) {
+                    Button(
+                        onClick = onOpenBrowser,
+                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = VashAuthColors.Champagne,
+                            contentColor = Color(0xFF0F172A)
+                        )
+                    ) {
+                        Text("Open Chrome Again", fontFamily = AppFontFamily, fontWeight = FontWeight.Bold)
+                    }
+                }
+                OutlinedButton(
+                    onClick = onCancel,
+                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text("Cancel", fontFamily = AppFontFamily, color = VashAuthColors.Ivory)
+                }
+            } else {
+                Button(
+                    onClick = onRetry,
+                    modifier = Modifier.fillMaxWidth().height(46.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = VashAuthColors.Champagne,
+                        contentColor = Color(0xFF0F172A)
+                    )
+                ) {
+                    Text("Retry Payment", fontFamily = AppFontFamily, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = onCancel,
+                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text("Cancel", fontFamily = AppFontFamily, color = VashAuthColors.Ivory)
+                }
+            }
+        }
     }
 }
 

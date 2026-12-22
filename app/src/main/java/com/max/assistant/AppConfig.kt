@@ -9,8 +9,8 @@ import android.content.Context
 object AppConfig {
     const val APP_DISPLAY_NAME = "Vash AI"
 
-    // Dedicated Vash Activation & Playstore Backend Server
-    const val SERVER_BASE_URL = "http://62.72.12.100:8000"
+    // Dedicated Vash Activation & Playstore Backend Server (HTTPS)
+    const val SERVER_BASE_URL = "https://api.novavoiceassistant.com"
 
     // Public Google Sign-In OAuth 2.0 Web Client ID (token verified on server)
     private const val FALLBACK_WEB_CLIENT_ID =
