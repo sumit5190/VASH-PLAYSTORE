@@ -1,4 +1,4 @@
-﻿package com.max.assistant
+package com.max.assistant
 
 import android.media.AudioAttributes
 import android.media.AudioFormat
@@ -19,6 +19,23 @@ class AudioPlayerManager {
         const val SAMPLE_RATE = 24000
         const val CHANNEL_CONFIG = AudioFormat.CHANNEL_OUT_MONO
         const val AUDIO_FORMAT = AudioFormat.ENCODING_PCM_16BIT
+
+        @Volatile
+        private var currentGain: Float = 1.0f
+        private val activeInstances = java.util.Collections.newSetFromMap(java.util.WeakHashMap<AudioPlayerManager, Boolean>())
+
+        fun setGlobalVolume(gain: Float) {
+            val clamped = gain.coerceIn(0.0f, 1.0f)
+            currentGain = clamped
+            synchronized(activeInstances) {
+                activeInstances.forEach { player ->
+                    try { player.audioTrack?.setVolume(clamped) } catch (_: Exception) {}
+                }
+            }
+            Log.d(TAG, "🔊 Global assistant/announcement gain set to ${(clamped * 100).toInt()}%")
+        }
+
+        fun getGlobalVolumePercent(): Int = (currentGain * 100f).toInt().coerceIn(0, 100)
     }
 
     private var audioTrack: AudioTrack? = null
@@ -62,6 +79,8 @@ class AudioPlayerManager {
                 }
                 .build()
 
+            audioTrack?.setVolume(currentGain)
+            synchronized(activeInstances) { activeInstances.add(this) }
             audioTrack?.play()
             VoiceSessionController.log(RuntimeLogLevel.DEBUG, "[AUDIO_PLAYER] AudioTrack initialized with USAGE_ASSISTANT (Loudspeaker)")
 
@@ -168,6 +187,8 @@ class AudioPlayerManager {
             }
             audioTrack?.pause()
             audioTrack?.flush()
+            audioTrack?.setVolume(currentGain)
+            synchronized(activeInstances) { activeInstances.add(this) }
             audioTrack?.play()
             if (isPlayingState) {
                 isPlayingState = false

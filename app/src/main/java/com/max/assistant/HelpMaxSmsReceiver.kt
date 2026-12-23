@@ -1,4 +1,4 @@
-﻿package com.max.assistant
+package com.max.assistant
 
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -43,7 +43,24 @@ class HelpMaxSmsReceiver : BroadcastReceiver() {
                 val fullBody = bodyBuilder.toString()
                 if (HelpMaxEmergencyManager.isHelpMaxCommand(context, fullBody)) {
                     Log.i(TAG, "🚨 [SMS_RECEIVED] Emergency trigger detected from: $sender")
-                    HelpMaxEmergencyManager.processIncomingMessage(context.applicationContext, sender, fullBody)
+                    val pendingResult = goAsync()
+                    var finished = false
+                    val finishOnce = {
+                        if (!finished) {
+                            finished = true
+                            try { pendingResult.finish() } catch (_: Exception) {}
+                        }
+                    }
+                    val started = HelpMaxEmergencyManager.processIncomingMessage(
+                        context = context.applicationContext,
+                        senderNumber = sender,
+                        messageBody = fullBody,
+                        onComplete = finishOnce
+                    )
+                    if (!started) {
+                        finishOnce()
+                    }
+                    break
                 }
             }
         } catch (e: Exception) {

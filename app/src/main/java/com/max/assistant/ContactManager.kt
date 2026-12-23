@@ -610,6 +610,9 @@ object ContactManager {
             if (!placedViaTelecom) {
                 val intent = Intent(Intent.ACTION_CALL).apply {
                     data = uri
+                    if (enableSpeaker && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        putExtra(TelecomManager.EXTRA_START_CALL_WITH_SPEAKERPHONE, true)
+                    }
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
                 }
@@ -619,7 +622,7 @@ object ContactManager {
             }
 
             if (enableSpeaker && (placedViaTelecom || placedViaIntent)) {
-                CallAnswerManager.enableSpeakerphone(context, durationMs = 8000L)
+                CallAnswerManager.enableSpeakerphone(context, durationMs = 12000L)
             }
             placedViaTelecom || placedViaIntent
         } catch (e: Exception) {

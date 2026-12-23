@@ -474,7 +474,11 @@ fun HomeContent(
             },
             onContacts = {
                 runCatching {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, android.provider.ContactsContract.Contacts.CONTENT_URI))
+                    context.startActivity(
+                        Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    )
                 }
             },
             onSettings = { onNavigateTab(2) },
@@ -1356,7 +1360,7 @@ fun QuickActionBar(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            QuickActionGlassTile(Modifier.weight(1f), Icons.Outlined.Contacts, "Contacts", silverAccent, onContacts)
+            QuickActionGlassTile(Modifier.weight(1f), Icons.Outlined.AccessibilityNew, "Access", silverAccent, onContacts)
             QuickActionGlassTile(Modifier.weight(1f), Icons.Outlined.Settings, "Settings", goldAccent, onSettings)
             QuickActionGlassTile(
                 Modifier.weight(1f),

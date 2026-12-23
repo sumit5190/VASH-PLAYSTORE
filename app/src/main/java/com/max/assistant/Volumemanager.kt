@@ -1,4 +1,4 @@
-﻿package com.max.assistant
+package com.max.assistant
 
 import android.app.Activity
 import android.app.NotificationManager
@@ -29,13 +29,10 @@ object VolumeManager {
 
     private const val TAG = "VolumeManager"
 
-    // Ye streams set honge jab max/percent call ho
-    // STREAM_VOICE_CALL zaroori hai Gemini Live / call sessions ke liye
+    // Only Media (also drives Gemini/TTS voice announcements) & Voice Call streams — NEVER touch Ringtone or Notification
     private val ALL_CONTROLLABLE_STREAMS = listOf(
         AudioManager.STREAM_MUSIC,
-        AudioManager.STREAM_VOICE_CALL,
-        AudioManager.STREAM_RING,
-        AudioManager.STREAM_NOTIFICATION
+        AudioManager.STREAM_VOICE_CALL
     )
 
     private fun am(context: Context) =
@@ -77,31 +74,18 @@ object VolumeManager {
         val uiFlag = safeUiFlag(context)
         Log.d(TAG, "volumeUp(steps=$steps) | audio.mode=${audio.mode}")
 
-        // adjustVolume = Android khud active stream choose karta hai
-        repeat(steps) {
-            try {
-                audio.adjustVolume(AudioManager.ADJUST_RAISE, uiFlag)
-            } catch (se: SecurityException) {
-                Log.e(TAG, "SecurityException volumeUp: ${se.message}")
-                fallbackAdjust(audio, AudioManager.ADJUST_RAISE, uiFlag)
-                return@repeat
-            } catch (e: Exception) {
-                Log.w(TAG, "adjustVolume failed: ${e.message}")
-                fallbackAdjust(audio, AudioManager.ADJUST_RAISE, uiFlag)
-                return@repeat
-            }
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val before = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val targetPct = (AudioPlayerManager.getGlobalVolumePercent() + (steps * 10)).coerceIn(0, 100)
+        val target = (targetPct * max / 100).coerceIn(0, max)
+        AudioPlayerManager.setGlobalVolume(targetPct / 100f)
+        val after = setMusicVolumeReliably(audio, target, uiFlag)
+        val mediaPct = if (max > 0) (after * 100 / max) else 0
+        return if (after > before || after == max) {
+            "Volume $targetPct percent kar diya Boss! (Announcement aur Media dono synced)"
+        } else {
+            "Voice announcement volume $targetPct percent kar diya Boss! (System ne media volume $mediaPct percent par lock rakha hai.)"
         }
-
-        // Belt-and-suspenders: explicitly bhi raise karo
-        ALL_CONTROLLABLE_STREAMS.forEach { stream ->
-            try {
-                audio.adjustStreamVolume(stream, AudioManager.ADJUST_RAISE, 0)
-            } catch (_: Exception) {}
-        }
-
-        val current = getActiveStreamPercent(context)
-        Log.d(TAG, "Volume up -> $current%")
-        return "Volume badha diya Boss! Abhi $current percent hai."
     }
 
     // ════════════════════════════════════════════════════════════════
@@ -113,29 +97,18 @@ object VolumeManager {
         val uiFlag = safeUiFlag(context)
         Log.d(TAG, "volumeDown(steps=$steps) | audio.mode=${audio.mode}")
 
-        repeat(steps) {
-            try {
-                audio.adjustVolume(AudioManager.ADJUST_LOWER, uiFlag)
-            } catch (se: SecurityException) {
-                Log.e(TAG, "SecurityException volumeDown: ${se.message}")
-                fallbackAdjust(audio, AudioManager.ADJUST_LOWER, uiFlag)
-                return@repeat
-            } catch (e: Exception) {
-                Log.w(TAG, "adjustVolume failed: ${e.message}")
-                fallbackAdjust(audio, AudioManager.ADJUST_LOWER, uiFlag)
-                return@repeat
-            }
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val before = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val targetPct = (AudioPlayerManager.getGlobalVolumePercent() - (steps * 10)).coerceIn(5, 100)
+        val target = (targetPct * max / 100).coerceIn(0, max)
+        AudioPlayerManager.setGlobalVolume(targetPct / 100f)
+        val after = setMusicVolumeReliably(audio, target, uiFlag)
+        val mediaPct = if (max > 0) (after * 100 / max) else 0
+        return if (after < before || after == 0) {
+            "Volume $targetPct percent kar diya Boss! (Announcement aur Media dono synced)"
+        } else {
+            "Voice announcement volume $targetPct percent kar diya Boss! (System ne media volume $mediaPct percent par lock rakha hai.)"
         }
-
-        ALL_CONTROLLABLE_STREAMS.forEach { stream ->
-            try {
-                audio.adjustStreamVolume(stream, AudioManager.ADJUST_LOWER, 0)
-            } catch (_: Exception) {}
-        }
-
-        val current = getActiveStreamPercent(context)
-        Log.d(TAG, "Volume down -> $current%")
-        return "Volume kam kar diya Boss! Abhi $current percent hai."
     }
 
     // ════════════════════════════════════════════════════════════════
@@ -144,52 +117,97 @@ object VolumeManager {
     // Gemini Live session mein STREAM_VOICE_CALL active hota hai
     // ════════════════════════════════════════════════════════════════
 
+    private fun setMusicVolumeReliably(audio: AudioManager, target: Int, uiFlag: Int): Int {
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val clamped = target.coerceIn(0, max)
+        val before = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && clamped > 0 && audio.isStreamMute(AudioManager.STREAM_MUSIC)) {
+            try { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0) } catch (_: Exception) {}
+        }
+
+        // Strategy 1: direct setStreamVolume with FLAG_SHOW_UI (some OEMs like Vivo ignore silent 0 flag for STREAM_MUSIC)
+        try {
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, clamped, uiFlag or AudioManager.FLAG_SHOW_UI)
+        } catch (e: Exception) {
+            try { audio.setStreamVolume(AudioManager.STREAM_MUSIC, clamped, 0) } catch (_: Exception) {}
+        }
+
+        var after = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+        if (after == clamped) {
+            Log.d(TAG, "🎵 STREAM_MUSIC set directly: $before -> $after/$max")
+            return after
+        }
+
+        // Strategy 2: step-by-step adjustStreamVolume toward target
+        var guard = 0
+        while (after != clamped && guard < max + 2) {
+            val dir = if (after < clamped) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+            try {
+                audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, 0)
+            } catch (_: Exception) { break }
+            val next = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+            if (next == after) break
+            after = next
+            guard++
+        }
+        Log.d(TAG, "🎵 STREAM_MUSIC after adjust loop: $before -> $after/$max (target=$clamped)")
+        if (after == clamped) return after
+
+        // Strategy 3: retry once on Main thread with FLAG_SHOW_UI (some OEMs ignore background-thread STREAM_MUSIC updates)
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            val latch = java.util.concurrent.CountDownLatch(1)
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                try {
+                    audio.setStreamVolume(AudioManager.STREAM_MUSIC, clamped, AudioManager.FLAG_SHOW_UI)
+                } catch (_: Exception) {}
+                latch.countDown()
+            }
+            try { latch.await(300, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (_: Exception) {}
+            after = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+            if (after == clamped) {
+                Log.d(TAG, "🎵 STREAM_MUSIC set via MainLooper: $before -> $after/$max")
+                return after
+            }
+        }
+
+        // Strategy 4: check if OS explicitly locked/blocked STREAM_MUSIC (e.g., Vivo Safe Volume / Hearing Protection / Bluetooth Absolute Volume)
+        if (after == before) {
+            Log.w(TAG, "⚠️ OS blocked STREAM_MUSIC change ($before -> $clamped). isVolumeFixed=${audio.isVolumeFixed} mode=${audio.mode}")
+        }
+        return after
+    }
+
     fun setMaxVolume(context: Context): String {
         val audio = am(context)
         val uiFlag = safeUiFlag(context)
-        var anySuccess = false
+        val maxMusic = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
 
-        // Debug: audio mode log karo — session ke beech mode change hona common problem hai
-        Log.d(TAG, "setMaxVolume called | audio.mode=${audio.mode} " +
-                "(0=NORMAL, 1=RINGTONE, 2=IN_CALL, 3=IN_COMMUNICATION)")
+        Log.d(TAG, "setMaxVolume called | audio.mode=${audio.mode} (0=NORMAL, 1=RINGTONE, 2=IN_CALL, 3=IN_COMMUNICATION)")
 
-        // STEP 1: Har relevant stream explicitly max karo (before/after log karo)
-        ALL_CONTROLLABLE_STREAMS.forEach { stream ->
+        val finalMusic = setMusicVolumeReliably(audio, maxMusic, uiFlag)
+        AudioPlayerManager.setGlobalVolume(1.0f)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
-                val before = audio.getStreamVolume(stream)
-                // Unmute karo agar muted hai (API 23+)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    if (audio.isStreamMute(stream)) {
-                        audio.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, 0)
-                    }
+                audio.setStreamVolume(AudioManager.STREAM_ACCESSIBILITY, audio.getStreamMaxVolume(AudioManager.STREAM_ACCESSIBILITY), 0)
+            } catch (_: Exception) {}
+        }
+        ALL_CONTROLLABLE_STREAMS.filter { it != AudioManager.STREAM_MUSIC }.forEach { stream ->
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && audio.isStreamMute(stream)) {
+                    audio.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, 0)
                 }
-                val max = audio.getStreamMaxVolume(stream)
-                audio.setStreamVolume(stream, max, if (stream == AudioManager.STREAM_MUSIC) uiFlag else 0)
-                val after = audio.getStreamVolume(stream)
-                Log.d(TAG, "Stream $stream: $before -> $after (max=$max)")
-                anySuccess = true
-            } catch (se: SecurityException) {
-                Log.w(TAG, "SecurityException stream $stream: ${se.message}")
-            } catch (e: Exception) {
-                Log.w(TAG, "setMaxVolume stream $stream failed: ${e.message}")
-            }
+                audio.setStreamVolume(stream, audio.getStreamMaxVolume(stream), 0)
+            } catch (_: Exception) {}
         }
 
-        // STEP 2: adjustVolume(RAISE) bhi karo — ye active stream ko OS level pe raise karta hai
-        // Gemini Live ka AudioTrack gain is se influence hota hai jab setStreamVolume miss kare
-        try {
-            repeat(20) { // 20 steps = kisi bhi max tak pahunch jaayega
-                audio.adjustVolume(AudioManager.ADJUST_RAISE, 0)
-            }
-            Log.d(TAG, "adjustVolume RAISE x20 done")
-        } catch (e: Exception) {
-            Log.w(TAG, "adjustVolume raise failed: ${e.message}")
+        val finalPercent = if (maxMusic > 0) (finalMusic * 100 / maxMusic) else 0
+        Log.d(TAG, "Final media volume percent: $finalPercent% ($finalMusic/$maxMusic), assistant=100%")
+        return if (finalMusic >= maxMusic - 1) {
+            "Full volume kar diya Boss! Abhi 100 percent pe hai."
+        } else {
+            "Voice announcement 100 percent kar diya Boss! (Phone ke system ne media volume $finalPercent percent par lock rakha hai.)"
         }
-
-        val finalPercent = getActiveStreamPercent(context)
-        Log.d(TAG, "Final active stream percent: $finalPercent%")
-        return if (anySuccess) "Full volume kar diya Boss! Abhi $finalPercent percent pe hai."
-        else "Boss, volume max nahi ho saka — system ne block kiya."
     }
 
     // ════════════════════════════════════════════════════════════════
@@ -204,50 +222,33 @@ object VolumeManager {
 
         Log.d(TAG, "setVolume($percent%) called | audio.mode=${audio.mode}")
 
-        // STEP 1: Sabhi streams pe target percent set karo
-        ALL_CONTROLLABLE_STREAMS.forEach { stream ->
+        val clampedPct = percent.coerceIn(0, 100)
+        val maxMusic = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val targetMusic = (clampedPct * maxMusic / 100).coerceIn(0, maxMusic)
+        val finalMusic = setMusicVolumeReliably(audio, targetMusic, uiFlag)
+        // Always update in-app assistant/announcement gain immediately (works on EVERY phone even if OS locks STREAM_MUSIC)
+        AudioPlayerManager.setGlobalVolume(clampedPct / 100f)
+
+        // Also align STREAM_ACCESSIBILITY (API 26+) and STREAM_VOICE_CALL (never touch ringtone or notification)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
-                val max = audio.getStreamMaxVolume(stream)
-                val target = (percent.coerceIn(0, 100) * max / 100)
-                val before = audio.getStreamVolume(stream)
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && target > 0) {
-                    if (audio.isStreamMute(stream)) {
-                        audio.adjustStreamVolume(stream, AudioManager.ADJUST_UNMUTE, 0)
-                    }
-                }
-
-                audio.setStreamVolume(stream, target, if (stream == AudioManager.STREAM_MUSIC) uiFlag else 0)
-                val after = audio.getStreamVolume(stream)
-                Log.d(TAG, "Stream $stream: $before -> $after (target=$target/$max)")
-                anySuccess = true
-            } catch (se: SecurityException) {
-                Log.w(TAG, "SecurityException stream $stream: ${se.message}")
-            } catch (e: Exception) {
-                Log.w(TAG, "setVolume stream $stream failed: ${e.message}")
-            }
+                val maxA11y = audio.getStreamMaxVolume(AudioManager.STREAM_ACCESSIBILITY)
+                audio.setStreamVolume(AudioManager.STREAM_ACCESSIBILITY, (clampedPct * maxA11y / 100).coerceIn(0, maxA11y), 0)
+            } catch (_: Exception) {}
         }
+        try {
+            val maxCall = audio.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL)
+            val targetCall = (clampedPct * maxCall / 100).coerceIn(0, maxCall)
+            audio.setStreamVolume(AudioManager.STREAM_VOICE_CALL, targetCall, 0)
+        } catch (_: Exception) {}
 
-        // STEP 2: adjustVolume se active stream ko bhi nudge karo
-        // Current volume se target tak steps calculate karo
-        val activeStream = getActiveStream(context)
-        val curPercent = getCurrentPercent(context, activeStream)
-        val diff = percent - curPercent
-        if (diff != 0) {
-            val direction = if (diff > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
-            val steps = Math.abs(diff) / 7 + 1 // approximate steps
-            try {
-                repeat(steps) { audio.adjustVolume(direction, 0) }
-                Log.d(TAG, "adjustVolume $direction x$steps done (diff=$diff%)")
-            } catch (e: Exception) {
-                Log.w(TAG, "adjustVolume failed: ${e.message}")
-            }
+        val finalPercent = if (maxMusic > 0) (finalMusic * 100 / maxMusic) else 0
+        Log.d(TAG, "Final media=$finalPercent% ($finalMusic/$maxMusic), assistant=$clampedPct%")
+        return if (Math.abs(finalPercent - clampedPct) <= 15) {
+            "Volume $finalPercent percent kar diya Boss!"
+        } else {
+            "Voice announcement volume $clampedPct percent kar diya Boss! (System ne media volume $finalPercent percent par lock rakha hai.)"
         }
-
-        val finalPercent = getActiveStreamPercent(context)
-        Log.d(TAG, "Final active stream percent: $finalPercent%")
-        return if (anySuccess) "Volume $percent percent kar diya Boss! Abhi $finalPercent pe hai."
-        else "Boss, volume set nahi ho saka — system ne block kiya."
     }
 
     // ════════════════════════════════════════════════════════════════

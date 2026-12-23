@@ -110,13 +110,13 @@ class AudioRecorderManager {
         maxGain: Float,
         targetRms: Float = 2400.0f
     ): ByteArray {
-        val desiredGain = if (rms in 35.0f..targetRms) {
+        val desiredGain = if (rms in 18.0f..targetRms) {
             (targetRms / rms).coerceIn(1.0f, maxGain)
         } else {
             1.0f
         }
-        // Smooth gain transitions to avoid sudden clicks
-        smoothedFarFieldGain = (smoothedFarFieldGain * 0.65f) + (desiredGain * 0.35f)
+        // Responsive smoothing so the first syllable of a soft/far-field "Max" boosts cleanly
+        smoothedFarFieldGain = (smoothedFarFieldGain * 0.50f) + (desiredGain * 0.50f)
         if (smoothedFarFieldGain <= 1.08f) return src
 
         val out = ByteArray(bytesRead)
@@ -281,8 +281,8 @@ class AudioRecorderManager {
                             }
 
                             if (!isMuted) {
-                                // Far-field 8x AGC boost so wake word spoken from 4-5m away is crystal clear to Vosk
-                                val boostedForVosk = applyFarFieldGain(buffer, bytesRead, rms, maxGain = 8.0f)
+                                // Far-field 10x AGC boost so whisper / distant "Max" (across the room) is crystal clear to Vosk
+                                val boostedForVosk = applyFarFieldGain(buffer, bytesRead, rms, maxGain = 10.0f, targetRms = 2800.0f)
                                 onVoskAudioChunkAvailable?.invoke(boostedForVosk, bytesRead)
                             }
                         } else {

@@ -56,6 +56,7 @@ fun LoginScreen(
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var infoMsg by remember { mutableStateOf<String?>(null) }
     var pendingConflictIdToken by remember { mutableStateOf<String?>(null) }
+    var pendingConflictPhotoUrl by remember { mutableStateOf("") }
     var conflictEmail by remember { mutableStateOf("") }
     var conflictDeviceModel by remember { mutableStateOf("") }
 
@@ -95,7 +96,9 @@ fun LoginScreen(
         if (result.resultCode == Activity.RESULT_OK || dataIntent != null) {
             val task = GoogleSignIn.getSignedInAccountFromIntent(dataIntent)
             try {
-                val idToken = task.getResult(ApiException::class.java)?.idToken
+                val account = task.getResult(ApiException::class.java)
+                val idToken = account?.idToken
+                val googlePhotoUrl = account?.photoUrl?.toString().orEmpty()
                 if (!idToken.isNullOrBlank()) {
                     isLoading = true
                     errorMsg = null
@@ -104,9 +107,13 @@ fun LoginScreen(
                         val res = AuthManager.signInWithGoogleIdToken(context, idToken)
                         isLoading = false
                         if (res.success) {
+                            if (googlePhotoUrl.isNotBlank()) {
+                                prefs.userPhotoUrl = googlePhotoUrl
+                            }
                             onLoginSuccess()
                         } else if (res.activeOnOtherDevice) {
                             pendingConflictIdToken = idToken
+                            pendingConflictPhotoUrl = googlePhotoUrl
                             conflictEmail = res.email
                             conflictDeviceModel = res.activeDeviceModel
                         } else {
@@ -174,7 +181,7 @@ fun LoginScreen(
                 .fillMaxSize()
                 .statusBarsPadding(),
             verticalArrangement = Arrangement.SpaceBetween
-        ) {
+        ) {1
             // ── TOP OPEN EDITORIAL HERO ──────────────────────────────
             Column(
                 modifier = Modifier
@@ -337,6 +344,10 @@ fun LoginScreen(
                                 isLoading = false
                                 pendingConflictIdToken = null
                                 if (res.success) {
+                                    if (pendingConflictPhotoUrl.isNotBlank()) {
+                                        prefs.userPhotoUrl = pendingConflictPhotoUrl
+                                    }
+                                    pendingConflictPhotoUrl = ""
                                     onLoginSuccess()
                                 } else {
                                     errorMsg = res.errorMessage ?: "Unable to switch device. Please tap Continue with Google again."

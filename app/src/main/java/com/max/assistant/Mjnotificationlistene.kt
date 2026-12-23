@@ -1,4 +1,4 @@
-﻿package com.max.assistant
+package com.max.assistant
 
 import android.app.KeyguardManager
 import android.app.Notification
@@ -222,7 +222,7 @@ class MJNotificationListener : NotificationListenerService() {
             val timestamp: Long
         )
 
-        private val recentNotifications = mutableMapOf<String, NotificationRecord>()
+        private val recentNotifications = ConcurrentHashMap<String, NotificationRecord>()
         private const val DEDUP_WINDOW_MS = 25_000L
 
         private val whatsAppAutoReplyTimes = ConcurrentHashMap<String, Long>()
@@ -273,12 +273,11 @@ class MJNotificationListener : NotificationListenerService() {
                     text.contains("छूटी", ignoreCase = true)
 
             if (!isMissed) {
-                val hasCallAction = actions?.any { action ->
+                val hasIncomingAction = actions?.any { action ->
                     val at = action.title?.toString()?.lowercase() ?: ""
-                    at.contains("decline") || at.contains("reject") || at.contains("dismiss") ||
-                    at.contains("cancel") || at.contains("answer") || at.contains("accept") ||
-                    at.contains("receive") || at.contains("join") || at.contains("उत्तर") ||
-                    at.contains("काटें") || at.contains("अस्वीकार")
+                    at.contains("answer") || at.contains("accept") || at.contains("receive") ||
+                    at.contains("decline") || at.contains("reject") || at.contains("उत्तर") ||
+                    at.contains("अस्वीकार") || at.contains("उठा")
                 } ?: false
 
                 val combinedContent = "$title $text $subText $convTitle $bigTitle $bigText".lowercase()
@@ -293,7 +292,24 @@ class MJNotificationListener : NotificationListenerService() {
                         combinedContent.contains("वीडियो") ||
                         combinedContent.contains("कॉल")
 
-                if (isCallCategory || isCallChannel || hasCallAction || isCallText) {
+                if (isCallCategory || isCallChannel || hasIncomingAction || isCallText) {
+                    // Ignore outgoing/ongoing WhatsApp calls (e.g., when user placed the call themselves)
+                    val isOutgoingOrOngoing = combinedContent.contains("ongoing") ||
+                            combinedContent.contains("calling") ||
+                            combinedContent.contains("dialing") ||
+                            combinedContent.contains("connecting") ||
+                            combinedContent.contains("reconnecting") ||
+                            combinedContent.contains("on hold") ||
+                            combinedContent.contains("कॉल हो रही") ||
+                            combinedContent.contains("चालू कॉल")
+                    val isIncomingText = combinedContent.contains("incoming") ||
+                            combinedContent.contains("इनकमिंग") ||
+                            combinedContent.contains("का कॉल")
+
+                    if (isOutgoingOrOngoing || (!hasIncomingAction && !isIncomingText)) {
+                        Log.d(TAG, "📵 Ignoring outgoing/ongoing WhatsApp call notification: title='$title' text='$text'")
+                        return
+                    }
                     val isVideo = combinedContent.contains("video") ||
                             combinedContent.contains("vc") ||
                             combinedContent.contains("वीडियो") ||
@@ -453,7 +469,14 @@ class MJNotificationListener : NotificationListenerService() {
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
         instance = null
-        Log.d(TAG, "❌ Notification Listener disconnected")
+        Log.w(TAG, "❌ Notification Listener disconnected — requesting auto-rebind")
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+            try {
+                requestRebind(android.content.ComponentName(this, MJNotificationListener::class.java))
+            } catch (e: Exception) {
+                Log.e(TAG, "requestRebind failed: ${e.message}")
+            }
+        }
     }
 
     private fun extractWhatsAppCallerName(title: String, text: String, convTitle: String, bigTitle: String): String {
@@ -540,12 +563,12 @@ class MJNotificationListener : NotificationListenerService() {
                 return
             }
 
-            val callName = prefs.callName
+            val userName = prefs.fullName.trim().ifBlank { prefs.callName }
             val customMsg = prefs.whatsAppAwayCustomMessage.trim()
             val replyMessage = if (customMsg.isNotBlank()) {
                 customMsg
             } else {
-                "$callName abhi phone nahi use kar rahe hain, main yeh message unko bata dunga."
+                "Hi, I'm Max. $userName isn't using their phone right now, so I'll make sure to pass your message along as soon as they're back."
             }
 
             // Acquire short partial wake lock so reply succeeds reliably even when screen is off

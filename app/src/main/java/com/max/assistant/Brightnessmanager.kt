@@ -1,4 +1,4 @@
-﻿package com.max.assistant
+package com.max.assistant
 
 import android.content.Context
 import android.content.Intent
@@ -30,22 +30,44 @@ object BrightnessManager {
     fun setBrightness(context: Context, percent: Int): String {
         if (!hasPermission(context)) return permissionMessage(context)
 
-        // Pehle manual mode karo
+        // Force MANUAL mode first so system never stays on Auto brightness
+        val resolver = context.contentResolver
         Settings.System.putInt(
-            context.contentResolver,
+            resolver,
             Settings.System.SCREEN_BRIGHTNESS_MODE,
             Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
         )
 
-        // 0–255 range mein convert karo
-        val value = (percent.coerceIn(1, 100) * 255 / 100)
+        // Official Android 0–255 brightness key only (avoids vendor reset bugs from hidden keys)
+        val clampedPercent = percent.coerceIn(1, 100)
+        val value = (clampedPercent * 255 / 100).coerceIn(1, 255)
         Settings.System.putInt(
-            context.contentResolver,
+            resolver,
             Settings.System.SCREEN_BRIGHTNESS,
             value
         )
-        Log.d(TAG, "💡 Brightness set to $percent% → $value")
-        return "Brightness $percent percent kar diya Boss!"
+
+        // Notify official system observers so brightness bar updates
+        try {
+            resolver.notifyChange(Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS_MODE), null)
+            resolver.notifyChange(Settings.System.getUriFor(Settings.System.SCREEN_BRIGHTNESS), null)
+        } catch (_: Exception) {}
+
+        // Ensure current Activity window isn't holding a stale local screenBrightness override
+        try {
+            MainActivity.activeInstance?.let { act ->
+                act.runOnUiThread {
+                    val lp = act.window.attributes
+                    if (lp.screenBrightness != android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) {
+                        lp.screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                        act.window.attributes = lp
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+
+        Log.d(TAG, "💡 Brightness set to $clampedPercent% → $value (MANUAL mode)")
+        return "Brightness $clampedPercent percent kar diya Boss!"
     }
 
     // ── UP (step = 15%) ────────────────────────────────────────────────

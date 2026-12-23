@@ -363,7 +363,14 @@ object OnboardingSyncManager {
             snapshot.optString("weatherCity", "").takeIf { it.isNotBlank() }?.let { prefs.weatherCity = it }
             snapshot.optString("accessKey", "").takeIf { it.isNotBlank() }?.let { prefs.accessKey = it }
 
-            val rawCallName = snapshot.optString("callName", "")
+            val snapshotCallName = snapshot.optString("callName", "").trim()
+            val onboardingCallName = onbObj?.optString("callName", "")?.trim().orEmpty()
+            val rawCallName = when {
+                snapshotCallName.isNotBlank() && !snapshotCallName.equals("Boss", ignoreCase = true) -> snapshotCallName
+                onboardingCallName.isNotBlank() && !onboardingCallName.equals("Boss", ignoreCase = true) -> onboardingCallName
+                snapshotCallName.isNotBlank() -> snapshotCallName
+                else -> onboardingCallName
+            }
             if (rawCallName.isNotBlank() || !prefs.hasActiveSubscription()) {
                 prefs.userName = resolveEffectiveCallName(appCtx, rawCallName)
             }

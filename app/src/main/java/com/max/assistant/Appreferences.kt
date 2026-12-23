@@ -682,7 +682,7 @@ class AppPreferences(context: Context) {
             .remove("account_name")
             .remove("auth_user_email")
             .remove("user_phone")
-            .remove("user_photo_path")
+            .remove("profile_user_photo_path")
             .remove("auth_provider")
             .remove("auth_user_photo_url")
             .remove("onboarding_owner_uid")

@@ -1,4 +1,4 @@
-﻿package com.max.assistant
+package com.max.assistant
 
 import android.content.Context
 import android.os.Bundle
@@ -37,6 +37,13 @@ object AutoTyper {
         val service = MJAccessibilityService.instance
         if (service == null) {
             Log.e(TAG, "❌ Accessibility service not available")
+            runCatching {
+                context.startActivity(
+                    android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+            }
             onResult(false, "Accessibility service nahi chal rahi Boss!")
             return
         }
@@ -193,9 +200,17 @@ object AutoTyper {
         taskId: String
     ): Boolean = withContext(Dispatchers.Main) {
         try {
-            // Get existing text
-            var currentText = node.text?.toString() ?: ""
-            Log.d(TAG, "📝 Starting text: '$currentText'")
+            // Get existing text, ignoring placeholder/hint text (e.g. WhatsApp empty box reports "Message")
+            val rawExisting = node.text?.toString()?.trim() ?: ""
+            val hintMatches = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+                (node.isShowingHintText ||
+                    (!node.hintText.isNullOrBlank() && rawExisting.equals(node.hintText.toString().trim(), ignoreCase = true)))
+            val commonPlaceholder = rawExisting.lowercase() in setOf(
+                "message", "type a message", "send a message", "write a message",
+                "search", "ask anything", "reply", "add a comment", "message..."
+            )
+            var currentText = if (hintMatches || commonPlaceholder) "" else (node.text?.toString() ?: "")
+            Log.d(TAG, "📝 Starting text: '$currentText' (raw='$rawExisting', isHint=${hintMatches || commonPlaceholder})")
 
             // Type each character
             for (char in text) {

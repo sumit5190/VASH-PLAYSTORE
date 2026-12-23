@@ -435,25 +435,31 @@ object HybridMatcher {
         if (lower.contains("second last") || lower.contains("2nd last")) {
             return if (candidateCount >= 2) candidateCount - 2 else null
         }
-        if (Regex("\\b(last|aakhri|akhri|antim|end)\\b").containsMatchIn(lower) &&
-            !lower.contains("last 4") && !lower.contains("last four")
+        if (Regex("\\b(last|aakhri|akhri|antim|end)\\b").containsMatchIn(lower) ||
+            lower.contains("आखिरी") || lower.contains("अंतिम") || lower.contains("लास्ट")
         ) {
-            return candidateCount - 1
+            if (!lower.contains("last 4") && !lower.contains("last four")) {
+                return candidateCount - 1
+            }
         }
 
-        val explicitNum = Regex("(?:number|no\\.?|option|#)\\s*(\\d{1,2})").find(lower)?.groupValues?.get(1)?.toIntOrNull()
+        val explicitNum = Regex("(?:number|no\\.?|option|#|नंबर)\\s*(\\d{1,2})").find(lower)?.groupValues?.get(1)?.toIntOrNull()
         if (explicitNum != null && explicitNum in 1..candidateCount) {
             return explicitNum - 1
         }
-        if (lower.matches(Regex("^\\d{1,2}$"))) {
-            val idx = lower.toInt()
-            if (idx in 1..candidateCount) return idx - 1
+        val numWala = Regex("\\b(\\d{1,2})(?:st|nd|rd|th)?\\s*(?:wala|wale|waala|waale|wali|number|no\\.?|नंबर|वाला|वाले|वाली|को)\\b").find(lower)?.groupValues?.get(1)?.toIntOrNull()
+        if (numWala != null && numWala in 1..candidateCount) {
+            return numWala - 1
+        }
+        val bareOrSuffixNum = Regex("^\\s*(\\d{1,2})(?:st|nd|rd|th)?(?:\\s*(?:ko|pe|wala|wale|waala|waale|wali))?\\s*$").find(lower)?.groupValues?.get(1)?.toIntOrNull()
+        if (bareOrSuffixNum != null && bareOrSuffixNum in 1..candidateCount) {
+            return bareOrSuffixNum - 1
         }
 
         val ordinalMap: List<Pair<Regex, Int>> = listOf(
-            Regex("\\b(first|1st|pehla|pahla|pehle|pahle|ek number|one)\\b") to 0,
-            Regex("\\b(second|2nd|dusra|doosra|dusre|doosre|do number|two)\\b") to 1,
-            Regex("\\b(third|3rd|teesra|tisra|teesre|tisre|teen number|three)\\b") to 2,
+            Regex("\\b(first|1st|pehla|pahla|pehle|pahle|pehli|ek number|ek wala|ek wale|one)\\b") to 0,
+            Regex("\\b(second|2nd|dusra|doosra|dusre|doosre|dusri|do number|do wala|do wale|two)\\b") to 1,
+            Regex("\\b(third|3rd|teesra|tisra|teesre|tisre|teesri|teen number|teen wala|teen wale|three)\\b") to 2,
             Regex("\\b(fourth|4th|chautha|chauthe|char number|chaar number|four)\\b") to 3,
             Regex("\\b(fifth|5th|panchwa|paanchwa|panchve|paanch number|five)\\b") to 4,
             Regex("\\b(sixth|6th|chhatha|chhatwa|chhe number|six)\\b") to 5,
@@ -464,6 +470,18 @@ object HybridMatcher {
         )
         for ((regex, idx) in ordinalMap) {
             if (regex.containsMatchIn(lower) && idx < candidateCount) {
+                return idx
+            }
+        }
+        val devanagariOrdinals = listOf(
+            listOf("पहला", "पहले", "पहली", "एक नंबर", "एक वाला", "एक वाले") to 0,
+            listOf("दूसरा", "दूसरे", "दूसरी", "दो नंबर", "दो वाला", "दो वाले") to 1,
+            listOf("तीसरा", "तीसरे", "तीसरी", "तीन नंबर", "तीन वाला", "तीन वाले") to 2,
+            listOf("चौथा", "चौथे", "चार नंबर", "चार वाला", "चार वाले") to 3,
+            listOf("पांचवा", "पाँचवा", "पांचवें", "पांच नंबर") to 4
+        )
+        for ((words, idx) in devanagariOrdinals) {
+            if (idx < candidateCount && words.any { lower.contains(it) }) {
                 return idx
             }
         }
@@ -494,6 +512,15 @@ object HybridMatcher {
         }
 
         val queryToScore = cleanPhrase.ifBlank { utterance.trim() }
+
+        // 0. Exact full display-name match (e.g. user chose "Ankit" over "Ankit Office" / "Ankit Jio")
+        val normQuery = queryToScore.lowercase().replace(Regex("[^a-z0-9\\s]"), " ").replace(Regex("\\s+"), " ").trim()
+        val normCand = candidate.rawDisplayName.lowercase().replace(Regex("[^a-z0-9\\s]"), " ").replace(Regex("\\s+"), " ").trim()
+        if (normQuery.isNotEmpty() && normQuery == normCand) {
+            reasons.add("exact_display_name")
+            return 1.0 to reasons
+        }
+
         val (baseScore, baseReasons) = scoreForDiscovery(queryToScore, candidate.rawDisplayName)
         reasons.addAll(baseReasons)
 

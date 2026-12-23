@@ -1,4 +1,4 @@
-﻿package com.max.assistant
+package com.max.assistant
 
 import android.Manifest
 import android.content.Context
@@ -262,9 +262,18 @@ object CameraManager {
     // ═══════════════════════════════════════════════════════════════════════
 
     /**
-     * Open camera only (for manual use)
+     * Open camera in preview-only mode (NO auto-capture, NO auto-close).
+     * Works for both BACK and FRONT camera.
      */
-    fun openCamera(context: Context) {
-        takePhoto(context, CAMERA_FACING_BACK) { _, _ -> }
+    fun openCamera(context: Context, facing: Int = CAMERA_FACING_BACK) {
+        if (!hasPermissions(context)) return
+        val intent = Intent(context, NovaCameraActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            putExtra(NovaCameraActivity.EXTRA_MODE, "preview")
+            putExtra(NovaCameraActivity.EXTRA_FACING, if (facing == CAMERA_FACING_FRONT) "front" else "back")
+            putExtra(NovaCameraActivity.EXTRA_COUNTDOWN, 0)
+            putExtra("EXTRA_TASK_ID", TaskCancellationManager.activeTaskId)
+        }
+        context.startActivity(intent)
     }
 }

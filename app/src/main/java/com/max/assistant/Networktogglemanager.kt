@@ -1,4 +1,4 @@
-﻿package com.max.assistant
+package com.max.assistant
 
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
@@ -31,61 +31,72 @@ object NetworkToggleManager {
     // ══════════════════════════════════════════════════════════════════════════
 
     fun toggleWifi(context: Context, desiredState: Boolean? = null, onResult: ((Boolean) -> Unit)? = null) {
-        Log.d(TAG, "🔄 Toggle WiFi (desired=$desiredState)")
-        toggleViaQuickSettingsThenFallback(
-            context = context,
-            qsKeywords = listOf("wi-fi", "wifi", "wlan", "internet"),
-            desiredState = desiredState,
-            onResult = onResult
-        ) {
-            openSettingAndToggle(
-                context = context,
-                settingsAction = Settings.ACTION_WIFI_SETTINGS,
-                toggleKeywords = listOf("wi-fi", "wifi", "वाई-फाई", "wlan"),
-                onResult = onResult
-            )
+        Log.d(TAG, "🔄 Toggle WiFi (desired=$desiredState) — universal Settings page strategy")
+        // On Android < 10, direct WifiManager toggle works silently with zero UI
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            try {
+                val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
+                if (wm != null) {
+                    val target = desiredState ?: !wm.isWifiEnabled
+                    @Suppress("DEPRECATION")
+                    val ok = wm.setWifiEnabled(target)
+                    if (ok) {
+                        onResult?.invoke(true)
+                        return
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Direct WifiManager toggle failed: ${e.message}")
+            }
         }
+        // Universal Android 10–16 strategy: go straight to Wi-Fi Settings (no Quick Settings shade)
+        openSettingAndToggle(
+            context = context,
+            settingsAction = Settings.ACTION_WIFI_SETTINGS,
+            toggleKeywords = listOf("wi-fi", "wifi", "wlan", "use wi-fi", "वाई-फाई"),
+            onResult = onResult
+        )
     }
 
     fun toggleMobileData(context: Context, desiredState: Boolean? = null, onResult: ((Boolean) -> Unit)? = null) {
-        Log.d(TAG, "🔄 Toggle Mobile Data (desired=$desiredState)")
-        toggleViaQuickSettingsThenFallback(
-            context = context,
-            qsKeywords = listOf("mobile data", "cellular data", "data", "internet", "5g", "4g"),
-            desiredState = desiredState,
-            onResult = onResult
-        ) {
-            openMobileDataAndToggle(context, onResult)
-        }
+        Log.d(TAG, "🔄 Toggle Mobile Data (desired=$desiredState) — universal Settings page strategy")
+        // Go straight to Mobile Data Settings (works across Samsung, Vivo, Xiaomi, Oppo, Realme, OnePlus, Pixel)
+        openMobileDataAndToggle(context, onResult)
     }
 
     fun toggleBluetooth(context: Context, desiredState: Boolean? = null, onResult: ((Boolean) -> Unit)? = null) {
-        Log.d(TAG, "🔄 Toggle Bluetooth (desired=$desiredState)")
-        toggleViaQuickSettingsThenFallback(
-            context = context,
-            qsKeywords = listOf("bluetooth", "ब्लूटूथ"),
-            desiredState = desiredState,
-            onResult = onResult
-        ) {
-            openSettingAndToggle(
-                context = context,
-                settingsAction = Settings.ACTION_BLUETOOTH_SETTINGS,
-                toggleKeywords = listOf("bluetooth", "ब्लूटूथ", "bt"),
-                onResult = onResult
-            )
+        Log.d(TAG, "🔄 Toggle Bluetooth (desired=$desiredState) — universal Settings page strategy")
+        // On Android < 13, direct BluetoothAdapter toggle works when permission is granted
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            try {
+                val bm = context.getSystemService(Context.BLUETOOTH_SERVICE) as? android.bluetooth.BluetoothManager
+                val adapter = bm?.adapter
+                if (adapter != null) {
+                    val target = desiredState ?: !adapter.isEnabled
+                    @Suppress("MissingPermission")
+                    val ok = if (target) adapter.enable() else adapter.disable()
+                    if (ok) {
+                        onResult?.invoke(true)
+                        return
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Direct BluetoothAdapter toggle failed: ${e.message}")
+            }
         }
+        // Universal Android 13–16 strategy: go straight to Bluetooth Settings (no Quick Settings shade)
+        openSettingAndToggle(
+            context = context,
+            settingsAction = Settings.ACTION_BLUETOOTH_SETTINGS,
+            toggleKeywords = listOf("bluetooth", "use bluetooth", "ब्लूटूथ", "bt"),
+            onResult = onResult
+        )
     }
 
     fun toggleHotspot(context: Context, desiredState: Boolean? = null, onResult: ((Boolean) -> Unit)? = null) {
-        Log.d(TAG, "🔄 Toggle Hotspot (desired=$desiredState)")
-        toggleViaQuickSettingsThenFallback(
-            context = context,
-            qsKeywords = listOf("hotspot", "portable hotspot", "personal hotspot", "mobile hotspot", "हॉटस्पॉट"),
-            desiredState = desiredState,
-            onResult = onResult
-        ) {
-            openHotspotAndToggle(context, onResult)
-        }
+        Log.d(TAG, "🔄 Toggle Hotspot (desired=$desiredState) — universal Settings page strategy")
+        // Same universal Settings page strategy as Wi-Fi / Mobile Data / Bluetooth
+        openHotspotAndToggle(context, onResult)
     }
 
     fun toggleAirplaneMode(context: Context, desiredState: Boolean? = null, onResult: ((Boolean) -> Unit)? = null) {
@@ -276,11 +287,9 @@ object NetworkToggleManager {
         }
 
         val keywords = listOf(
-            "mobile data", "data", "cellular", "डेटा",
-            "internet", "4g", "5g", "lte", "3g",
-            "use mobile data", "मोबाइल डेटा",
-            "enable data", "data connection",
-            "cellular data", "packet data"
+            "mobile data", "use mobile data", "cellular data", "मोबाइल डेटा",
+            "data connection", "packet data", "enable data", "mobile network",
+            "data", "cellular", "डेटा"
         )
 
         findToggleAfterOpen(service, keywords, onResult)
@@ -289,17 +298,14 @@ object NetworkToggleManager {
     private fun buildMobileDataIntents(): List<Intent> {
         val intents = mutableListOf<Intent>()
 
-        // 1. Standard Mobile Data / Roaming Settings
-        intents.add(Intent(Settings.ACTION_DATA_ROAMING_SETTINGS).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        })
+        // 1. Android 10+ OFFICIAL universal Internet Panel (shows real Mobile Data toggle on Vivo/iQOO, Pixel, Oppo, OnePlus, Xiaomi, Moto, Samsung)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            intents.add(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+        }
 
-        // 2. Standard Network Operator Settings
-        intents.add(Intent(Settings.ACTION_NETWORK_OPERATOR_SETTINGS).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        })
-
-        // 3. Samsung OneUI specific activity fallback
+        // 2. Data Usage Summary (often has the main Mobile Data toggle on older/OEM builds)
         intents.add(Intent().apply {
             setClassName(
                 "com.android.settings",
@@ -308,20 +314,16 @@ object NetworkToggleManager {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         })
 
-        // 4. Xiaomi MIUI fallback
-        intents.add(Intent("android.settings.DATA_ROAMING_SETTINGS").apply {
+        // 3. Generic Wireless / Network & Internet Settings
+        intents.add(Intent(Settings.ACTION_WIRELESS_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         })
 
-        // 5. Android 10+ Internet Panel (last resort fallback)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            intents.add(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            })
-        }
-
-        // 6. Generic Wireless Settings
-        intents.add(Intent(Settings.ACTION_WIRELESS_SETTINGS).apply {
+        // 4. Last-resort fallbacks
+        intents.add(Intent(Settings.ACTION_DATA_ROAMING_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        })
+        intents.add(Intent(Settings.ACTION_NETWORK_OPERATOR_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         })
 
@@ -489,8 +491,8 @@ object NetworkToggleManager {
                     delay(400) // Faster polling
                 }
 
-                // Go home
-                delay(300)
+                // Give Android/OEM Settings time to actually apply the toggle before returning home
+                delay(700)
                 service.performGlobalAction(
                     AccessibilityService.GLOBAL_ACTION_HOME
                 )
@@ -579,11 +581,18 @@ object NetworkToggleManager {
         keywords: List<String>
     ): AccessibilityNodeInfo? {
 
+        val excludedSubSettings = listOf(
+            "roaming", "saver", "limit", "warning", "usage", "during calls",
+            "volte", "vowifi", "wi-fi calling", "wifi calling", "smart ", "backup", "background",
+            "turn on automatically", "notify for public", "auto-switch", "hotspot password"
+        )
         if (isSwitchNode(node) && node.isEnabled) {
             val desc = node.contentDescription?.toString()?.lowercase() ?: ""
             val text = node.text?.toString()?.lowercase() ?: ""
+            val combined = "$desc $text"
 
-            if (keywords.any { desc.contains(it) || text.contains(it) }) {
+            val isExcluded = excludedSubSettings.any { combined.contains(it) }
+            if (!isExcluded && keywords.any { combined.contains(it) }) {
                 return node
             }
         }
@@ -780,15 +789,16 @@ object NetworkToggleManager {
         val desc = node.contentDescription?.toString()?.lowercase() ?: ""
         val text = node.text?.toString()?.lowercase() ?: ""
 
-        return className.contains("Switch", ignoreCase = true) ||
+        // Match only REAL toggle/switch widgets — NEVER match plain TextViews containing "on"/"off" (like "connection"/"information")
+        return node.isCheckable ||
+                className.contains("Switch", ignoreCase = true) ||
                 className.contains("Toggle", ignoreCase = true) ||
                 className.contains("CheckBox", ignoreCase = true) ||
                 className.contains("CompoundButton", ignoreCase = true) ||
                 className.contains("Checkable", ignoreCase = true) ||
-                resourceId.contains("switch") || resourceId.contains("toggle") ||
-                desc.contains("switch") || desc.contains("toggle") ||
-                desc.contains("on") || desc.contains("off") ||
-                text.contains("on") || text.contains("off")
+                resourceId.contains("switch_widget", ignoreCase = true) ||
+                resourceId.contains("switch_bar", ignoreCase = true) ||
+                resourceId.contains("toggle", ignoreCase = true)
     }
 
     private fun clickNode(node: AccessibilityNodeInfo): Boolean {

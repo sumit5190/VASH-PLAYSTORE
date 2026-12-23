@@ -764,8 +764,15 @@ fun AppRoot(
                 }
             }
 
-            AppScreen.CHOOSE_PLAN -> ChoosePlanScreen {
-                screen = if (isOnboardingComplete(context)) AppScreen.MAIN else AppScreen.ONBOARDING
+            AppScreen.CHOOSE_PLAN -> {
+                BackHandler {
+                    onStopServiceOnLogout()
+                    AuthManager.signOut(context)
+                    screen = AppScreen.LOGIN
+                }
+                ChoosePlanScreen {
+                    screen = if (isOnboardingComplete(context)) AppScreen.MAIN else AppScreen.ONBOARDING
+                }
             }
 
             AppScreen.ONBOARDING -> OnboardingScreen {
@@ -1501,13 +1508,26 @@ fun BottomNav(
         label = "mic_glow"
     )
 
-    // Single coordinated animation loop for locked 60 FPS
+    // Seamless 2π infinite phase (all wave harmonics use exact integer multiples so loop never jumps/resets)
     val inf = rememberInfiniteTransition(label = "liquid_wave_single")
     val masterPhase by inf.animateFloat(
         initialValue = 0f,
         targetValue = (2f * Math.PI).toFloat(),
-        animationSpec = infiniteRepeatable(tween(8000, easing = LinearEasing)),
+        animationSpec = infiniteRepeatable(
+            animation = tween(7200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
         label = "master"
+    )
+    // Gentle secondary phase for active mic energy without breaking 2π phase continuity
+    val activeShimmer by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * Math.PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(3600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "active_shimmer"
     )
 
     // Reused Path instances (zero per-frame GC allocation)
@@ -1553,14 +1573,14 @@ fun BottomNav(
                 val baseTop = 25.dp.toPx()
                 val centerRise = 20.dp.toPx()
                 val activeNormX = (travellingSlot + 0.5f) / 5f
-                val waveAmp = (2.4f + 2.0f * activeGlow).dp.toPx()
-                val waveT = masterPhase * (1f + activeGlow * 0.6f)
+                val waveAmp = (2.6f + 1.8f * activeGlow).dp.toPx()
+                val twoPi = (2.0 * Math.PI).toFloat()
 
                 fillPath.reset()
                 edgePath.reset()
                 backWavePath.reset()
 
-                val steps = 28
+                val steps = 48
                 var prevX = 0f
                 var prevY = 0f
                 var prevBackY = 0f
@@ -1571,9 +1591,12 @@ fun BottomNav(
                     val distCenter = (nx - 0.5f) / 0.16f
                     val centerCrest = kotlin.math.exp((-distCenter * distCenter).toDouble()).toFloat() * centerRise
                     val distActive = (nx - activeNormX) / 0.10f
-                    val activeDeform = kotlin.math.exp((-distActive * distActive).toDouble()).toFloat() * 5.dp.toPx()
-                    val organic = kotlin.math.sin(waveT + nx * 6.5f) * waveAmp
-                    val backOrganic = kotlin.math.cos(waveT * 0.8f - nx * 5.2f) * (waveAmp * 0.9f)
+                    val activeDeform = kotlin.math.exp((-distActive * distActive).toDouble()).toFloat() * 5.2.dp.toPx()
+                    // Integer-multiple harmonics of masterPhase & activeShimmer -> mathematically 100% seamless loop (zero reset!)
+                    val organic = (kotlin.math.sin(masterPhase + nx * twoPi) * 0.72f +
+                        kotlin.math.sin(activeShimmer + nx * twoPi * 1.5f) * (0.28f * (0.5f + 0.5f * activeGlow))) * waveAmp
+                    val backOrganic = (kotlin.math.cos(masterPhase - nx * twoPi) * 0.70f +
+                        kotlin.math.sin(activeShimmer - nx * twoPi * 1.5f) * (0.30f * (0.5f + 0.5f * activeGlow))) * (waveAmp * 1.05f)
                     val edgeDrop = ((nx - 0.5f) * 2f).let { it * it } * 4.5.dp.toPx()
 
                     val y = (baseTop - centerCrest - activeDeform + organic + edgeDrop)
@@ -1651,33 +1674,47 @@ fun BottomNav(
                         center = Offset(w * activeNormX, h * 0.62f)
                     )
 
-                    // Subtle moving water reflection sweep
-                    val shimmerX = w * (-0.25f + 1.5f * (masterPhase / (2f * Math.PI).toFloat()))
+                    // Smooth back-and-forth sinusoidal water reflection (never snaps on loop)
+                    val sweepNorm = 0.5f + 0.42f * kotlin.math.sin(masterPhase)
+                    val shimmerX = w * sweepNorm
                     drawRect(
                         brush = Brush.linearGradient(
                             colors = listOf(
                                 Color.Transparent,
-                                Color.White.copy(alpha = if (isDark) 0.05f else 0.22f),
-                                goldAccent.copy(alpha = if (isDark) 0.08f else 0.14f),
+                                Color.White.copy(alpha = if (isDark) 0.06f else 0.24f),
+                                goldAccent.copy(alpha = if (isDark) 0.10f else 0.16f),
                                 Color.Transparent
                             ),
-                            start = Offset(shimmerX - 80.dp.toPx(), 0f),
-                            end = Offset(shimmerX + 80.dp.toPx(), h)
+                            start = Offset(shimmerX - 90.dp.toPx(), 0f),
+                            end = Offset(shimmerX + 90.dp.toPx(), h)
                         )
                     )
                 }
 
-                // Soft wave edge highlight
+                // Soft ambient gold halo along the wave crest for liquid depth
                 drawPath(
                     path = edgePath,
                     brush = Brush.horizontalGradient(
-                        0f to goldAccent.copy(alpha = 0.20f),
-                        0.28f to Color.White.copy(alpha = if (isDark) 0.42f else 0.85f),
-                        0.5f to goldAccent.copy(alpha = 0.85f + 0.15f * activeGlow),
-                        0.72f to Color.White.copy(alpha = if (isDark) 0.42f else 0.85f),
-                        1f to goldAccent.copy(alpha = 0.20f)
+                        0f to Color.Transparent,
+                        0.2f to goldAccent.copy(alpha = if (isDark) 0.18f else 0.24f),
+                        0.5f to goldAccent.copy(alpha = 0.34f + 0.20f * activeGlow),
+                        0.8f to goldAccent.copy(alpha = if (isDark) 0.18f else 0.24f),
+                        1f to Color.Transparent
                     ),
-                    style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round)
+                    style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
+                )
+
+                // Crisp specular wave rim highlight
+                drawPath(
+                    path = edgePath,
+                    brush = Brush.horizontalGradient(
+                        0f to goldAccent.copy(alpha = 0.22f),
+                        0.28f to Color.White.copy(alpha = if (isDark) 0.48f else 0.88f),
+                        0.5f to goldAccent.copy(alpha = 0.90f + 0.10f * activeGlow),
+                        0.72f to Color.White.copy(alpha = if (isDark) 0.48f else 0.88f),
+                        1f to goldAccent.copy(alpha = 0.22f)
+                    ),
+                    style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
                 )
             }
 

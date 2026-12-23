@@ -302,6 +302,9 @@ object ToolHandler {
         return t.startsWith("open_app:") ||
                 t == "go_home" ||
                 t == "go_back" ||
+                t == "take_screenshot" ||
+                t == "screenshot" ||
+                t == "ss" ||
                 t.startsWith("volume_") ||
                 t == "get_volume" ||
                 t.startsWith("brightness_") ||
@@ -711,6 +714,13 @@ object ToolHandler {
         // ══════════════════════════════════════════════════════════════
         if (requiresAccessibility(tool) && MJAccessibilityService.instance == null) {
             Log.d(TAG, "⚠️ Tool '$tool' requires Accessibility Service, but it is OFF.")
+            runCatching {
+                context.startActivity(
+                    Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+            }
             val rawMsg = "$callName, accessibility service off hai sir, use turn ON karo nahi to ye work nahi ho payega."
             val finalMsg = if (userLang.lowercase() == "hinglish" || userLang.lowercase() == "hindi") {
                 rawMsg
@@ -957,29 +967,54 @@ object ToolHandler {
                     val service = MJAccessibilityService.instance
                     val wakeService = WakeWordService.activeInstance
                     if (service == null) {
+                        runCatching {
+                            context.startActivity(
+                                Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                            )
+                        }
                         "Boss, screen dekhne ke liye settings mein MAX ki Accessibility ON karein."
                     } else {
                         val question = if (toolName.contains(":")) toolName.substringAfter(":").trim() else ""
-                        val currentPkg = service.rootInActiveWindow?.packageName?.toString() ?: ""
-                        val visibleText = try { service.getVisibleScreenTextSummary(800) } catch (e: Exception) { "" }
                         val deferred = CompletableDeferred<String>()
+
+                        // Clear any cached previous frame so stale screen data is never reused
+                        CurrentVisualContext.clear()
 
                         service.captureScreen { bitmap ->
                             if (bitmap != null && CameraVisionManager.isValidNonBlackBitmap(bitmap)) {
-                                val vf = CurrentVisualContext.updateScreenFrame(bitmap, packageName = currentPkg)
-                                val base64 = vf?.base64Jpeg
+                                // Read app package & visible text at the exact moment of this fresh capture
+                                val currentPkg = try { service.rootInActiveWindow?.packageName?.toString() ?: "" } catch (_: Exception) { "" }
+                                val visibleText = try { service.getVisibleScreenTextSummary(800) } catch (_: Exception) { "" }
+                                val captureTime = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.getDefault()).format(java.util.Date())
+
+                                val vf = CurrentVisualContext.updateScreenFrame(bitmap, packageName = currentPkg, quality = 75)
+                                // Downscale to max 1024px so the fresh live screenshot always transfers fast & reliably
+                                val maxDim = 1024
+                                val scaledBmp = if (bitmap.width > maxDim || bitmap.height > maxDim) {
+                                    val ratio = maxDim.toFloat() / maxOf(bitmap.width, bitmap.height).toFloat()
+                                    val w = (bitmap.width * ratio).toInt().coerceAtLeast(1)
+                                    val h = (bitmap.height * ratio).toInt().coerceAtLeast(1)
+                                    android.graphics.Bitmap.createScaledBitmap(bitmap, w, h, true)
+                                } else bitmap
+                                val outStream = java.io.ByteArrayOutputStream()
+                                scaledBmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 75, outStream)
+                                val base64 = android.util.Base64.encodeToString(outStream.toByteArray(), android.util.Base64.NO_WRAP)
+                                if (scaledBmp !== bitmap) scaledBmp.recycle()
                                 bitmap.recycle()
 
-                                if (wakeService != null && wakeService.isGeminiActive() && !base64.isNullOrBlank()) {
-                                    // Send frame directly to active Gemini Live WebSocket (in-memory, no disk save)
-                                    wakeService.sendScreenFrameDirectly(base64)
+                                if (wakeService != null && wakeService.isGeminiActive() && base64.isNotBlank() && vf?.isValid != false) {
+                                    // Attach brand-new screenshot atomically inline with the prompt (never relies on old video buffer)
+                                    wakeService.attachFreshScreenImage(base64)
+                                    Log.i(TAG, "📸 Fresh live screen captured at $captureTime (app='$currentPkg', b64=${base64.length})")
 
                                     val pkgHint = if (currentPkg.isNotBlank()) " [Active App: $currentPkg]" else ""
                                     val textHint = if (visibleText.isNotBlank()) " [Visible Screen Elements: $visibleText]" else ""
                                     val prompt = if (question.isNotEmpty()) {
-                                        "[SYSTEM] Real high-resolution screen capture sent to your live visual stream.$pkgHint$textHint Answer $callName's question: '$question' based on what is visible on this phone screen in natural spoken Hinglish."
+                                        "[SYSTEM] FRESH LIVE SCREEN CAPTURE (captured at $captureTime). IGNORE all earlier screenshots and old screen data from previous turns — answer ONLY from the brand-new image attached RIGHT HERE in this message.$pkgHint$textHint Answer $callName's question: '$question' based on what is currently visible on this phone screen in natural spoken Hinglish."
                                     } else {
-                                        "[SYSTEM] Real high-resolution screen capture sent to your live visual stream.$pkgHint$textHint Give a detailed and lively spoken breakdown of what is currently open and visible on the screen in natural Hinglish."
+                                        "[SYSTEM] FRESH LIVE SCREEN CAPTURE (captured at $captureTime). IGNORE all earlier screenshots and old screen data from previous turns — describe ONLY the brand-new image attached RIGHT HERE in this message.$pkgHint$textHint Give a detailed and lively spoken breakdown of what is currently open and visible on the screen in natural Hinglish."
                                     }
                                     deferred.complete(prompt)
                                 } else {
@@ -1290,12 +1325,38 @@ object ToolHandler {
             // CAMERA — OPEN / FLIP / SHUTTER
             // ══════════════════════════════════════════════════════════
 
-            tool == "open_camera" || tool == "camera_open" || tool == "camera" -> {
+            tool == "open_camera" || tool == "camera_open" || tool == "camera" ||
+                    tool == "open_back_camera" || tool == "back_camera" ||
+                    tool == "rear_camera" || tool == "open_rear_camera" ||
+                    tool == "piche_ka_camera" || tool == "peeche_ka_camera" -> {
                 if (!prefs.toolCamera) {
                     "Camera control settings mein off hai Boss!"
                 } else {
-                    CameraManager.takePhoto(context, CameraManager.CAMERA_FACING_BACK) { _, _ -> }
-                    "Camera khol diya Boss! Photo lene ke liye shutter tap karo."
+                    val liveCam = NovaCameraActivity.activeInstance
+                    if (liveCam != null) {
+                        val ok = liveCam.switchCamera(androidx.camera.core.CameraSelector.LENS_FACING_BACK)
+                        if (ok) "Back camera kar diya Boss!" else "Back camera nahi kar paya Boss!"
+                    } else {
+                        CameraManager.openCamera(context, CameraManager.CAMERA_FACING_BACK)
+                        "Back camera khol diya Boss!"
+                    }
+                }
+            }
+
+            tool == "open_front_camera" || tool == "front_camera" ||
+                    tool == "open_selfie_camera" || tool == "selfie_camera" ||
+                    tool == "aage_ka_camera" -> {
+                if (!prefs.toolCamera) {
+                    "Camera control settings mein off hai Boss!"
+                } else {
+                    val liveCam = NovaCameraActivity.activeInstance
+                    if (liveCam != null) {
+                        val ok = liveCam.switchCamera(androidx.camera.core.CameraSelector.LENS_FACING_FRONT)
+                        if (ok) "Front camera kar diya Boss!" else "Front camera nahi kar paya Boss!"
+                    } else {
+                        CameraManager.openCamera(context, CameraManager.CAMERA_FACING_FRONT)
+                        "Front camera khol diya Boss!"
+                    }
                 }
             }
 
@@ -1303,8 +1364,13 @@ object ToolHandler {
                 if (!prefs.toolCamera) {
                     "Camera control settings mein off hai Boss!"
                 } else {
-                    cameraControlManager?.switchCamera()
-                    "Camera flip kar diya Boss!"
+                    val liveCam = NovaCameraActivity.activeInstance
+                    val switched = if (liveCam != null) {
+                        liveCam.switchCamera()
+                    } else {
+                        cameraControlManager != null && runCatching { cameraControlManager?.switchCamera(); true }.getOrDefault(false)
+                    }
+                    if (switched) "Camera flip kar diya Boss!" else "Camera switch nahi kar paya Boss!"
                 }
             }
 
@@ -1377,12 +1443,12 @@ object ToolHandler {
             // VOLUME
             // ══════════════════════════════════════════════════════════
 
-            tool == "volume_up" -> {
+            tool == "volume_up" || tool.startsWith("volume_up:") || tool == "increase_volume" || tool == "awaz_badhao" -> {
                 if (!prefs.toolVolumeControl) "Volume control settings mein off hai Boss!"
                 else VolumeManager.volumeUp(context)
             }
 
-            tool == "volume_down" -> {
+            tool == "volume_down" || tool.startsWith("volume_down:") || tool == "decrease_volume" || tool == "awaz_kam" -> {
                 if (!prefs.toolVolumeControl) "Volume control settings mein off hai Boss!"
                 else VolumeManager.volumeDown(context)
             }
@@ -1422,7 +1488,7 @@ object ToolHandler {
                 else VolumeManager.getVolumeStatus(context)
             }
 
-            tool.startsWith("volume_set:") -> {
+            tool.startsWith("volume_set:") || tool.startsWith("volume:") -> {
                 if (!prefs.toolVolumeControl) {
                     "Volume control settings mein off hai Boss!"
                 } else {
@@ -1555,11 +1621,12 @@ object ToolHandler {
                 else BrightnessManager.getBrightnessStatus(context)
             }
 
-            tool.startsWith("brightness_set:") -> {
+            tool.startsWith("brightness_set:") || tool.startsWith("brightness:") -> {
                 if (!prefs.toolBrightnessControl) {
                     "Brightness control settings mein off hai Boss!"
                 } else {
-                    val percent = toolName.substringAfter(":").trim().toIntOrNull() ?: 50
+                    val raw = toolName.substringAfter(":").replace("%", "").trim()
+                    val percent = raw.toIntOrNull()?.coerceIn(1, 100) ?: 50
                     BrightnessManager.setBrightness(context, percent)
                 }
             }
@@ -1614,6 +1681,26 @@ object ToolHandler {
                 "Home screen par aa gaye Boss!"
             }
 
+            tool == "go_back" || tool == "back" || tool == "back_karo" || tool == "back_jao" ||
+                    tool == "piche_jao" || tool == "peeche_jao" || tool == "navigate_back" ||
+                    tool.startsWith("go_back:") || tool.startsWith("back:") -> {
+                val count = if (tool.contains(":")) {
+                    toolName.substringAfter(":").trim().toIntOrNull()?.coerceIn(1, 5) ?: 1
+                } else 1
+                val ok = performBackAction(context, count)
+                if (ok) {
+                    if (count > 1) "$count baar back kar diya Boss!" else "Back kar diya Boss!"
+                } else {
+                    "Back karne ke liye Accessibility ON karo Boss!"
+                }
+            }
+
+            tool == "take_screenshot" || tool == "screenshot" || tool == "ss" ||
+                    tool == "take_ss" || tool == "capture_screen" || tool == "screen_shot" -> {
+                val ok = performTakeScreenshot(context)
+                if (ok) "Screenshot le liya Boss!" else "Screenshot lene ke liye Accessibility ON karo Boss!"
+            }
+
             tool == "phone_off" || tool == "screen_off" || tool == "lock_screen" -> {
                 lockOrPowerOff(context)
             }
@@ -1650,41 +1737,59 @@ object ToolHandler {
                 }
             }
 
-            tool == "spotify_pause" || tool == "pause_music" || tool == "music_pause" || tool == "stop_music" || tool == "music_stop" || tool == "stop" -> {
+            tool == "spotify_pause" || tool == "spotify_stop" || tool == "pause_music" || tool == "music_pause" ||
+                    tool == "stop_music" || tool == "music_stop" || tool == "song_stop" ||
+                    tool == "pause_song" || tool == "gaana_band" || tool == "gaana_roko" || tool == "stop" -> {
                 try {
-                    if (prefs.toolSpotify) {
-                        SpotifyManager.pauseCurrentSong(context, taskId) { _, _ -> }
-                    }
                     val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
                     audioManager.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MEDIA_PAUSE))
                     audioManager.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_MEDIA_PAUSE))
+                    if (prefs.toolSpotify) {
+                        SpotifyManager.pauseCurrentSong(context, taskId) { _, _ -> }
+                    }
                 } catch (e: Exception) {
                     Log.e(TAG, "Media pause error: ${e.message}")
                 }
                 "Music stop kar diya Boss!"
             }
 
-            tool == "spotify_next" || tool == "next_song" || tool == "skip_song" -> {
-                if (!prefs.toolSpotify) {
-                    "Spotify control settings mein off hai Boss!"
-                } else {
-                    val deferred = CompletableDeferred<String>()
-                    SpotifyManager.nextSong(context, taskId) { success, msg ->
-                        deferred.complete(msg)
+            tool == "spotify_next" || tool == "next_song" || tool == "skip_song" ||
+                    tool == "next_music" || tool == "music_next" || tool == "song_next" || tool == "agla_gaana" -> {
+                try {
+                    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+                    audioManager.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MEDIA_NEXT))
+                    audioManager.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_MEDIA_NEXT))
+                    "Next song laga diya Boss!"
+                } catch (e: Exception) {
+                    Log.e(TAG, "Media next error: ${e.message}")
+                    if (prefs.toolSpotify) {
+                        val deferred = CompletableDeferred<String>()
+                        SpotifyManager.nextSong(context, taskId) { _, msg -> deferred.complete(msg) }
+                        deferred.await()
+                    } else {
+                        "Next song nahi ho paya Boss!"
                     }
-                    deferred.await()
                 }
             }
 
-            tool == "spotify_previous" || tool == "previous_song" || tool == "last_song" -> {
-                if (!prefs.toolSpotify) {
-                    "Spotify control settings mein off hai Boss!"
-                } else {
-                    val deferred = CompletableDeferred<String>()
-                    SpotifyManager.previousSong(context, taskId) { success, msg ->
-                        deferred.complete(msg)
+            tool == "spotify_previous" || tool == "spotify_back" || tool == "previous_song" ||
+                    tool == "last_song" || tool == "back_song" || tool == "back_music" ||
+                    tool == "music_back" || tool == "music_previous" || tool == "song_back" ||
+                    tool == "song_previous" || tool == "pichla_gaana" -> {
+                try {
+                    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+                    audioManager.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS))
+                    audioManager.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS))
+                    "Previous song laga diya Boss!"
+                } catch (e: Exception) {
+                    Log.e(TAG, "Media previous error: ${e.message}")
+                    if (prefs.toolSpotify) {
+                        val deferred = CompletableDeferred<String>()
+                        SpotifyManager.previousSong(context, taskId) { _, msg -> deferred.complete(msg) }
+                        deferred.await()
+                    } else {
+                        "Previous song nahi ho paya Boss!"
                     }
-                    deferred.await()
                 }
             }
 
@@ -2101,11 +2206,11 @@ object ToolHandler {
                 } else when {
                     tool.startsWith("maps_nav:") -> {
                         val query = toolName.substringAfterIgnoreCase("maps_nav:").trim()
-                        MapsManager.navigateTo(context, query)
+                        MapsManager.navigateToLive(context, query)
                     }
                     tool.startsWith("maps_show:") -> {
                         val query = toolName.substringAfterIgnoreCase("maps_show:").trim()
-                        MapsManager.showOnMap(context, query)
+                        MapsManager.navigateToLive(context, query)
                     }
                     tool.startsWith("maps_search:") -> {
                         val query = toolName.substringAfterIgnoreCase("maps_search:").trim()
@@ -3126,6 +3231,46 @@ object ToolHandler {
             addCategory(Intent.CATEGORY_HOME)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         })
+    }
+
+    private suspend fun performBackAction(context: Context, count: Int = 1): Boolean {
+        val service = MJAccessibilityService.instance
+        if (service == null) {
+            runCatching {
+                context.startActivity(
+                    Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+            }
+            return false
+        }
+        var anyOk = false
+        for (i in 0 until count) {
+            val ok = service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            if (ok) anyOk = true
+            if (i < count - 1) delay(280L)
+        }
+        return anyOk
+    }
+
+    private fun performTakeScreenshot(context: Context): Boolean {
+        val service = MJAccessibilityService.instance
+        if (service == null) {
+            runCatching {
+                context.startActivity(
+                    Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+            }
+            return false
+        }
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT)
+        } else {
+            false
+        }
     }
 
     private fun lockOrPowerOff(context: Context): String {

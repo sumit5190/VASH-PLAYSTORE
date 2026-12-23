@@ -140,8 +140,11 @@ object EntityDisambiguationStore {
             return ResolutionOutcome.NoMatch(trimmed, state.candidates)
         }
 
-        // 4. Ambiguity / tie guard: do not guess if top two candidates are nearly tied
-        if (second != null && second.score >= MIN_FOLLOWUP_CONFIDENCE && (top.score - second.score) < AMBIGUITY_MARGIN) {
+        // 4. Ambiguity / tie guard: do not guess if top two candidates are nearly tied,
+        //    UNLESS top is a unique exact display-name match (e.g. "Ankit" vs "Ankit Office").
+        val uniqueExactMatch = top.reasons.contains("exact_display_name") &&
+            (second == null || !second.reasons.contains("exact_display_name"))
+        if (!uniqueExactMatch && second != null && second.score >= MIN_FOLLOWUP_CONFIDENCE && (top.score - second.score) < AMBIGUITY_MARGIN) {
             val closeCandidates = scored
                 .filter { it.score >= MIN_FOLLOWUP_CONFIDENCE && (top.score - it.score) < AMBIGUITY_MARGIN }
                 .map { it.candidate }

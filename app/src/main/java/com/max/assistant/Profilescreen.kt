@@ -171,6 +171,7 @@ private fun ProfileMainContent(
     var userEmail by remember { mutableStateOf(prefs.userEmail.trim()) }
     var userPhone by remember { mutableStateOf(prefs.userPhone.trim()) }
     var userPhotoPath by remember { mutableStateOf(prefs.userPhotoPath.trim()) }
+    var userPhotoUrl by remember { mutableStateOf(prefs.userPhotoUrl.trim()) }
 
     LaunchedEffect(Unit) {
         AuthManager.refreshSessionIfLoggedIn(context)
@@ -181,6 +182,7 @@ private fun ProfileMainContent(
             displayName = prefs.fullName.ifBlank { prefs.userName.ifBlank { "Vash User" } }
             userEmail = prefs.userEmail.trim()
             userPhone = prefs.userPhone.trim()
+            userPhotoUrl = prefs.userPhotoUrl.trim()
         }
     }
     var showEditNameDialog by remember { mutableStateOf(false) }
@@ -191,9 +193,14 @@ private fun ProfileMainContent(
     var showFaqDialog by remember { mutableStateOf(false) }
     var showSecurityInfoDialog by remember { mutableStateOf(false) }
 
-    val avatarBitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, userPhotoPath) {
+    val avatarBitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
+        initialValue = null,
+        userPhotoPath,
+        userPhotoUrl
+    ) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             decodeSampledAvatarBitmap(userPhotoPath, 256)
+                ?: loadRemoteAvatarBitmap(context, userPhotoUrl)
         }
     }
     val hasApiKey = prefs.googleApiKey.isNotBlank()
@@ -446,6 +453,7 @@ private fun ProfileMainContent(
             initialEmail = userEmail,
             initialPhone = userPhone,
             initialPhotoPath = userPhotoPath,
+            initialPhotoUrl = userPhotoUrl,
             isDark = isDark,
             goldAccent = goldAccent,
             onDismiss = { showEditNameDialog = false },
@@ -1091,6 +1099,7 @@ private fun ProfileEditDialog(
     initialEmail: String,
     initialPhone: String,
     initialPhotoPath: String,
+    initialPhotoUrl: String = "",
     isDark: Boolean,
     goldAccent: Color,
     onDismiss: () -> Unit,
@@ -1099,13 +1108,23 @@ private fun ProfileEditDialog(
     val context = LocalContext.current
     val colors = LocalAppColors.current
     var nameInput by remember { mutableStateOf(initialDisplayName) }
+    var nicknameInput by remember {
+        mutableStateOf(
+            prefs.userName.trim().ifBlank { prefs.onboardingCallName.trim() }
+        )
+    }
     var emailInput by remember { mutableStateOf(initialEmail) }
     var phoneInput by remember { mutableStateOf(initialPhone) }
     var photoPathInput by remember { mutableStateOf(initialPhotoPath) }
 
-    val previewBitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(initialValue = null, photoPathInput) {
+    val previewBitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
+        initialValue = null,
+        photoPathInput,
+        initialPhotoUrl
+    ) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             decodeSampledAvatarBitmap(photoPathInput, 256)
+                ?: loadRemoteAvatarBitmap(context, initialPhotoUrl)
         }
     }
 
@@ -1218,6 +1237,29 @@ private fun ProfileEditDialog(
                 )
 
                 OutlinedTextField(
+                    value = nicknameInput,
+                    onValueChange = { nicknameInput = it },
+                    singleLine = true,
+                    enabled = isSubscribed,
+                    label = {
+                        Text(
+                            if (isSubscribed) "Nickname (Max calls you)"
+                            else "Nickname (Premium only)"
+                        )
+                    },
+                    placeholder = { Text("e.g. Boss, Bhai, Jaan...") },
+                    leadingIcon = { Icon(Icons.Outlined.Badge, null, tint = goldAccent) },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = colors.textDark,
+                        unfocusedTextColor = colors.textDark,
+                        focusedBorderColor = goldAccent,
+                        unfocusedBorderColor = colors.lineCol,
+                        focusedLabelColor = goldAccent
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
                     value = emailInput,
                     onValueChange = { emailInput = it },
                     singleLine = true,
@@ -1273,9 +1315,13 @@ private fun ProfileEditDialog(
                                 val cleanName = nameInput.trim()
                                 val finalName = if (cleanName.length >= 2) {
                                     prefs.fullName = cleanName
-                                    if (isSubscribed) prefs.userName = cleanName
                                     cleanName
                                 } else initialDisplayName
+                                if (isSubscribed) {
+                                    val cleanNickname = nicknameInput.trim().ifBlank { "Boss" }
+                                    prefs.userName = cleanNickname
+                                    prefs.onboardingCallName = cleanNickname
+                                }
                                 val cleanEmail = emailInput.trim()
                                 prefs.userEmail = cleanEmail
                                 val cleanPhone = phoneInput.trim()
@@ -2012,5 +2058,30 @@ private fun decodeSampledAvatarBitmap(
         }
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
         BitmapFactory.decodeFile(f.absolutePath, opts)?.asImageBitmap()
+    }.getOrNull()
+}
+
+private fun loadRemoteAvatarBitmap(
+    context: android.content.Context,
+    url: String
+): androidx.compose.ui.graphics.ImageBitmap? {
+    val cleanUrl = url.trim()
+    if (cleanUrl.isBlank() || (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://"))) {
+        return null
+    }
+    return runCatching {
+        val cacheFile = File(context.cacheDir, "gmail_avatar_${cleanUrl.hashCode()}.img")
+        if (cacheFile.exists() && cacheFile.length() > 0L) {
+            decodeSampledAvatarBitmap(cacheFile.absolutePath, 256)?.let { return@runCatching it }
+        }
+        val conn = (java.net.URL(cleanUrl).openConnection() as java.net.HttpURLConnection).apply {
+            connectTimeout = 8000
+            readTimeout = 8000
+            instanceFollowRedirects = true
+        }
+        conn.inputStream.use { input ->
+            cacheFile.outputStream().use { output -> input.copyTo(output) }
+        }
+        decodeSampledAvatarBitmap(cacheFile.absolutePath, 256)
     }.getOrNull()
 }

@@ -1,4 +1,4 @@
-﻿package com.max.assistant
+package com.max.assistant
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
@@ -45,6 +45,7 @@ object WhatsAppManager {
     private var currentSessionId: String? = null
     @Volatile
     private var isSendingInProgress = false
+    fun isBusy(): Boolean = isSendingInProgress
     @Volatile
     private var activeTaskId: String? = null
     @Volatile
@@ -95,6 +96,13 @@ object WhatsAppManager {
         val cleanMessage = message.trim()
 
         if (MJAccessibilityService.instance == null) {
+            runCatching {
+                context.startActivity(
+                    Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+            }
             onResult(WhatsAppResult.Error("Accessibility service off hai Boss! Settings mein jaakar Max Accessibility ON karein."))
             return
         }
@@ -237,6 +245,13 @@ object WhatsAppManager {
 
     private fun launchWhatsAppAndSearchCall(context: Context, contactName: String, isVideo: Boolean) {
         if (MJAccessibilityService.instance == null) {
+            runCatching {
+                context.startActivity(
+                    Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+            }
             injectReminder("Accessibility service off hai Boss! Settings mein jaakar Max Accessibility ON karein.")
             return
         }
@@ -1013,10 +1028,13 @@ object WhatsAppManager {
 
                 injectSuccess(contactName)
 
-                // Go back cleanly to WhatsApp chat list (closing keyboard/search if needed, without exiting WhatsApp)
-                mainHandler.postDelayed({
-                    navigateBackToChatList(isBusiness, step = 0)
-                }, 600)
+                // Only go back to WhatsApp chat list when we searched for a specific contact.
+                // If user sent into the already-open chat (contactName blank), stay on the chat screen!
+                if (contactName.isNotBlank()) {
+                    mainHandler.postDelayed({
+                        navigateBackToChatList(isBusiness, step = 0)
+                    }, 600)
+                }
             } else {
                 Log.e(TAG, "❌ Failed to click send button")
                 mainHandler.postDelayed({
@@ -1265,7 +1283,40 @@ object WhatsAppManager {
     }
 
     private fun findCallConfirmButton(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        val confirmDescs = listOf("Call", "call", "Start call", "कॉल", "Voice call", "Video call")
+        // Guard: if the actual active call screen is already open, NEVER click anything
+        // (avoids accidentally clicking "Add people / Add more to call" button whose description contains "call")
+        val activeCallIds = listOf(
+            "com.whatsapp:id/end_call_btn",
+            "com.whatsapp:id/voip_call_control_bar",
+            "com.whatsapp:id/call_screen_root",
+            "com.whatsapp:id/call_status",
+            "com.whatsapp:id/add_participant_button"
+        )
+        for (id in activeCallIds) {
+            if (root.findAccessibilityNodeInfosByViewId(id).isNotEmpty()) {
+                Log.d(TAG, "📞 Active WhatsApp call screen already open ($id) — skipping confirm click")
+                return null
+            }
+        }
+        val activeCallMarkers = listOf("end call", "leave call", "add people", "add participant", "add more", "flip camera")
+        fun hasActiveCallMarker(node: AccessibilityNodeInfo?): Boolean {
+            if (node == null) return false
+            val d = node.contentDescription?.toString()?.lowercase() ?: ""
+            val t = node.text?.toString()?.lowercase() ?: ""
+            if (activeCallMarkers.any { d.contains(it) || t.contains(it) }) return true
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                val hit = hasActiveCallMarker(child)
+                child.recycle()
+                if (hit) return true
+            }
+            return false
+        }
+        if (hasActiveCallMarker(root)) {
+            Log.d(TAG, "📞 Active WhatsApp call UI marker detected — skipping confirm click")
+            return null
+        }
+
         val ids = listOf(
             "android:id/button1",
             "com.whatsapp:id/call_confirmation_button",
@@ -1277,7 +1328,27 @@ object WhatsAppManager {
             val found = results.firstOrNull { it.isClickable && it.isEnabled }
             if (found != null) return found
         }
-        return findNodeByDescriptions(root, confirmDescs)
+
+        // Exact match only on dialog confirmation buttons (never substring match "call")
+        val exactConfirmLabels = setOf("call", "start call", "कॉल", "voice call", "video call")
+        fun findExactConfirm(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+            if (node == null) return null
+            val d = node.contentDescription?.toString()?.trim()?.lowercase() ?: ""
+            val t = node.text?.toString()?.trim()?.lowercase() ?: ""
+            if (node.isVisibleToUser && (d in exactConfirmLabels || t in exactConfirmLabels)) {
+                if (node.isClickable) return node
+                val parent = findClickableParent(node)
+                if (parent != null) return parent
+            }
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                val found = findExactConfirm(child)
+                if (found != null) return found
+                child.recycle()
+            }
+            return null
+        }
+        return findExactConfirm(root)
     }
 
     private fun injectReminder(text: String) {

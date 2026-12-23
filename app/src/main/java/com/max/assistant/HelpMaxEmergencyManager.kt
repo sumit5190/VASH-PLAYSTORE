@@ -1,4 +1,4 @@
-﻿package com.max.assistant
+package com.max.assistant
 
 import android.content.Context
 import android.location.Geocoder
@@ -49,20 +49,28 @@ object HelpMaxEmergencyManager {
         return clean == "help max" || clean == "max help"
     }
 
-    fun processIncomingMessage(context: Context, senderNumber: String, messageBody: String): Boolean {
+    fun processIncomingMessage(
+        context: Context,
+        senderNumber: String,
+        messageBody: String,
+        onComplete: (() -> Unit)? = null
+    ): Boolean {
         if (!isHelpMaxCommand(context, messageBody)) {
+            onComplete?.invoke()
             return false
         }
 
         val cleanNumber = senderNumber.replace(Regex("[^0-9+]"), "").trim()
         if (cleanNumber.isEmpty()) {
             Log.w(TAG, "⚠️ 'help max' detected but sender number is empty: '$senderNumber'")
+            onComplete?.invoke()
             return false
         }
 
         val now = System.currentTimeMillis()
         if (cleanNumber == lastTriggeredNumber && (now - lastTriggeredTime) < DEBOUNCE_WINDOW_MS) {
             Log.d(TAG, "⏱ Debounce: ignoring duplicate 'help max' trigger from $cleanNumber within window")
+            onComplete?.invoke()
             return true
         }
 
@@ -98,7 +106,7 @@ object HelpMaxEmergencyManager {
                 val battery = SystemInfoTools.getBatteryPercentage(context)
                 val isCharging = SystemInfoTools.isCharging(context)
                 val batteryStatus = if (battery >= 0) {
-                    if (isCharging) "$battery% ⚡ (Charging)" else "$battery% 🔋"
+                    if (isCharging) "$battery% (Charging)" else "$battery%"
                 } else "Unknown"
 
                 // 2. Get Live Location
@@ -129,7 +137,7 @@ object HelpMaxEmergencyManager {
                 var addressText: String? = null
                 if (lat != null && lon != null) {
                     try {
-                        val geocoder = Geocoder(context, Locale.getDefault())
+                        val geocoder = Geocoder(context, Locale.US)
                         @Suppress("DEPRECATION")
                         val addresses = geocoder.getFromLocation(lat, lon, 1)
                         if (!addresses.isNullOrEmpty()) {
@@ -150,36 +158,23 @@ object HelpMaxEmergencyManager {
                 val date = SystemInfoTools.getDate()
                 val deviceName = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}".trim()
 
-                // Format beautiful, clear emergency alert SMS
-                val sb = StringBuilder()
-                sb.append("🚨 *MAX FIND MY DEVICE ASSIST* 🚨\n")
-                sb.append("Automated emergency response from $ownerName's phone.\n\n")
-
-                if (lat != null && lon != null) {
-                    sb.append("📍 *Live Location Link:*\nhttps://maps.google.com/?q=$lat,$lon\n")
-                    if (!addressText.isNullOrBlank()) {
-                        sb.append("📌 *Area:* $addressText\n\n")
-                    } else {
-                        sb.append("\n")
-                    }
+                // Single-part GSM-7 ASCII SMS (<=160 chars) for reliable delivery on Jio/Airtel/Vi & Dual-SIM phones
+                val locPart = if (lat != null && lon != null) {
+                    val latStr = String.format(Locale.US, "%.5f", lat)
+                    val lonStr = String.format(Locale.US, "%.5f", lon)
+                    "https://maps.google.com/?q=$latStr,$lonStr"
                 } else {
-                    sb.append("📍 *Location:* GPS signal not found\n\n")
+                    "GPS unavailable"
                 }
+                val areaShort = addressText?.take(30)?.let { " ($it)" } ?: ""
+                val emergencySms = "HELP MAX $ownerName: $locPart$areaShort | Battery: $batteryStatus | $time | Calling you.".take(160)
 
-                sb.append("🔋 *Battery:* $batteryStatus\n")
-                sb.append("🕒 *Time:* $time | $date\n")
-                if (deviceName.isNotBlank()) {
-                    sb.append("📱 *Device:* $deviceName\n")
-                }
-                sb.append("\n📞 *Initiating automatic callback on speakerphone...*")
+                Log.i(TAG, "📤 Sending emergency SMS to $cleanNumber (len=${emergencySms.length}):\n$emergencySms")
+                val smsSent = MJSmsManager.sendSmsToNumber(context, cleanNumber, emergencySms)
+                Log.i(TAG, "📤 Emergency SMS send result: $smsSent")
 
-                val emergencySms = sb.toString()
-
-                Log.i(TAG, "📤 Sending emergency SMS to $cleanNumber:\n$emergencySms")
-                MJSmsManager.sendSmsToNumber(cleanNumber, emergencySms)
-
-                // 3. Delay slightly so SMS transmission completes before placing the call
-                delay(2000L)
+                // 3. Give cellular radio time to transmit SMS before opening voice call
+                delay(3500L)
 
                 Log.i(TAG, "📞 Calling emergency sender: $cleanNumber")
                 ContactManager.makeCall(context, cleanNumber, enableSpeaker = true)
@@ -192,6 +187,7 @@ object HelpMaxEmergencyManager {
                         wakeLock.release()
                     }
                 } catch (_: Exception) {}
+                onComplete?.invoke()
             }
         }
 

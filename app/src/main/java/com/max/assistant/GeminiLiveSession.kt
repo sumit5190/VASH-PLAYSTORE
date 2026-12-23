@@ -288,6 +288,7 @@ class GeminiLiveSession(
     @Volatile private var isManuallyDisconnected = false
     private var currentAssistantResponse = StringBuilder()
     private var currentUserSpeech = StringBuilder()
+    @Volatile private var turnSawUserSpeech = false
     private val currentSessionTurns = mutableListOf<Pair<String, String>>()
     private var toolExecutedThisTurn = false
     @Volatile private var deferredTurnTools: List<String>? = null
@@ -295,6 +296,8 @@ class GeminiLiveSession(
     private var lastUserRequest = ""
     private var keepAliveJob: Job? = null
     private var activeToolJob: Job? = null
+    private val toolQueueLock = Any()
+    private val toolQueue = ArrayDeque<String>()
     private var isFirstResponseChunk = true
     private var isFirstTextReceived = true
     private var isFirstAudioReceived = true
@@ -325,6 +328,7 @@ class GeminiLiveSession(
         LatencyTracker.startRequest(currentTurnRequestId)
         isGreetingTurn = true
         currentUserSpeech.clear()
+        turnSawUserSpeech = false
         currentAssistantResponse.clear()
         toolExecutedThisTurn = false
         byeTriggered = false
@@ -334,6 +338,7 @@ class GeminiLiveSession(
         isFirstResponseChunk = true
         isFirstTextReceived = true
         isFirstAudioReceived = true
+        synchronized(toolQueueLock) { toolQueue.clear() }
         activeToolJob?.cancel()
         activeToolJob = null
         synchronized(audioBatchBuffer) { audioBatchBuffer.reset() }
@@ -708,12 +713,22 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
         Log.d(TAG, "[LIVE_SEND_TURN_END] Server VAD manages audio turn completion automatically; skipping manual commit")
     }
 
+    @Volatile private var pendingFreshImageBase64: String? = null
+
+    fun setPendingFreshImage(base64: String?) {
+        pendingFreshImageBase64 = base64
+    }
+
     fun injectMessage(text: String) {
         if (!setupSent || webSocketClient?.isOpen != true) return
 
         currentUserSpeech.clear()
         currentAssistantResponse.clear()
         toolExecutedThisTurn = true
+
+        val freshImage = if (text.startsWith("[SYSTEM] FRESH LIVE SCREEN CAPTURE")) {
+            pendingFreshImageBase64.also { pendingFreshImageBase64 = null }
+        } else null
 
         scope.launch {
             val prefs = AppPreferences(context)
@@ -745,6 +760,15 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                         put(JSONObject().apply {
                             put("role", "user")
                             put("parts", JSONArray().apply {
+                                if (!freshImage.isNullOrBlank()) {
+                                    put(JSONObject().apply {
+                                        put("inlineData", JSONObject().apply {
+                                            put("mimeType", "image/jpeg")
+                                            put("data", freshImage)
+                                        })
+                                    })
+                                    Log.i(TAG, "📸 Attaching fresh live screenshot inline (${freshImage.length} chars) to Gemini turn")
+                                }
                                 put(JSONObject().apply { put("text", translatedText) })
                             })
                         })
@@ -795,8 +819,8 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                 flushPendingAudioQueue()
                 when {
                     callMessage != null -> sendCallTrigger(callMessage)
-                    pendingGreetingTrigger || (!skipGreeting && !isNotificationMode && !isProactiveMode) -> sendGreetingTrigger()
-                    else -> { /* wait for inject */ }
+                    pendingGreetingTrigger && !hasActiveSpeechOrWork() -> sendGreetingTrigger()
+                    else -> { /* WakeWordService decides whether to greet or execute task directly */ }
                 }
                 return
             }
@@ -804,14 +828,14 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
             val serverContent = json.optJSONObject("serverContent") ?: return
 
             if (serverContent.optBoolean("interrupted", false)) {
-                Log.d(TAG, "TOOL_EXECUTION_CANCELLED | Interruption detected by Gemini server")
+                Log.d(TAG, "⚡ Interruption detected by Gemini server (preserving active tool queue)")
                 ConversationalStateManager.recordInterruption()
                 ConversationalStateManager.transitionTo(ConversationalState.INTERRUPTED, "Server barge-in detected", "GeminiLiveSession")
                 LatencyTracker.markBargeIn(currentTurnRequestId)
                 LatencyTracker.completeRequest(currentTurnRequestId)
                 onInterrupted?.invoke()
-                activeToolJob?.cancel()
-                TaskCancellationManager.cancelActiveTask()
+                // Do NOT cancel activeToolJob / toolQueue on server barge-in — ambient noise or camera shutter
+                // would otherwise kill remaining queued tasks mid-execution!
                 onVadStateChanged(false)
                 toolExecutedThisTurn = false
                 deferredTurnTools = null
@@ -826,6 +850,9 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                 ?: serverContent.optJSONObject("input_transcription")
             if (inputTranscription != null) {
                 val userText = inputTranscription.optString("text", "")
+                if (userText.isNotEmpty()) {
+                    turnSawUserSpeech = true
+                }
                 isGreetingTurn = false
                 if (userText.isNotEmpty()) {
                     Log.i("AudioDiagnostics", "📥 [STT_START] / [FINAL_TRANSCRIPT] User speech: '$userText'")
@@ -909,20 +936,8 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                             }
                         }
 
-                        // ⚡ STREAMING EARLY INTENT DETECTION & LOCAL FAST-PATH
-                        // Proactively execute deterministic on-device tools immediately from streaming STT
-                        // ONLY for zero-argument, instant commands (toggles/mute/call) to avoid cutting user off mid-sentence
-                        if (!toolExecutedThisTurn && !isBye) {
-                            val fastRoute = FastIntentRouter.matchFastIntent(accumulated, prefs.callName)
-                            val isSafeForStreamingSTT = fastRoute.intent != null && isStreamingEarlyIntentSafe(fastRoute.intent.type)
-                            if (fastRoute.matched && fastRoute.cleanToolName != null && isSafeForStreamingSTT && fastRoute.intent.confidenceLevel == ConfidenceLevel.HIGH) {
-                                LatencyTracker.markFastRouterHit(currentTurnRequestId)
-                                Log.i(TAG, "⚡ [EARLY_INTENT_HIT] Proactive fast execution from streaming STT: '${fastRoute.cleanToolName}'")
-                                toolExecutedThisTurn = true
-                                onToolStarted?.invoke(fastRoute.cleanToolName)
-                                runTool(fastRoute.cleanToolName)
-                            }
-                        }
+                        // Do NOT execute early intents from partial streaming STT — wait for the user's
+                        // full sentence & turnComplete so multi-task commands are never cut off or mixed.
                     }
                 }
             }
@@ -951,18 +966,14 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                         MainActivity.activeInstance?.updateLiveAssistantMessage(cleanResponse)
                     }
 
-                    if (!toolExecutedThisTurn) {
-                        val finalTools = extractAllTools(currentAssistantResponse.toString())
-                        if (finalTools.isNotEmpty()) {
-                            Log.d("latency", "[FIRST_TOOL_CALL_RECEIVED] [Timestamp: ${System.currentTimeMillis()}] First tool call tag detected in stream: ${finalTools.first()}")
-                            Log.d(TAG, "TOOL_SELECTED | Tool triggered silently from streaming tag: $finalTools")
-                            toolExecutedThisTurn = true
+                    if (!suppressAudioThisTurn) {
+                        val streamedTools = extractAllTools(currentAssistantResponse.toString())
+                        if (streamedTools.isNotEmpty()) {
+                            Log.d("latency", "[FIRST_TOOL_CALL_RECEIVED] [Timestamp: ${System.currentTimeMillis()}] First tool call tag detected in stream: ${streamedTools.first()}")
+                            Log.d(TAG, "TOOL_STREAM_DETECTED | Silencing audio & waiting for turnComplete to capture all tools: $streamedTools")
                             suppressAudioThisTurn = true
                             deferredTurnTools = null
                             onInterrupted?.invoke()
-                            TaskOrchestrator.recordToolStart(finalTools.first())
-                            onToolStarted?.invoke(finalTools.first())
-                            runToolsSequential(finalTools, waitForSpeechFinishMs = 0L)
                         }
                     }
                 }
@@ -1027,18 +1038,14 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                                 onTranscriptReceived.invoke(cleanResponse)
                             }
 
-                            if (!toolExecutedThisTurn) {
-                                val finalTools = extractAllTools(currentAssistantResponse.toString())
-                                if (finalTools.isNotEmpty()) {
-                                    Log.d("latency", "[FIRST_TOOL_CALL_RECEIVED] [Timestamp: ${System.currentTimeMillis()}] First tool call tag detected in stream: ${finalTools.first()}")
-                                    Log.d(TAG, "TOOL_SELECTED | Tool triggered silently from modelTurn: $finalTools")
-                                    toolExecutedThisTurn = true
+                            if (!suppressAudioThisTurn) {
+                                val streamedTools = extractAllTools(currentAssistantResponse.toString())
+                                if (streamedTools.isNotEmpty()) {
+                                    Log.d("latency", "[FIRST_TOOL_CALL_RECEIVED] [Timestamp: ${System.currentTimeMillis()}] First tool call tag detected in stream: ${streamedTools.first()}")
+                                    Log.d(TAG, "TOOL_STREAM_DETECTED | Silencing audio & waiting for turnComplete to capture all tools: $streamedTools")
                                     suppressAudioThisTurn = true
                                     deferredTurnTools = null
                                     onInterrupted?.invoke()
-                                    TaskOrchestrator.recordToolStart(finalTools.first())
-                                    onToolStarted?.invoke(finalTools.first())
-                                    runToolsSequential(finalTools, waitForSpeechFinishMs = 0L)
                                 }
                             }
                         }
@@ -1099,13 +1106,14 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                 if (!queuedTools.isNullOrEmpty()) {
                     Log.d(TAG, "⚡ Executing queued tools after speech turnComplete: $queuedTools (hadAudio=$hadAudioThisTurn)")
                     runToolsSequential(queuedTools, waitForSpeechFinishMs = if (hadAudioThisTurn) 550L else 0L)
-                } else if (!toolExecutedThisTurn && !userSaid.startsWith("[SYSTEM]") && userSaid.isNotBlank()) {
-                    val toolsFromResponse = extractAllTools(maxSaid)
-                    val toolFromSpeech = if (toolsFromResponse.isEmpty()) extractToolFromSpeech(userSaid) else null
-                    val finalTools = if (toolsFromResponse.isNotEmpty()) toolsFromResponse else (toolFromSpeech?.let { listOf(it) } ?: emptyList())
+                } else if (!toolExecutedThisTurn && !userSaid.startsWith("[SYSTEM]")) {
+                    // Trust Gemini's own tool tags as the single source of truth — do NOT run aggressive
+                    // keyword/regex fallback (extractToolFromSpeech) on normal conversation or questions
+                    // like "search kyu kiya?" / "kyu ki?" / "call kyu lagaya?".
+                    val finalTools = extractAllTools(maxSaid)
 
                     if (finalTools.isNotEmpty()) {
-                        Log.d(TAG, "⚡ Fail-safe tools triggered: $finalTools (fromResponse=${toolsFromResponse.isNotEmpty()})")
+                        Log.d(TAG, "⚡ Executing all tools for turn: $finalTools")
                         toolExecutedThisTurn = true
                         onInterrupted?.invoke()
                         TaskOrchestrator.recordToolStart(finalTools.first())
@@ -1164,6 +1172,7 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                 }
 
                 currentUserSpeech.clear()
+                turnSawUserSpeech = false
                 currentAssistantResponse.clear()
                 toolExecutedThisTurn = false
                 isFirstResponseChunk = true
@@ -1211,10 +1220,24 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
     @Volatile
     private var pendingGreetingTrigger = false
 
+    fun hasActiveSpeechOrWork(): Boolean {
+        return turnSawUserSpeech ||
+            currentUserSpeech.isNotEmpty() ||
+            currentAssistantResponse.isNotEmpty() ||
+            toolExecutedThisTurn ||
+            synchronized(toolQueueLock) { toolQueue.isNotEmpty() } ||
+            activeToolJob?.isActive == true
+    }
+
     fun sendGreetingTrigger() {
         if (!setupSent || webSocketClient?.isOpen != true) {
             pendingGreetingTrigger = true
             Log.d(TAG, "⏰ Gemini WebSocket not ready yet — queued greeting trigger for setupComplete")
+            return
+        }
+        if (hasActiveSpeechOrWork()) {
+            pendingGreetingTrigger = false
+            Log.d(TAG, "⏭️ Skipping greeting trigger — user speech or task already active")
             return
         }
         pendingGreetingTrigger = false
@@ -1281,6 +1304,7 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
         VoiceSessionController.logGeminiDisconnectRequest(caller, reason)
         ConversationalStateManager.transitionTo(ConversationalState.IDLE, "Disconnect requested by $caller ($reason)", "GeminiLiveSession")
         stopKeepAlive()
+        synchronized(toolQueueLock) { toolQueue.clear() }
         activeToolJob?.cancel()
         TaskCancellationManager.cancelActiveTask()
         TaskOrchestrator.resetAll()
@@ -1322,12 +1346,23 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
         val uniqueTools = resolvedTools.distinct()
         if (uniqueTools.isEmpty()) return
 
+        // Enqueue all tasks in strict FIFO order without cancelling an in-flight queue
+        val shouldStartWorker = synchronized(toolQueueLock) {
+            uniqueTools.forEach { tool ->
+                if (!toolQueue.contains(tool)) {
+                    toolQueue.addLast(tool)
+                }
+            }
+            activeToolJob?.isActive != true
+        }
+        Log.i(TAG, "📥 [TOOL_QUEUE] Enqueued=${uniqueTools} | pendingCount=${synchronized(toolQueueLock) { toolQueue.size }} | startWorker=$shouldStartWorker")
+        if (!shouldStartWorker) return
+
         val reqId = currentTurnRequestId
         LatencyTracker.markToolStart(reqId)
 
-        ConversationalStateManager.transitionTo(ConversationalState.EXECUTING, "Tool execution started: ${uniqueTools.joinToString()}", "GeminiLiveSession")
+        ConversationalStateManager.transitionTo(ConversationalState.EXECUTING, "Tool queue started: ${uniqueTools.joinToString()}", "GeminiLiveSession")
 
-        activeToolJob?.cancel()
         val taskId = TaskCancellationManager.startNewTask()
 
         activeToolJob = scope.launch(Dispatchers.IO) {
@@ -1339,9 +1374,9 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                 var anyFailed = false
                 var allSucceeded = true
 
-                // Decompose multi-step task if needed
-                if (uniqueTools.size > 1) {
-                    val subtasks = uniqueTools.map { tool ->
+                val initialSnapshot = synchronized(toolQueueLock) { toolQueue.toList() }
+                if (initialSnapshot.size > 1) {
+                    val subtasks = initialSnapshot.map { tool ->
                         SubTask(
                             description = tool,
                             toolName = tool,
@@ -1349,13 +1384,18 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                         )
                     }
                     TaskOrchestrator.decomposeTask(
-                        objective = uniqueTools.joinToString(" -> "),
+                        objective = initialSnapshot.joinToString(" -> "),
                         subtasks = subtasks
                     )
                 }
 
-                for (toolClean in uniqueTools) {
+                while (true) {
+                    val toolClean = synchronized(toolQueueLock) {
+                        if (toolQueue.isEmpty()) null else toolQueue.removeFirst()
+                    } ?: break
+
                     if (!isActive || TaskCancellationManager.isCancelled(taskId)) {
+                        synchronized(toolQueueLock) { toolQueue.clear() }
                         Log.d(TAG, "TOOL_EXECUTION_CANCELLED | Task $taskId cancelled before executing $toolClean")
                         ConversationalStateManager.transitionTo(ConversationalState.CANCELLED, "Task cancelled", "GeminiLiveSession")
                         val cancelResult = ToolResult.cancelled(toolClean)
@@ -1363,15 +1403,16 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                         return@launch
                     }
 
-                    Log.d("latency", "[TOOL_EXECUTION_STARTED] [Timestamp: ${System.currentTimeMillis()}] Starting tool: $toolClean")
+                    Log.d("latency", "[TOOL_EXECUTION_STARTED] [Timestamp: ${System.currentTimeMillis()}] Starting queued tool: $toolClean")
                     Log.d(TAG, "TOOL_EXECUTION_STARTED | Starting: $toolClean for task: $taskId")
                     TaskOrchestrator.recordToolStart(toolClean)
 
-                    // Execute tool with structured evaluation
+                    // Execute one task completely before starting the next
                     val toolResult = ToolHandler.executeTool(toolClean, context)
                     Log.d(TAG, "TOOL_EXECUTION_RESULT | Tool $toolClean returned status=${toolResult.status} raw=${toolResult.rawResult}")
 
                     if (!isActive || TaskCancellationManager.isCancelled(taskId)) {
+                        synchronized(toolQueueLock) { toolQueue.clear() }
                         ConversationalStateManager.transitionTo(ConversationalState.CANCELLED, "Task cancelled during $toolClean", "GeminiLiveSession")
                         TaskOrchestrator.recordToolResult(ToolResult.cancelled(toolClean))
                         return@launch
@@ -1393,14 +1434,61 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                     executedResults.add(toolResult)
                     onToolFinished?.invoke(toolClean)
 
-                    // MULTI-STEP HARD RULE: If a step fails, stop immediately! Do not continue to subsequent steps.
-                    if (!toolResult.isSuccess && toolsList.size > 1) {
-                        Log.w(TAG, "⚠️ Multi-step step failed at '$toolClean'. Aborting remaining steps.")
-                        TaskOrchestrator.abortMultiStepOnFailure(toolClean, toolResult.errorMessage ?: toolResult.rawResult)
+                    // Stop draining only if user disambiguation (PARTIAL) is required
+                    if (toolResult.status == ToolStatus.PARTIAL) {
+                        val hasMore = synchronized(toolQueueLock) { toolQueue.isNotEmpty() }
+                        if (hasMore) {
+                            Log.w(TAG, "⚠️ Tool '$toolClean' requires user input (PARTIAL). Clearing remaining queued steps.")
+                            synchronized(toolQueueLock) { toolQueue.clear() }
+                        }
                         break
                     }
 
-                    delay(50)
+                    // Wait for actual async task completion (Camera/Selfie, WhatsApp) before starting the next queued task
+                    val tLower = toolClean.lowercase()
+                    if (tLower == "selfie" || tLower == "take_photo" || tLower.startsWith("photo_countdown") ||
+                        tLower.startsWith("selfie_countdown") || tLower.startsWith("record_video") ||
+                        tLower.startsWith("video_record") || tLower.startsWith("selfie_video")
+                    ) {
+                        // Phase 1: Wait until NovaCameraActivity actually opens (up to 3s)
+                        var launchWaitMs = 0L
+                        while (NovaCameraActivity.activeInstance == null && launchWaitMs < 3000L && isActive && !TaskCancellationManager.isCancelled(taskId)) {
+                            delay(150L)
+                            launchWaitMs += 150L
+                        }
+                        // Phase 2: Wait until NovaCameraActivity finishes capturing & closes (up to 25s)
+                        var waitedMs = 0L
+                        while (NovaCameraActivity.activeInstance != null && waitedMs < 25000L && isActive && !TaskCancellationManager.isCancelled(taskId)) {
+                            delay(200L)
+                            waitedMs += 200L
+                        }
+                        // Phase 3: Extra settle so CameraDevice.onClosed() completes cleanly before next app opens
+                        Log.d(TAG, "✅ [TOOL_QUEUE] Camera task '$toolClean' finished (launch=${launchWaitMs}ms, open=${waitedMs}ms) — settling 1500ms")
+                        delay(1500L)
+                    } else if (tLower.startsWith("whatsapp")) {
+                        // Phase 1: Give WhatsAppManager a moment to start, then wait until send completes (up to 25s)
+                        delay(600L)
+                        var waitedMs = 600L
+                        while (WhatsAppManager.isBusy() && waitedMs < 25000L && isActive && !TaskCancellationManager.isCancelled(taskId)) {
+                            delay(200L)
+                            waitedMs += 200L
+                        }
+                        // Phase 2: Extra settle so WhatsApp finishes navigating back to chat list before next task
+                        Log.d(TAG, "✅ [TOOL_QUEUE] WhatsApp task '$toolClean' finished after ${waitedMs}ms — settling 1800ms")
+                        delay(1800L)
+                    } else if (synchronized(toolQueueLock) { toolQueue.isNotEmpty() }) {
+                        val settleMs = if (
+                            tLower.startsWith("open_app:") || tLower.startsWith("youtube") ||
+                            tLower.startsWith("spotify") || tLower.startsWith("call:") ||
+                            tLower.startsWith("call_speaker:") || tLower.startsWith("sms:") ||
+                            tLower.startsWith("maps") || tLower.startsWith("rapido") ||
+                            tLower.startsWith("amazon") || tLower.startsWith("qr_pay") ||
+                            tLower.startsWith("search:") || tLower.startsWith("google:") ||
+                            tLower.startsWith("web_search:")
+                        ) 2500L else 600L
+                        Log.d(TAG, "⏳ [TOOL_QUEUE] Settling ${settleMs}ms after '$toolClean' before next task")
+                        delay(settleMs)
+                    }
                 }
 
                 LatencyTracker.markToolComplete(reqId)
@@ -1431,7 +1519,7 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
 
                     when {
                         finalResult.startsWith("[SYSTEM]") -> {
-                            // Already fully formatted system prompt (e.g. from analyze_screen, analyze_scene)
+                            // Already fully formatted system prompt (fresh screen image is attached inline atomically)
                             injectMessage(finalResult)
                         }
 
@@ -1506,7 +1594,10 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                                     toolLower.startsWith("web_search:") || toolLower.startsWith("gemini_search:") ||
                                     toolLower.startsWith("khojo:") || toolLower.startsWith("amazon")
 
-                            if (isDataTool) {
+                            val isTouchGuardOn = toolLower == "touch_guard_on" || toolLower == "touch_guard:on" || toolLower == "anti_theft_on"
+                            if (isTouchGuardOn) {
+                                injectMessage("[SYSTEM] TOOL_RESULT: SUCCESS | Data: $finalResult. $callName ko sirf yeh bolo: Touch guard on kar diya hai!")
+                            } else if (isDataTool) {
                                 injectMessage("[SYSTEM] TOOL_RESULT: SUCCESS | Data: $finalResult. $callName ke sawaal ka direct aur accurate answer do.")
                             } else {
                                 // Action tool succeeded — stay silent (user already got pre-action ack; no post-action chatter)

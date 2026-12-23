@@ -1,4 +1,4 @@
-﻿package com.max.assistant
+package com.max.assistant
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
@@ -47,6 +47,16 @@ class MJAccessibilityService : AccessibilityService() {
             "com.oneplus.dialer",
             "com.vivo.incallui",
             "com.vivo.phone",
+            "com.vivo.dialer",
+            "com.realme.dialer",
+            "com.oppo.dialer",
+            "com.oneplus.incallui",
+            "com.motorola.dialer",
+            "com.nothing.dialer",
+            "com.transsion.dialer",
+            "com.sh.smart.caller",
+            "com.huawei.phone",
+            "com.asus.contacts",
             "com.truecaller",
             "com.android.phone",
             "com.android.server.telecom"
@@ -1435,7 +1445,8 @@ class MJAccessibilityService : AccessibilityService() {
             if (callRoots.isEmpty()) return false
 
             val speakerKeywords = listOf(
-                "speaker", "speakerphone", "loudspeaker", "स्पीकर", "handsfree",
+                "speaker", "speakerphone", "loudspeaker", "स्पीकर", "लाउडस्पीकर",
+                "handsfree", "hands-free", "hands free",
                 "audio route", "audio_button", "speaker_button"
             )
 
@@ -1459,15 +1470,26 @@ class MJAccessibilityService : AccessibilityService() {
                 "com.miui.incallui:id/speaker",
                 "com.miui.incallui:id/btn_speaker",
                 "com.miui.incallui:id/audio_btn",
+                "com.xiaomi.incallui:id/speaker",
+                "com.xiaomi.incallui:id/btn_speaker",
                 "com.oplus.dialer:id/speaker_btn",
                 "com.oplus.dialer:id/incall_speaker",
+                "com.oplus.incallui:id/speaker",
                 "com.oneplus.dialer:id/speaker_btn",
+                "com.oneplus.incallui:id/speaker",
                 "com.coloros.incallui:id/speaker",
+                "com.coloros.incallui:id/btn_speaker",
+                "com.realme.dialer:id/speaker_btn",
                 "com.vivo.incallui:id/speaker",
                 "com.vivo.phone:id/speaker",
+                "com.vivo.phone:id/btn_speaker",
+                "com.truecaller:id/speaker",
+                "com.truecaller:id/incall_speaker",
                 "com.whatsapp:id/speaker_btn",
                 "com.whatsapp:id/call_speaker_btn",
-                "com.whatsapp:id/toggle_speaker_btn"
+                "com.whatsapp:id/toggle_speaker_btn",
+                "com.whatsapp.w4b:id/speaker_btn",
+                "com.whatsapp.w4b:id/call_speaker_btn"
             )
 
             fun isExplicitlyActiveSpeaker(node: AccessibilityNodeInfo, text: String, desc: String): Boolean {
@@ -1511,8 +1533,8 @@ class MJAccessibilityService : AccessibilityService() {
                 return false
             }
 
-            // Step 1: Direct View ID check across all roots
-            for (root in roots) {
+            // Step 1: Direct View ID check across confirmed dialer/call roots only
+            for (root in callRoots) {
                 for (id in speakerViewIds) {
                     val nodes = root.findAccessibilityNodeInfosByViewId(id)
                     for (node in nodes) {
@@ -1527,7 +1549,10 @@ class MJAccessibilityService : AccessibilityService() {
 
                         if (clickNodeOrParents(node, "viewId=$id")) {
                             safeRecycle(node)
-                            return true
+                            // If this button is a generic audio route chooser, keep enforcer running
+                            // so the next scan clicks "Speaker" inside the popup menu.
+                            val isAudioChooser = id.contains("audio_button") || id.contains("audioButton") || id.contains("audio_btn")
+                            return !isAudioChooser
                         }
                         safeRecycle(node)
                     }
@@ -1535,8 +1560,8 @@ class MJAccessibilityService : AccessibilityService() {
             }
 
             // Step 2: Check for audio route popup / dialog choices (e.g. "Speaker" option in menu)
-            val directChoiceKeywords = listOf("speaker", "speakerphone", "loudspeaker", "स्पीकर")
-            for (root in roots) {
+            val directChoiceKeywords = listOf("speaker", "speakerphone", "loudspeaker", "स्पीकर", "लाउडस्पीकर")
+            for (root in callRoots) {
                 for (choiceKw in directChoiceKeywords) {
                     val foundNodes = root.findAccessibilityNodeInfosByText(choiceKw)
                     for (node in foundNodes) {
@@ -1589,7 +1614,7 @@ class MJAccessibilityService : AccessibilityService() {
                 return false
             }
 
-            for (root in roots) {
+            for (root in callRoots) {
                 if (searchAndClick(root)) {
                     return true
                 }

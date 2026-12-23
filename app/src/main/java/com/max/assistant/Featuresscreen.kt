@@ -346,18 +346,6 @@ fun FeaturesScreen(
                 accentColor = HeroCyan
             ),
             FeatureItem(
-                icon = Icons.Outlined.SwapVert,
-                titleEn = "Social & Reel Scroll",
-                titleHi = "रील्स व स्क्रीन स्क्रॉल",
-                titleHinglish = "Social & Reels Scroll",
-                badge = "Navigation",
-                descEn = "Voice commands to scroll pages, next/prev reels, and swipe shorts hands-free.",
-                descHi = "स्क्रीन को ऊपर-नीचे स्क्रॉल करने और रील्स बदलने के वॉयस निर्देश दें।",
-                descHinglish = "Reels, Shorts aur web pages ko bina hath lagaye voice se upar-neeche scroll karein.",
-                examples = listOf("\"scroll down\"", "\"next reel\"", "\"upar karo\""),
-                accentColor = HeroOrange
-            ),
-            FeatureItem(
                 icon = Icons.Outlined.AccessTime,
                 titleEn = "Reminders & Alarms",
                 titleHi = "रिमाइंडर और टाइमर",

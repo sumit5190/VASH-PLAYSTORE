@@ -1,4 +1,4 @@
-﻿package com.max.assistant
+package com.max.assistant
 
 import android.accessibilityservice.GestureDescription
 import android.content.Context
@@ -136,6 +136,19 @@ object SmartScrollEngine {
         val currentPkg = rootNode?.packageName?.toString() ?: ""
         val detectedMode = detectContentMode(currentPkg, rootNode, command.mode)
         rootNode?.let { safeRecycle(it) }
+
+        // Feature on hold: Reels & Shorts scrolling disabled for now
+        if (command.mode == ScrollMode.REEL || command.mode == ScrollMode.SHORTS ||
+            detectedMode == ScrollMode.REEL || detectedMode == ScrollMode.SHORTS
+        ) {
+            isScrollingActive.set(false)
+            Log.i(TAG, "⏸️ [SMART_SCROLL_HOLD] Reels/Shorts scroll feature is currently on hold")
+            return@withContext ScrollExecutionResult(
+                success = false,
+                reason = "FEATURE_ON_HOLD",
+                spokenResponse = "Boss, Reels aur Shorts scroll feature abhi hold par hai."
+            )
+        }
 
         Log.d(TAG, "🎬 [SMART_SCROLL_START] pkg='$currentPkg' detectedMode=$detectedMode command=$command taskId=$taskId")
 

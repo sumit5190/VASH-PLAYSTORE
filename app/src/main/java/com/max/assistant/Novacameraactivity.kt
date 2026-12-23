@@ -1,4 +1,4 @@
-﻿package com.max.assistant
+package com.max.assistant
 
 import android.Manifest
 import android.graphics.Bitmap
@@ -10,6 +10,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.delay
 import android.content.ContentValues
+import android.content.Intent
 import android.os.Build
 
 import android.os.Bundle
@@ -72,6 +73,7 @@ class NovaCameraActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_MODE      = "mode"
+        @Volatile var activeInstance: NovaCameraActivity? = null
         const val EXTRA_FACING    = "facing"
         const val EXTRA_COUNTDOWN = "countdown"
         const val EXTRA_DURATION  = "duration"
@@ -97,6 +99,7 @@ class NovaCameraActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        activeInstance = this
 
         val mode      = intent.getStringExtra(EXTRA_MODE)      ?: "photo"
         val facing    = intent.getStringExtra(EXTRA_FACING)    ?: "back"
@@ -232,7 +235,31 @@ class NovaCameraActivity : ComponentActivity() {
         startCamera()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val facing = intent.getStringExtra(EXTRA_FACING) ?: return
+        val target = if (facing == "front") CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
+        switchCamera(target)
+    }
+
+    fun switchCamera(targetFacing: Int? = null): Boolean {
+        return try {
+            val next = targetFacing ?: if (currentFacing == CameraSelector.LENS_FACING_BACK)
+                CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
+            runOnUiThread {
+                currentFacing = next
+                rebindCamera()
+            }
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "❌ switchCamera failed: ${e.message}")
+            false
+        }
+    }
+
     override fun onDestroy() {
+        if (activeInstance === this) activeInstance = null
         super.onDestroy()
         cameraExecutor.shutdown()
     }
@@ -275,12 +302,25 @@ class NovaCameraActivity : ComponentActivity() {
         videoCapture = VideoCapture.withOutput(recorder)
 
         try {
+            if (!cameraProvider.hasCamera(selector)) {
+                Log.w(TAG, "⚠️ Requested camera facing=$currentFacing not available on this device")
+                return
+            }
             cameraProvider.unbindAll()
-            camera = cameraProvider.bindToLifecycle(
-                this, selector, preview, imageCapture, videoCapture
-            )
+            camera = try {
+                cameraProvider.bindToLifecycle(
+                    this, selector, preview, imageCapture, videoCapture
+                )
+            } catch (comboEx: Exception) {
+                // Universal fallback for OEM/budget phones that don't support Preview+ImageCapture+VideoCapture simultaneously
+                Log.w(TAG, "⚠️ 3-usecase bind failed (${comboEx.message}), falling back to Preview + ImageCapture")
+                cameraProvider.unbindAll()
+                cameraProvider.bindToLifecycle(
+                    this, selector, preview, imageCapture
+                )
+            }
             cameraReady = true
-            Log.d(TAG, "✅ Camera bound — ready")
+            Log.d(TAG, "✅ Camera bound — ready (facing=$currentFacing)")
 
             // Drain any deferred callbacks
             onCameraReadyCallbacks.forEach { it() }
@@ -363,7 +403,10 @@ class NovaCameraActivity : ComponentActivity() {
                         CameraManager.cameraResultCallback?.invoke(true, if (currentFacing == CameraSelector.LENS_FACING_FRONT) "Selfie click kar diya Boss!" else "Photo click kar diya Boss!")
                     }
 
-                    Handler(Looper.getMainLooper()).postDelayed({ finish() }, 600)
+                    val isPreviewOnly = intent.getStringExtra(EXTRA_MODE) == "preview"
+                    if (!isPreviewOnly) {
+                        Handler(Looper.getMainLooper()).postDelayed({ finish() }, 600)
+                    }
                 }
                 override fun onError(exc: ImageCaptureException) {
                     Log.e(TAG, "❌ Photo failed: ${exc.message}")
@@ -416,7 +459,10 @@ class NovaCameraActivity : ComponentActivity() {
                             Log.d(TAG, "✅ Video saved: ${event.outputResults.outputUri}")
                             Toast.makeText(this, "🎥 Video saved!", Toast.LENGTH_SHORT).show()
                             CameraManager.cameraResultCallback?.invoke(true, "Video saved successfully Boss!")
-                            Handler(Looper.getMainLooper()).postDelayed({ finish() }, 600)
+                            val isPreviewOnly = intent.getStringExtra(EXTRA_MODE) == "preview"
+                    if (!isPreviewOnly) {
+                        Handler(Looper.getMainLooper()).postDelayed({ finish() }, 600)
+                    }
                         } else {
                             Log.e(TAG, "❌ Recording error: ${event.error}")
                             Toast.makeText(this, "Recording failed!", Toast.LENGTH_SHORT).show()
@@ -578,7 +624,7 @@ fun CameraScreen(
                 // Shutter / Record button
                 val buttonColor = when {
                     recordingActive -> Color(0xFFFF3B30)
-                    mode == "photo" -> Color.White
+                    mode == "photo" || mode == "preview" -> Color.White
                     else            -> Color.White
                 }
 
@@ -593,7 +639,7 @@ fun CameraScreen(
                             shape = CircleShape
                         )
                         .clickable {
-                            if (mode == "photo") onCapture()
+                            if (mode == "photo" || mode == "preview") onCapture()
                             else                 onRecordToggle()
                         },
                     contentAlignment = Alignment.Center
@@ -608,9 +654,9 @@ fun CameraScreen(
                         )
                     } else {
                         Icon(
-                            if (mode == "photo") Icons.Default.CameraAlt else Icons.Default.Videocam,
+                            if (mode == "photo" || mode == "preview") Icons.Default.CameraAlt else Icons.Default.Videocam,
                             contentDescription = null,
-                            tint = if (mode == "photo") Color.Black else Color(0xFFFF3B30),
+                            tint = if (mode == "photo" || mode == "preview") Color.Black else Color(0xFFFF3B30),
                             modifier = Modifier.size(36.dp)
                         )
                     }

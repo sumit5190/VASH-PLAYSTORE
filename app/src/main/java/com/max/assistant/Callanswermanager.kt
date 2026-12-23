@@ -1,4 +1,4 @@
-﻿package com.max.assistant
+package com.max.assistant
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -57,23 +57,28 @@ object CallAnswerManager {
             Log.e(TAG, "❌ Accessibility startSpeakerphoneEnforcer error: ${e.message}")
         }
 
-        // For outgoing calls, AudioManager.mode switches to IN_CALL after the dialer initializes.
-        // Schedule delayed attempts to set speaker on AudioManager as well.
+        // For outgoing calls across OEM dialers (Samsung, Vivo, Oppo, Realme, OnePlus, Xiaomi, etc.),
+        // AudioManager.mode switches to IN_CALL after the dialer initializes — retry cleanly until active.
         CoroutineScope(Dispatchers.IO).launch {
-            listOf(1200L, 2500L).forEach { waitTime ->
+            var sawActiveCall = false
+            listOf(500L, 1200L, 2500L, 4000L, 6000L, 8000L, 10000L).forEach { waitTime ->
                 delay(waitTime)
                 try {
-                    val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                    if (am != null) {
-                        @Suppress("DEPRECATION")
-                        am.isSpeakerphoneOn = true
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            val speakerDevice = am.availableCommunicationDevices.firstOrNull {
-                                it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
-                            }
-                            if (speakerDevice != null) {
-                                am.setCommunicationDevice(speakerDevice)
-                            }
+                    val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return@forEach
+                    val inCall = am.mode == AudioManager.MODE_IN_CALL ||
+                        am.mode == AudioManager.MODE_IN_COMMUNICATION ||
+                        am.mode == AudioManager.MODE_RINGTONE
+                    if (inCall) sawActiveCall = true
+                    if (sawActiveCall && !inCall && waitTime >= 2500L) return@launch
+
+                    @Suppress("DEPRECATION")
+                    am.isSpeakerphoneOn = true
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        val speakerDevice = am.availableCommunicationDevices.firstOrNull {
+                            it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                        }
+                        if (speakerDevice != null) {
+                            am.setCommunicationDevice(speakerDevice)
                         }
                     }
                 } catch (_: Exception) {}

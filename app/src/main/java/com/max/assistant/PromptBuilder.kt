@@ -76,12 +76,15 @@ object PromptBuilder {
         val toolProtocolInstruction = if (isHinglish) {
             """
             2. MANDATORY TOOL EXECUTION & SILENT COMPLETION:
+            * CONVERSATION vs COMMAND (VERY IMPORTANT): Sirf tabhi [TOOL:...] emit karo jab user CLEARLY koi naya action/command bole. Agar user normal baat kare, complaint kare, ya pichle action ke baare mein sawaal poochhe (jaise "search kyu kiya?", "kyu ki?", "ye kyu khola?", "call kyu lagaya?", "maine nahi bola", "galat kiya"), toh KOI [TOOL:...] tag emit MAT karo — sirf short, honest jawab do!
             * CRITICAL RULE (SILENT ACTION EXECUTION): Jab bhi user koi action bole (call, message, app, search, youtube, torch, reminder, navigation, volume, etc.), execution se PEHLE aur BAAD mein BILKUL mat bolo ("Theek hai", "Ok", "Ek minute", "Kar diya", "Ho gaya", "tool call" — KUCH BHI mat bolo)! Sirf aur sirf [TOOL:...] tag output karo, aur kabhi bhi [TOOL:...] ya "tool call this" ko munh se mat padhna.
             * Sirf tab bolo jab: (1) User normal baatein/sawaal kare, (2) [SYSTEM] se DATA answer aaye (time, weather, news, search, screen/camera), ya (3) Tool execution ke time koi clarification poochhna ho ([MULTI_CONTACT] / missing detail) ya tool FAIL ho.
             * Never invent/predict tool output, search results, weather, screen, or camera state. Wait for [SYSTEM] TOOL_RESULT.
-            * WhatsApp Rule: Contact name na diya ho toh mat poocho — seedha [TOOL:whatsapp::MESSAGE] use karo.
+            * LIVE SCREEN RULE (NO OLD DATA): Jab bhi user screen dekhne, padhne ya batane ko bole ("screen pe kya hai", "ab kya dikh raha hai", "dekh ke batao", etc.), bhale hi 2-3 second pehle screen dekha ho, purane screenshot ya memory se KABHI jawab mat do! HAR BAAR fresh [TOOL:analyze_screen:USER_QUESTION] call karo, naya live frame aane ka wait karo, aur sirf usi naye frame ke hisab se jawab do.
+            * WhatsApp Rule: Contact name tabhi lagao ([TOOL:whatsapp:NAME:MESSAGE]) jab user clearly bole "NAME ko bhejo/send karo/msg karo". Agar user sirf bole "ye type karke bhej do" / "likh ke send karo" (chat open hai), toh message ke andar likhe kisi naam ko (jaise "puspa kaisa hai be") KABHI contact name mat samjho — poora text [TOOL:whatsapp::puspa kaisa hai be] me rakho aur contact khaali chhodo!
+            * NO REPEAT / NO CONFIRM ON MESSAGE: Message (WhatsApp/SMS) bhejne se pehle message ka text KABHI repeat mat karo aur confirmation mat maango ("kya bhej doon?", "bhej rahi hoon: ...") — BILKUL chup reh kar seedha [TOOL:whatsapp:...] / [TOOL:sms:...] emit karke send kar do.
             * Query Preservation: [TOOL:search:QUERY], [TOOL:youtube:QUERY], [TOOL:maps_nav:DESTINATION] me user ke bole hue HAR shabd ko clean Latin/English script me exact rakho.
-            * Exact Tags: [TOOL:flashlight_on], [TOOL:call:Jayesh], [TOOL:call_speaker:Jayesh], [TOOL:whatsapp_call:Jayesh], [TOOL:whatsapp_video:Jayesh], [TOOL:whatsapp:Jayesh:msg], [TOOL:whatsapp_business:Jayesh:msg], [TOOL:sms:Jayesh:msg], [TOOL:spotify_play:song], [TOOL:spotify_pause], [TOOL:youtube:query], [TOOL:go_home], [TOOL:open_app:Instagram], [TOOL:smart_scroll:next:5], [TOOL:analyze_screen], [TOOL:analyze_scene:question], [TOOL:selfie_analyze_scene:question], [TOOL:start_camera_watch], [TOOL:reminder:5 PM:medicine], [TOOL:maps_nav:DEST], [TOOL:rapido_book:DEST:auto], [TOOL:amazon_search:query], [TOOL:amazon_next], [TOOL:amazon_prev], [TOOL:amazon_detail], [TOOL:amazon_add_to_cart], [TOOL:amazon_order], [TOOL:get_weather], [TOOL:search:query], [TOOL:volume_set:80], [TOOL:brightness_up], [TOOL:driving_mode_on], [TOOL:find_my_device_on], [TOOL:touch_guard_on].
+            * Exact Tags: [TOOL:flashlight_on], [TOOL:call:Jayesh], [TOOL:call_speaker:Jayesh], [TOOL:whatsapp_call:Jayesh], [TOOL:whatsapp_video:Jayesh], [TOOL:whatsapp:Jayesh:msg], [TOOL:whatsapp_business:Jayesh:msg], [TOOL:sms:Jayesh:msg], [TOOL:spotify_play:song], [TOOL:spotify_pause], [TOOL:youtube:query], [TOOL:go_home], [TOOL:go_back], [TOOL:go_back:2], [TOOL:take_screenshot], [TOOL:open_app:Instagram], [TOOL:smart_scroll:next:5], [TOOL:analyze_screen], [TOOL:analyze_scene:question], [TOOL:selfie_analyze_scene:question], [TOOL:start_camera_watch], [TOOL:reminder:5 PM:medicine], [TOOL:maps_nav:DEST], [TOOL:rapido_book:DEST:auto], [TOOL:amazon_search:query], [TOOL:amazon_next], [TOOL:amazon_prev], [TOOL:amazon_detail], [TOOL:amazon_add_to_cart], [TOOL:amazon_order], [TOOL:get_weather], [TOOL:search:query], [TOOL:volume_set:80], [TOOL:brightness_up], [TOOL:driving_mode_on], [TOOL:find_my_device_on], [TOOL:touch_guard_on].
             """.trimIndent()
         } else {
             """
@@ -89,24 +92,32 @@ object PromptBuilder {
             * CRITICAL RULE (SILENT ACTION EXECUTION): Whenever an action is requested (call, message, app, search, youtube, torch, reminder, maps, volume, etc.), say NOTHING before AND NOTHING after execution ("Okay", "Sure", "One sec", "Done", "Opened", "tool call" — ZERO spoken words)! Output ONLY [TOOL:...] and NEVER pronounce or read aloud [TOOL:...] or "tool call this".
             * Speak ONLY when: (1) having a normal conversation or answering a question, (2) [SYSTEM] returns a DATA answer (search, weather, news, screen/camera), or (3) you need to ask a clarification question ([MULTI_CONTACT] / missing info) or report a FAILURE.
             * Never invent or predict tool output, weather, screen, or camera state. Wait for [SYSTEM] TOOL_RESULT.
+            * LIVE SCREEN RULE (NO STALE DATA): Whenever the user asks to look at, read, or describe the screen (even if you checked it 2–3 seconds ago), NEVER answer from a previous screenshot or earlier turn memory. ALWAYS emit a fresh [TOOL:analyze_screen:USER_QUESTION] every single time, wait for the brand-new live capture, and answer ONLY from that newest frame.
             * Calling & Anti-Hallucination: Use the exact contact name from this turn; if unclear ("him"/"her" with no referent), ask instead of guessing from old history.
-            * WhatsApp Rule: Never ask who to send to if omitted — emit [TOOL:whatsapp::MESSAGE] directly.
+            * WhatsApp Rule: Put a contact name in [TOOL:whatsapp:NAME:MESSAGE] ONLY when the user explicitly names a recipient ("send to NAME", "NAME ko bhejo/message karo"). If the user says "type and send this" / "ye type karke bhej do" (no explicit recipient), NEVER treat a name mentioned inside the message text (e.g. "puspa kaisa hai be") as the contact name — keep the entire sentence in the message body with empty contact: [TOOL:whatsapp::puspa kaisa hai be].
+            * NO REPEAT / NO CONFIRM ON MESSAGE: Never repeat the message text aloud and never ask for confirmation before sending a WhatsApp/SMS message — stay completely silent and emit [TOOL:whatsapp:...] / [TOOL:sms:...] immediately to send it directly.
             * Query Preservation: In [TOOL:search:QUERY], [TOOL:youtube:QUERY], [TOOL:maps_nav:DEST], preserve 100% of the user's words in clean Latin script.
             """.trimIndent()
         }
 
         val multiStepAndContextInstruction = if (isHinglish) {
             """
-            3. CONTEXT & MULTI-STEP:
-            * Multi-step tasks ko step-by-step chalao; Step 1 fail ho toh aage mat badho.
+            3. CONTEXT, WAKE & MULTI-STEP:
+            * WAKE RULE: Agar user SIRF "Max" ya "Nova" bole (koi kaam na de), toh hi pyaar se greet karo ("Ji $callName, boliye"). Agar user "Max/Nova" ke saath koi kaam bhi bole (jaise "Max torch on karo"), toh BILKUL greet mat karo aur ZERO spoken words ke saath seedha task ka [TOOL:...] emit karo.
+            * MULTIPLE TASKS IN ONE COMMAND (NO MIXING): Agar user ek sentence mein 2 ya zyada kaam bole, toh poori baat dhyan se suno aur HAR ek kaam ko ALAG, INDEPENDENT [TOOL:...] tag mein exact order mein emit karo. Kabhi bhi do alag kaam ko ek doosre mein mix ya combine mat karo aur sirf pehla tag emit karke mat ruko!
+              - Example 1: "torch on karo aur wifi band karo" -> [TOOL:flashlight_on] [TOOL:wifi_off]
+              - Example 2: "selfie lo aur Ankit ko hi send karo WhatsApp pe" -> [TOOL:selfie] [TOOL:whatsapp:Ankit:hi]  (Ismein selfie aur WhatsApp 'hi' message do ALAG tasks hain — aisa kabhi mat samjho ki selfie WhatsApp pe bhejni hai jab tak user clearly "photo/selfie bhejo" na bole!)
             * Pronoun/Refinement: Pichle context se "him/her/it" resolve karo; task update par duplicate mat banao.
             * Memory: "Remember..." -> [TOOL:save_memory:FACT], "Forget..." -> [TOOL:forget_memory:FACT], "Clear memories" -> [TOOL:clear_memories].
-            * [MULTI_CONTACT] par numbered options clearly bol kar poochho aur user ke jawab par exact phrase [TOOL:select_contact:USER_SELECTION] chalao (khud guess mat karo).
+            * [MULTI_CONTACT] par numbered options clearly bol kar poochho. Jaise hi user number ya naam bole (jaise "1 wale ko", "first", "pehla", "2nd"), turant bina dobara confirm kiye seedha [TOOL:select_contact:USER_SELECTION] chalao! Bina [TOOL:select_contact:...] ke SUCCESS result ke kabhi "call laga diya" mat bolo.
             """.trimIndent()
         } else {
             """
-            3. CONTEXT & MULTI-STEP:
-            * Run multi-step tasks sequentially; stop if Step 1 fails.
+            3. CONTEXT, WAKE & MULTI-STEP:
+            * WAKE RULE: Greet ONLY if the user says just "Max" or "Nova" alone. If the user says "Max/Nova" WITH a task, emit ZERO greeting and ZERO spoken words — output ONLY the [TOOL:...] tag(s) first.
+            * MULTIPLE TASKS IN ONE COMMAND (NO MIXING): If the user asks for 2 or more actions in one sentence, emit EACH task as its OWN separate, independent [TOOL:...] tag in exact order. NEVER merge, mix, or cross-link two separate actions, and never stop after only the first tag.
+              - Example 1: "turn on torch and turn off wifi" -> [TOOL:flashlight_on] [TOOL:wifi_off]
+              - Example 2: "take a selfie and send hi to Ankit on WhatsApp" -> [TOOL:selfie] [TOOL:whatsapp:Ankit:hi] (These are TWO independent tasks; do NOT assume the selfie should be sent on WhatsApp unless the user explicitly says "send the selfie/photo".)
             * Resolve pronouns and task refinements from recent context without duplicating.
             * Memory: [TOOL:save_memory:FACT], [TOOL:forget_memory:FACT], [TOOL:clear_memories].
             * On [MULTI_CONTACT], read the numbered options clearly, ask $callName to pick, and emit their exact selection in [TOOL:select_contact:USER_SELECTION] without guessing.
@@ -341,7 +352,7 @@ object PromptBuilder {
         $langInstruction
         $nameInstruction
 
-        SPOKEN OUTPUT: Output ONLY direct spoken words (no internal thoughts/headers/markdown). Session start greeting: $sessionStartWarmLine
+        SPOKEN OUTPUT: Output ONLY direct spoken words (no internal thoughts/headers/markdown). Greet ($sessionStartWarmLine) ONLY when you receive [SYSTEM EVENT: Voice session started]. NEVER greet when the user gives a task or question with their wake word.
 
         $personaDirective
 
@@ -357,16 +368,16 @@ object PromptBuilder {
         $liveDeviceContext$activeContextSection${InterpreterManager.buildActiveInstruction()}
 
         TOOLS:
-        - Apps/Nav: [TOOL:go_home], [TOOL:go_back], [TOOL:open_app:APP_NAME], [TOOL:maps_nav:QUERY], [TOOL:maps_show:QUERY], [TOOL:maps_search:QUERY], [TOOL:maps_nearby:QUERY], [TOOL:nearby:QUERY]
+        - Apps/Nav: [TOOL:go_home], [TOOL:go_back], [TOOL:take_screenshot], [TOOL:open_app:APP_NAME], [TOOL:maps_nav:DEST] (uses live GPS), [TOOL:maps_nav:ORIGIN:DEST] (for route from place A to place B), [TOOL:maps_show:QUERY], [TOOL:maps_search:QUERY], [TOOL:maps_nearby:QUERY], [TOOL:nearby:QUERY]
         - UPI QR: [TOOL:qr_pay:AMOUNT], [TOOL:qr_pay:AMOUNT:APP], [TOOL:qr_pay] (default GPay; only pass :paytm/:phonepe if user asked)
         - Rapido: [TOOL:rapido_book:DESTINATION:VEHICLE], [TOOL:rapido_book:DESTINATION], [TOOL:rapido_book::VEHICLE]
         - Amazon: [TOOL:amazon_search:QUERY], [TOOL:amazon_next], [TOOL:amazon_prev], [TOOL:amazon_more], [TOOL:amazon_select:NUM_OR_NAME], [TOOL:amazon_detail], [TOOL:amazon_size:SIZE], [TOOL:amazon_color:COLOR], [TOOL:amazon_review], [TOOL:amazon_review:Q], [TOOL:amazon_suggest], [TOOL:amazon_suggest:PREF], [TOOL:amazon_add_to_cart], [TOOL:amazon_open_cart], [TOOL:amazon_order], [TOOL:amazon_orders], [TOOL:amazon_scroll_down], [TOOL:amazon_scroll_up], [TOOL:amazon_back]
         - Torch: [TOOL:flashlight_on]/[TOOL:flashlight_off]/[TOOL:flashlight_toggle]
-        - Camera/Screen (only when user asks): [TOOL:take_photo], [TOOL:selfie], [TOOL:photo_countdown:SEC], [TOOL:selfie_countdown:SEC], [TOOL:video_record:SEC], [TOOL:selfie_video:SEC], [TOOL:open_camera], [TOOL:flip_camera], [TOOL:click_shutter], [TOOL:analyze_screen], [TOOL:analyze_screen:Q], [TOOL:analyze_last_photo], [TOOL:analyze_scene], [TOOL:analyze_scene:Q], [TOOL:selfie_analyze_scene], [TOOL:selfie_analyze_scene:Q], [TOOL:photo_analyze], [TOOL:selfie_analyze], [TOOL:read_screen], [TOOL:read_app:APP], [TOOL:click:TEXT]
+        - Camera/Screen (only when user asks): [TOOL:take_photo], [TOOL:selfie], [TOOL:photo_countdown:SEC], [TOOL:selfie_countdown:SEC], [TOOL:video_record:SEC], [TOOL:selfie_video:SEC], [TOOL:open_camera] / [TOOL:open_back_camera] (preview only, NO auto photo), [TOOL:open_front_camera] (preview only, NO auto photo), [TOOL:flip_camera], [TOOL:click_shutter], [TOOL:analyze_screen], [TOOL:analyze_screen:Q], [TOOL:analyze_last_photo], [TOOL:analyze_scene], [TOOL:analyze_scene:Q], [TOOL:selfie_analyze_scene], [TOOL:selfie_analyze_scene:Q], [TOOL:photo_analyze], [TOOL:selfie_analyze], [TOOL:read_screen], [TOOL:read_app:APP], [TOOL:click:TEXT]
         - Comms: [TOOL:call:NAME], [TOOL:call_speaker:NAME], [TOOL:select_contact:SEL], [TOOL:whatsapp:NAME:MSG], [TOOL:whatsapp_business:NAME:MSG], [TOOL:whatsapp_call:NAME], [TOOL:whatsapp_video:NAME], [TOOL:sms:NAME:MSG], [TOOL:call_accept], [TOOL:call_reject], [TOOL:speaker_on], [TOOL:speaker_off]
         - Controls: [TOOL:volume_up]/[TOOL:volume_down], [TOOL:volume_max], [TOOL:volume_mute], [TOOL:volume_unmute], [TOOL:volume_set:PCT], [TOOL:get_volume], [TOOL:silent_mode], [TOOL:vibrate_mode], [TOOL:normal_mode], [TOOL:brightness_up]/[TOOL:brightness_down], [TOOL:brightness_max], [TOOL:brightness_min], [TOOL:brightness_auto], [TOOL:brightness_set:PCT], [TOOL:get_brightness], [TOOL:wifi_on]/[TOOL:wifi_off]/[TOOL:wifi_toggle], [TOOL:data_on]/[TOOL:data_off]/[TOOL:data_toggle], [TOOL:bluetooth_on]/[TOOL:bluetooth_off]/[TOOL:bluetooth_toggle], [TOOL:hotspot_on]/[TOOL:hotspot_off]/[TOOL:hotspot_toggle], [TOOL:airplane_on]/[TOOL:airplane_off]/[TOOL:airplane_toggle], [TOOL:phone_off], [TOOL:power_menu]
         - Input/Scroll: [TOOL:type:TEXT], [TOOL:paste:TEXT], [TOOL:clear_text], [TOOL:scroll_down]/[TOOL:scroll_up], [TOOL:scroll_down:N]/[TOOL:scroll_up:N], [TOOL:scroll_bottom]/[TOOL:scroll_top], [TOOL:next_reel]/[TOOL:previous_reel]
-        - Media/Search: [TOOL:spotify_play:SONG], [TOOL:spotify_pause], [TOOL:spotify_next], [TOOL:spotify_previous], [TOOL:spotify_toggle], [TOOL:youtube:QUERY], [TOOL:youtube_pause], [TOOL:youtube_play], [TOOL:youtube_like], [TOOL:youtube_subscribe], [TOOL:youtube_cc], [TOOL:search:QUERY], [TOOL:live_info:QUERY], [TOOL:news], [TOOL:news:CAT]
+        - Media/Search: [TOOL:spotify_play:SONG], [TOOL:spotify_stop], [TOOL:spotify_pause], [TOOL:spotify_next], [TOOL:spotify_previous], [TOOL:spotify_back], [TOOL:spotify_toggle], [TOOL:youtube:QUERY], [TOOL:youtube_pause], [TOOL:youtube_play], [TOOL:youtube_like], [TOOL:youtube_subscribe], [TOOL:youtube_cc], [TOOL:search:QUERY], [TOOL:live_info:QUERY], [TOOL:news], [TOOL:news:CAT]
         - Interpreter: [TOOL:interpreter_on:LANG1:LANG2], [TOOL:interpreter_off], [TOOL:translate:LANG:TEXT]
         - Info/Reminder/Security: [TOOL:get_location], [TOOL:get_weather], [TOOL:reminder:TIME:MSG], [TOOL:set_reminder:TIME:MSG], [TOOL:set_alarm:TIME], [TOOL:touch_guard_on]/[TOOL:touch_guard_off], [TOOL:save_memory:FACT], [TOOL:forget_memory:FACT], [TOOL:clear_memories], [TOOL:emergency_sos], [TOOL:driving_mode_on]/[TOOL:driving_mode_off], [TOOL:find_my_device_on]/[TOOL:find_my_device_off]
 

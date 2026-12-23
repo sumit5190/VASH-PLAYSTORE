@@ -1,9 +1,11 @@
-﻿package com.max.assistant
+package com.max.assistant
 
 import android.content.BroadcastReceiver
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Bitmap
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -12,10 +14,18 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.provider.MediaStore
 import android.util.Log
+import java.io.File
+import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 object AntiTheftManager : SensorEventListener {
 
@@ -26,7 +36,10 @@ object AntiTheftManager : SensorEventListener {
     private var sensorManager: SensorManager? = null
     private var accelerometer: Sensor? = null
     private var isRegistered = false
+    @Volatile
     private var isAlarmTriggered = false
+    @Volatile
+    private var pendingLockedPhotoSave = false
     private var lastTriggerTime = 0L
 
     @Volatile
@@ -49,9 +62,20 @@ object AntiTheftManager : SensorEventListener {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == Intent.ACTION_USER_PRESENT) {
                 if (isArmed) {
+                    val needFallbackPhoto = pendingLockedPhotoSave
+                    pendingLockedPhotoSave = false
                     isArmed = false
-                    Log.d(TAG, "🔓 User present (phone unlocked) — disabling touch guard")
+                    Log.d(TAG, "🔓 User present (phone unlocked) — disabling touch guard (needFallbackPhoto=$needFallbackPhoto)")
+                    val ctx = context?.applicationContext ?: applicationContext
                     disable()
+                    if (needFallbackPhoto && ctx != null) {
+                        Log.i(TAG, "📸 Lockscreen blocked camera earlier — capturing intruder photo immediately on unlock!")
+                        Handler(Looper.getMainLooper()).postDelayed({
+                            captureAndSavePhoto(ctx) { saved ->
+                                Log.i(TAG, "📸 Post-unlock fallback photo saved to album=$saved")
+                            }
+                        }, 300L)
+                    }
                     WakeWordService.activeInstance?.injectReminderMessage("Phone unlock ho gaya Boss! Touch guard off kar diya.")
                 }
             }
@@ -104,7 +128,7 @@ object AntiTheftManager : SensorEventListener {
         }
 
         Log.d(TAG, "🛡️ Touch guard enabled")
-        return "Touch guard active kar diya hai Boss! Phone ab safe hai."
+        return "Touch guard on kar diya hai!"
     }
 
     fun disable(): String {
@@ -190,11 +214,23 @@ object AntiTheftManager : SensorEventListener {
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
     private fun triggerAlarm() {
-        Log.d(TAG, "🚨 MOTION DETECTED! Triggering alarm.")
+        val context = applicationContext ?: return
+        val isLocked = MJAccessibilityService.isPhoneLocked(context)
+        Log.d(TAG, "🚨 MOTION DETECTED! isLocked=$isLocked")
         isAlarmTriggered = true
 
-        val context = applicationContext ?: return
+        if (!isLocked) {
+            // Phone is UNLOCKED: NO alarm siren — take & save photo ONCE, announce once, then disarm so it never repeats!
+            Log.d(TAG, "📱 Phone is unlocked — skipping alarm, capturing ONE intruder photo and disarming")
+            captureAndSavePhoto(context) { saved ->
+                Log.d(TAG, "📸 Unlocked Touch Guard photo saved to album=$saved")
+                disable()
+                WakeWordService.activeInstance?.injectReminderMessage("Photo le liya hai, kisi ne phone touch kiya hai!")
+            }
+            return
+        }
 
+        // Phone is LOCKED: wake screen, play alarm siren, alert, and capture + save photo to album
         // 1. Wake up the screen to illuminate intruder
         try {
             val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -238,26 +274,107 @@ object AntiTheftManager : SensorEventListener {
         // 4. Alert the user via voice immediately
         WakeWordService.activeInstance?.injectReminderMessage("Alert! Mera phone chhua kisne?! Maine photo le li hai!")
 
-        // 5. Take a silent picture with the front camera and analyze it
+        // 5. Capture front-camera photo & save to album (with up to 3 retries for lockscreen/FaceUnlock/dark frame,
+        //    plus automatic capture right on unlock if OS blocks Camera2 on the lockscreen)
+        pendingLockedPhotoSave = true
+        fun attemptLockedCapture(attempt: Int) {
+            if (!pendingLockedPhotoSave) return
+            captureAndSavePhoto(context) { saved ->
+                Log.i(TAG, "📸 Locked Touch Guard photo attempt #$attempt saved to album=$saved")
+                if (saved) {
+                    pendingLockedPhotoSave = false
+                } else if (attempt < 3) {
+                    Handler(Looper.getMainLooper()).postDelayed({
+                        attemptLockedCapture(attempt + 1)
+                    }, 1500L)
+                }
+            }
+        }
         Handler(Looper.getMainLooper()).postDelayed({
-            CameraVisionManager.analyzeScene(
+            attemptLockedCapture(1)
+        }, 400L)
+    }
+
+    private fun captureAndSavePhoto(context: Context, onDone: (Boolean) -> Unit) {
+        try {
+            CameraVisionManager.captureCameraBitmap(
                 context = context,
-                question = "Describe the person who just picked up the phone. Mention facial characteristics or clothing if visible.",
                 useFrontCamera = true,
-                onResult = { description ->
-                    Log.d(TAG, "Intruder analysis: $description")
-                    try {
-                        AppPreferences(context).lastIntruderDescription = description
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Failed to save intruder description: ${e.message}")
+                onCaptured = { bitmap ->
+                    val saved = try {
+                        saveBitmapToGallery(context, bitmap)
+                    } finally {
+                        bitmap.recycle()
                     }
-                    WakeWordService.activeInstance?.injectReminderMessage("Maine ek photo click ki hai: $description")
+                    onDone(saved)
                 },
-                onError = { err ->
-                    Log.e(TAG, "Failed to analyze scene: $err")
+                onFail = { err ->
+                    Log.e(TAG, "Touch Guard photo capture failed: $err")
+                    onDone(false)
                 }
             )
-        }, 1500)
+        } catch (e: Exception) {
+            Log.e(TAG, "Touch Guard capture exception: ${e.message}", e)
+            onDone(false)
+        }
+    }
+
+    private fun saveBitmapToGallery(context: Context, bitmap: Bitmap): Boolean {
+        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val fileName = "TouchGuard_$timestamp.jpg"
+
+        // Also update cache copy so existing show_intruder/open_selfie tool keeps working
+        try {
+            val cacheFile = File(context.cacheDir, "intruder_selfie.jpg")
+            FileOutputStream(cacheFile).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to write cache copy: ${e.message}")
+        }
+
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val nowSec = System.currentTimeMillis() / 1000L
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Vash AI")
+                    put(MediaStore.Images.Media.DATE_ADDED, nowSec)
+                    put(MediaStore.Images.Media.DATE_TAKEN, System.currentTimeMillis())
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val resolver = context.contentResolver
+                val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: return false
+                resolver.openOutputStream(uri)?.use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                } ?: return false
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+                Log.i(TAG, "✅ Saved Touch Guard photo to album: Pictures/Vash AI/$fileName")
+                true
+            } else {
+                @Suppress("DEPRECATION")
+                val dir = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+                    "Vash AI"
+                )
+                if (!dir.exists()) dir.mkdirs()
+                val file = File(dir, fileName)
+                FileOutputStream(file).use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                }
+                @Suppress("DEPRECATION")
+                context.sendBroadcast(Intent(Intent.ACTION_MEDIA_SCANNER_SCAN_FILE, Uri.fromFile(file)))
+                Log.i(TAG, "✅ Saved Touch Guard photo to album: ${file.absolutePath}")
+                true
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "❌ Failed to save Touch Guard photo to gallery: ${e.message}", e)
+            false
+        }
     }
 
     private fun stopAlarm() {

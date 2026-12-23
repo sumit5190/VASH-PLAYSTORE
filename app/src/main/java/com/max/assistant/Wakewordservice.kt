@@ -120,9 +120,57 @@ class WakeWordService : Service(),
     private var systemAudioManager: AudioManager? = null
     private var lastMediaCheckMs = 0L
     @Volatile private var cachedExternalMediaPlaying = false
+    @Volatile private var wasSuppressedByReelsOrVideo = false
     @Volatile private var cachedMusicOnlyMode = false
     private var lastKnownMediaAppIsMusic = false
     private var lastKnownFgPkg = ""
+    private var conversationAudioFocusRequest: android.media.AudioFocusRequest? = null
+    private val legacyAudioFocusListener = AudioManager.OnAudioFocusChangeListener {}
+
+    private fun requestMusicDuckFocus() {
+        try {
+            val am = systemAudioManager ?: (getSystemService(Context.AUDIO_SERVICE) as? AudioManager).also { systemAudioManager = it } ?: return
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                val req = android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(
+                        android.media.AudioAttributes.Builder()
+                            .setUsage(android.media.AudioAttributes.USAGE_ASSISTANT)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .setOnAudioFocusChangeListener(legacyAudioFocusListener)
+                    .build()
+                conversationAudioFocusRequest = req
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(
+                    legacyAudioFocusListener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+                )
+            }
+            Log.d(TAG, "🔉 Requested transient ducking focus so voice is heard clearly over Spotify music")
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to request ducking audio focus: ${e.message}")
+        }
+    }
+
+    private fun abandonMusicDuckFocus() {
+        try {
+            val am = systemAudioManager ?: (getSystemService(Context.AUDIO_SERVICE) as? AudioManager).also { systemAudioManager = it } ?: return
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                conversationAudioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+                conversationAudioFocusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(legacyAudioFocusListener)
+            }
+            Log.d(TAG, "🔊 Abandoned ducking focus — Spotify music volume restored")
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to abandon ducking audio focus: ${e.message}")
+        }
+    }
 
     // Persistent Unified Audio Capture Engine (Warm mic pipeline)
     private var audioCaptureEngine = AudioRecorderManager()
@@ -256,6 +304,7 @@ class WakeWordService : Service(),
                 Log.d(TAG, "⏰ Session inactive — starting one-shot session")
                 val isSecurityMessage = translatedMsg.contains("Mera phone chhua") || 
                                         translatedMsg.contains("photo click ki hai") || 
+                                        translatedMsg.contains("Photo le liya hai") || 
                                         translatedMsg.contains("Touch guard") ||
                                         translatedMsg.contains("unlock ho gaya")
                 
@@ -766,8 +815,18 @@ class WakeWordService : Service(),
             return
         }
 
-        // Instant Offline Google TTS (Indian voice) announcement — no WebSocket delay!
-        Log.d(TAG, "🗣️ Announcing WhatsApp call via Offline Google TTS: '$translatedAnnouncement'")
+        // Announce incoming WhatsApp call with Gemini Live voice model (fallback to OfflineTTS only if offline/no key)
+        if (prefs.googleApiKey.isNotBlank()) {
+            Log.d(TAG, "📞 Announcing WhatsApp call via Gemini Live: '$callerName' | control=$callControl")
+            startCallGemini(
+                callerName = "WhatsApp par $callerName ka $callTypeDesc",
+                callControl = callControl
+            )
+            return
+        }
+
+        // Offline fallback (no Gemini API key)
+        Log.d(TAG, "🗣️ Announcing WhatsApp call via Offline Google TTS (no API key): '$translatedAnnouncement'")
         OfflineTTS.speak(applicationContext, translatedAnnouncement) {
             mainScope.launch {
                 if (callControl && CallAnswerManager.isCallRinging(applicationContext)) {
@@ -883,8 +942,18 @@ class WakeWordService : Service(),
             return
         }
 
-        // Instant Offline Google TTS (Indian voice) announcement — no WebSocket delay!
-        Log.d(TAG, "🗣️ Announcing incoming call via Offline Google TTS: '$translatedAnnouncement'")
+        // Announce incoming phone call with Gemini Live voice model (fallback to OfflineTTS only if offline/no key)
+        if (prefs.googleApiKey.isNotBlank()) {
+            Log.d(TAG, "📞 Announcing incoming call via Gemini Live: '$displayName' | control=$callControl")
+            startCallGemini(
+                callerName = displayName,
+                callControl = callControl
+            )
+            return
+        }
+
+        // Offline fallback (no Gemini API key)
+        Log.d(TAG, "🗣️ Announcing incoming call via Offline Google TTS (no API key): '$translatedAnnouncement'")
         OfflineTTS.speak(applicationContext, translatedAnnouncement) {
             mainScope.launch {
                 if (callControl && CallAnswerManager.isCallRinging(applicationContext)) {
@@ -951,8 +1020,8 @@ class WakeWordService : Service(),
             }
         } catch (e: Exception) {}
 
-        // Base message templates (use custom message if configured, else default smart template)
-        val callName = prefs.callName
+        // Base message templates (use custom message if configured, else default polite English template)
+        val userName = prefs.fullName.trim().ifBlank { prefs.callName }
         val baseMessage = if (customMsg.isNotBlank()) {
             if (callCount > 1) {
                 "$customMsg (Emergency SMS accepted)"
@@ -960,13 +1029,13 @@ class WakeWordService : Service(),
                 customMsg
             }
         } else if (callCount == 1) {
-            "$callName is driving right now please wait"
+            "Hi, I'm Max. $userName is currently driving and isn't using their phone right now. I'll make sure to pass your message along shortly."
         } else {
-            "agar koi emergency hai to please sms krdo mai $callName ko bata dungi"
+            "Hi, I'm Max. $userName is currently driving. If it's urgent, please send an SMS and I'll pass your message along right away."
         }
 
-        // Translate if user's language is English or another language (not Hindi/Hinglish)
-        val finalMessage = if (customMsg.isNotBlank() || userLang.lowercase() == "hinglish" || userLang.lowercase() == "hindi") {
+        // Default message is already polished English; only translate non-custom messages for other languages if needed
+        val finalMessage = if (customMsg.isNotBlank() || userLang.lowercase() == "english" || userLang.lowercase() == "hinglish" || userLang.lowercase() == "hindi") {
             baseMessage
         } else {
             runBlocking {
@@ -1488,7 +1557,7 @@ class WakeWordService : Service(),
                         }
                         notifGeminiSession?.injectMessage(injectMsg)
                         // Fallback safety timeout if playback state change doesn't trigger cleanup
-                        delay(25_000)
+                        delay(12_000)
                         mainScope.launch { cleanupNotifSession() }
                     }
                     GeminiLiveSession.ConnectionState.ERROR -> {
@@ -1688,6 +1757,9 @@ class WakeWordService : Service(),
                 } catch (_: Exception) { "" }
                 if (rawFgPkg.isNotEmpty() && !rawFgPkg.contains("systemui") && !rawFgPkg.contains(packageName.lowercase())) {
                     lastKnownFgPkg = rawFgPkg
+                } else if (!rawMediaPlaying && rawFgPkg.isEmpty()) {
+                    // Clear stale Reels/video app memory as soon as media stops and screen isn't reporting a video app
+                    lastKnownFgPkg = ""
                 }
                 val fgPkg = rawFgPkg.ifEmpty { lastKnownFgPkg }
                 val isMusicApp = fgPkg.isNotEmpty() && (
@@ -1722,61 +1794,83 @@ class WakeWordService : Service(),
             }
 
             if (isVoskListening && !wakeWordJustDetected && recognizer != null) {
-                if (recognizer!!.acceptWaveForm(buffer, bytesRead)) {
-                    consecutivePartialWakeHits = 0
-                    val text = extractText(recognizer!!.result)
-                    if (text.isNotBlank()) {
-                        Log.d(TAG, "📝 Vosk final: $text")
-                        if (isListeningForCallResponse) {
-                            mainScope.launch { handleCallVoiceResponse(text) }
-                        } else if (isListeningForOfflineCommand) {
-                            mainScope.launch { handleOfflineCommand(text) }
-                        } else {
-                            val (isWake, command) = extractWakeWordAndCommand(
-                                text,
-                                strictMediaMode = cachedExternalMediaPlaying,
-                                musicMode = cachedMusicOnlyMode
-                            )
-                            if (isWake && !wakeWordJustDetected) {
-                                Log.i("VoiceSession", "🗣️ [VOSK_FINAL_WAKE] text='$text' command='$command'")
-                                wakeWordJustDetected = true
-                                consecutivePartialWakeHits = 0
-                                recognizer?.reset()
-                                applyWakePersonaFromUtterance(text)
-                                mainScope.launch { onWakeWordDetected(command) }
-                            }
-                        }
+                if (cachedExternalMediaPlaying && !isListeningForCallResponse) {
+                    if (consecutivePartialWakeHits > 0) {
+                        consecutivePartialWakeHits = 0
+                    }
+                    if (!wasSuppressedByReelsOrVideo) {
+                        wasSuppressedByReelsOrVideo = true
+                        recognizer?.reset()
+                        Log.i("VoiceSession", "🔇 [VOSK_SUPPRESSED] Reels/Shorts/Video active — ignoring wake word")
                     }
                 } else {
-                    val text = extractPartialText(recognizer!!.partialResult)
-                    if (text.isNotBlank() && !wakeWordJustDetected) {
-                        if (isListeningForCallResponse) {
-                            mainScope.launch { handleCallVoiceResponse(text) }
-                        } else if (!isListeningForOfflineCommand) {
-                            val (isWake, command) = extractWakeWordAndCommand(
-                                text,
-                                strictMediaMode = cachedExternalMediaPlaying,
-                                musicMode = cachedMusicOnlyMode
-                            )
-                            if (isWake) {
-                                consecutivePartialWakeHits++
-                                // Stay snappy in normal/music mode (2 hits), slightly stricter during active Reels/video (5 hits)
-                                val requiredHits = if (cachedExternalMediaPlaying) 5 else 2
-                                val isStableWake = (!command.isNullOrBlank()) || (consecutivePartialWakeHits >= requiredHits)
-                                if (isStableWake && !wakeWordJustDetected) {
-                                    Log.i("VoiceSession", "🗣️ [VOSK_PARTIAL_WAKE] text='$text' command='$command' mediaMode=$cachedExternalMediaPlaying")
+                    if (wasSuppressedByReelsOrVideo) {
+                        wasSuppressedByReelsOrVideo = false
+                        recognizer?.reset()
+                        Log.i("VoiceSession", "🎙️ [VOSK_RESUMED] Reels/Shorts/Video stopped — listening resumed")
+                    }
+
+                    if (recognizer!!.acceptWaveForm(buffer, bytesRead)) {
+                        consecutivePartialWakeHits = 0
+                        val text = extractText(recognizer!!.result)
+                        if (text.isNotBlank()) {
+                            Log.d(TAG, "📝 Vosk final: $text")
+                            if (isListeningForCallResponse) {
+                                mainScope.launch { handleCallVoiceResponse(text) }
+                            } else if (isListeningForOfflineCommand) {
+                                mainScope.launch { handleOfflineCommand(text) }
+                            } else {
+                                val (isWake, command) = extractWakeWordAndCommand(
+                                    text,
+                                    strictMediaMode = cachedExternalMediaPlaying,
+                                    musicMode = cachedMusicOnlyMode
+                                )
+                                if (isWake && !wakeWordJustDetected) {
+                                    Log.i("VoiceSession", "🗣️ [VOSK_FINAL_WAKE] text='$text' command='$command'")
                                     wakeWordJustDetected = true
                                     consecutivePartialWakeHits = 0
                                     recognizer?.reset()
                                     applyWakePersonaFromUtterance(text)
                                     mainScope.launch { onWakeWordDetected(command) }
                                 }
-                            } else {
-                                consecutivePartialWakeHits = 0
                             }
                         }
                     } else {
-                        consecutivePartialWakeHits = 0
+                        val text = extractPartialText(recognizer!!.partialResult)
+                        if (text.isNotBlank() && !wakeWordJustDetected) {
+                            if (isListeningForCallResponse) {
+                                mainScope.launch { handleCallVoiceResponse(text) }
+                            } else if (!isListeningForOfflineCommand) {
+                                val (isWake, command) = extractWakeWordAndCommand(
+                                    text,
+                                    strictMediaMode = cachedExternalMediaPlaying,
+                                    musicMode = cachedMusicOnlyMode
+                                )
+                                if (isWake) {
+                                    consecutivePartialWakeHits++
+                                    val lowerPartial = text.lowercase().trim()
+                                    val isExactWake = lowerPartial.contains("max") || lowerPartial.contains("nova")
+                                    val requiredHits = when {
+                                        cachedExternalMediaPlaying -> 5
+                                        isExactWake -> 1
+                                        else -> 2
+                                    }
+                                    val isStableWake = (!command.isNullOrBlank()) || (consecutivePartialWakeHits >= requiredHits)
+                                    if (isStableWake && !wakeWordJustDetected) {
+                                        Log.i("VoiceSession", "🗣️ [VOSK_PARTIAL_WAKE] text='$text' command='$command' mediaMode=$cachedExternalMediaPlaying")
+                                        wakeWordJustDetected = true
+                                        consecutivePartialWakeHits = 0
+                                        recognizer?.reset()
+                                        applyWakePersonaFromUtterance(text)
+                                        mainScope.launch { onWakeWordDetected(command) }
+                                    }
+                                } else {
+                                    consecutivePartialWakeHits = 0
+                                }
+                            }
+                        } else {
+                            consecutivePartialWakeHits = 0
+                        }
                     }
                 }
             }
@@ -1923,12 +2017,16 @@ class WakeWordService : Service(),
         val phoneticMaxVariants = if (strictMediaMode) {
             setOf("max")
         } else {
-            setOf("max", "maks", "mex", "mac")
+            setOf("max", "maks", "mex", "meks", "mac", "macs", "macks", "maqs", "maxs")
         }
         val phoneticNovaVariants = if (!isMaxPlan) {
             emptySet()
-        } else {
+        } else if (strictMediaMode) {
+            // During Reels/Shorts: exact "nova" only (stops false wakes from "nava"/"noah")
             setOf("nova")
+        } else {
+            // Normal / Music mode: accept Indian-accent Vosk variants for fast reliable wake-up
+            setOf("nova", "nava", "noah")
         }
         val allWakeWords = (customWakeWords + phoneticMaxVariants + phoneticNovaVariants).toSet()
 
@@ -2054,10 +2152,10 @@ class WakeWordService : Service(),
     private fun startProactiveIdleCheck() {
         proactiveIdleJob?.cancel()
         proactiveIdleJob = scope.launch {
-            // Idle timeout: exactly 5 minutes = 300,000 milliseconds
-            val idleTimeoutMs = 5 * 60 * 1000L
+            // Idle timeout: exactly 1 hour = 3,600,000 milliseconds
+            val idleTimeoutMs = 60 * 60 * 1000L
             while (isActive && !isServiceDestroyed) {
-                delay(10_000L) // Check every 10 seconds
+                delay(30_000L) // Check every 30 seconds
 
                 if (!prefs.isProactiveIdleChatEnabled) continue
 
@@ -2236,7 +2334,9 @@ class WakeWordService : Service(),
         offlineCommandTimeoutJob?.cancel()
 
         // 1. Check for Fast Local Intent (Deterministic bypass of cloud latency)
-        if (!command.isNullOrBlank()) {
+        // Skip fast local bypass if the command looks like a multi-task sentence so all tasks are queued via Gemini.
+        val isMultiTaskCmd = !command.isNullOrBlank() && Regex("\\b(aur|and|phir|fir|then|also|baad|saath)\\b|,|;").containsMatchIn(command.lowercase())
+        if (!command.isNullOrBlank() && !isMultiTaskCmd) {
             val fastRoute = FastIntentRouter.matchFastIntent(command, prefs.callName)
             if (fastRoute.matched && fastRoute.cleanToolName != null) {
                 val reqId = "fast_wake_$genId"
@@ -2279,6 +2379,7 @@ class WakeWordService : Service(),
 
         // 2. Pause Vosk & switch persistent audio pipeline to Conversation (0ms delay + lookback pre-roll!)
         stopVoskListening()
+        requestMusicDuckFocus()
         pendingConnectAudioBuffer.clear()
         speechDetectedDuringConnect = false
         connectSpeechFrames = 0
@@ -2625,6 +2726,10 @@ class WakeWordService : Service(),
         geminiSession?.sendVideoFrame(base64)
     }
 
+    fun attachFreshScreenImage(base64: String) {
+        geminiSession?.setPendingFreshImage(base64)
+    }
+
     // ══════════════════════════════════════════════════════
     // GEMINI LIVE SESSION & VOICE LIFECYCLE
     // ══════════════════════════════════════════════════════
@@ -2740,6 +2845,7 @@ class WakeWordService : Service(),
         ensureAudioPlayerInitialized()
         audioPlayer?.stopAndClear()
         OfflineTTS.stop()
+        abandonMusicDuckFocus()
 
         if (SubscriptionManager.isFreeCreditExhausted(this)) {
             speakCreditExhaustedAndDisconnect(caller = "startActiveSessionConversation")
@@ -2771,34 +2877,27 @@ class WakeWordService : Service(),
         startSilenceTimer()
 
         if (!command.isNullOrBlank()) {
-            Log.i(TAG, "⚡ Wake command present — skipping greeting and answering directly: '$command'")
+            Log.i(TAG, "⚡ Wake command present — skipping greeting and executing directly: '$command'")
             geminiSession?.injectMessage(
-                "[SYSTEM] User woke you up and directly asked: \"$command\". Do NOT greet or say 'Ji Boss, boliye' — directly answer or execute their request right now."
+                "[SYSTEM] User woke you up and directly asked: \"$command\". Do NOT greet or say 'Ji Boss, boliye'. If this is a task/action (or multiple tasks), emit ZERO spoken words and ONLY the separate [TOOL:...] tag(s) in exact order right now. Speak ONLY if it is a question or casual conversation."
             )
         } else if (hadSpeechDuringConnect || isUserSpeakingState.value) {
-            // Safety fallback: if Gemini doesn't respond to buffered/active speech within 2.2s, send greeting so session never dies silently
-            mainScope.launch {
-                delay(2200L)
-                if (VoiceSessionController.currentSessionGeneration == effectiveGenId &&
-                    VoiceSessionController.isConversationActive() &&
-                    !isMAXSpeakingState.value &&
-                    !isToolExecuting &&
-                    ConversationalStateManager.currentState.value == ConversationalState.LISTENING
-                ) {
-                    geminiSession?.sendGreetingTrigger()
-                }
-            }
+            // User already started speaking during connect — DO NOT interrupt with a greeting!
+            Log.i(TAG, "🎙️ Speech detected during connect — skipping greeting so user's task runs directly")
         } else {
-            // Wait briefly before greeting so continuous speech after "Max" flows straight into Gemini
+            // Quick 450ms check (40ms polling): snappy greeting on "Max" alone,
+            // instant cancel if the user keeps speaking a command after "Max".
             mainScope.launch {
                 var userSpoke = isUserSpeakingState.value
                 var elapsed = 0L
-                while (elapsed < 750L && !userSpoke) {
-                    delay(75L)
-                    elapsed += 75L
+                while (elapsed < 450L && !userSpoke) {
+                    delay(40L)
+                    elapsed += 40L
                     if (VoiceSessionController.currentSessionGeneration != effectiveGenId ||
                         !VoiceSessionController.isConversationActive() ||
-                        isMAXSpeakingState.value
+                        isMAXSpeakingState.value ||
+                        isToolExecuting ||
+                        geminiSession?.hasActiveSpeechOrWork() == true
                     ) {
                         return@launch
                     }
@@ -2806,7 +2905,13 @@ class WakeWordService : Service(),
                         userSpoke = true
                     }
                 }
-                if (!userSpoke && VoiceSessionController.currentSessionGeneration == effectiveGenId) {
+                if (!userSpoke &&
+                    !isUserSpeakingState.value &&
+                    !isToolExecuting &&
+                    VoiceSessionController.currentSessionGeneration == effectiveGenId &&
+                    geminiSession?.hasActiveSpeechOrWork() != true &&
+                    ConversationalStateManager.currentState.value == ConversationalState.LISTENING
+                ) {
                     geminiSession?.sendGreetingTrigger()
                 }
             }
@@ -3092,6 +3197,7 @@ class WakeWordService : Service(),
 
         audioPlayer?.stopAndClear()
         OfflineTTS.stop()
+        abandonMusicDuckFocus()
 
         try {
             geminiSession?.disconnect(caller = caller, reason = reason)

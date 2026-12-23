@@ -1,4 +1,4 @@
-﻿package com.max.assistant
+package com.max.assistant
 
 import android.content.Context
 import android.media.AudioAttributes
@@ -285,6 +285,7 @@ object OfflineTTS {
             val params = Bundle().apply {
                 putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId)
                 putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
+                putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, (AudioPlayerManager.getGlobalVolumePercent() / 100f).coerceIn(0f, 1f))
             }
             val res = tts?.speak(sanitizedText, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
             if (res != TextToSpeech.SUCCESS) {
