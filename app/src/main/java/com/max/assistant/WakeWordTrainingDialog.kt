@@ -468,7 +468,13 @@ fun WakeWordTrainingContent(
         if (!finalWords.contains("max")) {
             finalWords.add(0, "max")
         }
-        prefs.saveCustomWakeWords(finalWords)
+        if (!finalWords.contains("hello max")) {
+            finalWords.add("hello max")
+        }
+        if (!finalWords.contains("hey max")) {
+            finalWords.add("hey max")
+        }
+        prefs.saveCustomWakeWords(finalWords.distinct())
         prefs.isWakeWordTrained = true
         WakeWordService.activeInstance?.reloadWakeWordVocabulary()
         statusMessage = "Voice Successfully Calibrated!"
@@ -485,6 +491,13 @@ fun WakeWordTrainingContent(
         statusMessage = "Suna: '$detectedWord' ✓"
 
         for (match in allMatches) {
+            val cleanFull = match.lowercase().trim().replace(Regex("[,!?.()]"), " ").replace(Regex("\\s+"), " ")
+            if ((cleanFull.startsWith("hello ") || cleanFull.startsWith("hey ") || cleanFull.startsWith("ok ")) &&
+                cleanFull.split(" ").any { isMaxLike(it) } &&
+                !recordedWords.contains(cleanFull)
+            ) {
+                recordedWords.add(cleanFull)
+            }
             val tokens = match.split(Regex("\\s+"))
             for (t in tokens) {
                 if (isMaxLike(t)) {

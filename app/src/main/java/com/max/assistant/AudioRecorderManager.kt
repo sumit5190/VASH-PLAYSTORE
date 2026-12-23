@@ -224,6 +224,7 @@ class AudioRecorderManager {
             val buffer = ByteArray(CHUNK_SIZE)
             var consecutiveSpeechFrames = 0
             var consecutiveSilenceFrames = 0
+            var consecutiveBargeInFrames = 0
             var consecutiveErrorFrames = 0
             var isUserSpeaking = false
             var speechStartTime = 0L
@@ -237,8 +238,35 @@ class AudioRecorderManager {
                     val isEchoSuppressionActive = isAssistantSpeaking || (now - lastAssistantSpeakingEndTime < 250L)
 
                     if (isEchoSuppressionActive) {
-                        // While assistant is speaking (or in immediate echo decay window),
-                        // suppress mic input to prevent self-hearing, false barge-in, and feedback loop.
+                        // In CONVERSATION mode while assistant is speaking, allow genuine voice interruption (barge-in)
+                        // using a high RMS threshold so speaker echo doesn't falsely trigger, while real speech does.
+                        if (captureMode == AudioCaptureMode.CONVERSATION && isAssistantSpeaking && !isMuted) {
+                            var bargeSumSq = 0.0
+                            val sampleCount = bytesRead / 2
+                            for (i in 0 until bytesRead step 2) {
+                                val low = buffer[i].toInt() and 0xFF
+                                val high = buffer[i + 1].toInt()
+                                val sample = (high shl 8) or low
+                                bargeSumSq += (sample * sample).toDouble()
+                            }
+                            val bargeRms = if (sampleCount > 0) sqrt(bargeSumSq / sampleCount).toFloat() else 0f
+                            val bargeThreshold = maxOf(adaptiveNoiseFloor * 3.8f, 2200.0f)
+                            if (bargeRms >= bargeThreshold) {
+                                consecutiveBargeInFrames++
+                                if (consecutiveBargeInFrames >= 4) {
+                                    consecutiveBargeInFrames = 0
+                                    isAssistantSpeaking = false
+                                    lastAssistantSpeakingEndTime = 0L
+                                    Log.i("AudioRecorderManager", "⚡ [BARGE_IN] User interrupted assistant (rms=${bargeRms.toInt()}, threshold=${bargeThreshold.toInt()})")
+                                    onBargeInDetected?.invoke()
+                                }
+                            } else {
+                                consecutiveBargeInFrames = 0
+                            }
+                        } else {
+                            consecutiveBargeInFrames = 0
+                        }
+
                         isStreamingGated = true
                         conversationLookbackBuffer.clear()
                         if (isUserSpeaking) {
@@ -251,6 +279,7 @@ class AudioRecorderManager {
                             consecutiveSilenceFrames = 0
                         }
                     } else {
+                        consecutiveBargeInFrames = 0
                         // True RMS energy calculation
                         var sumSquare = 0.0
                         val sampleCount = bytesRead / 2

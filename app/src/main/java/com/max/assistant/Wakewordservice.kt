@@ -205,6 +205,7 @@ class WakeWordService : Service(),
     private val isConnectedState = mutableStateOf(false)
     private val shouldDismissState = mutableStateOf(false)
     private val isNovaActiveState = mutableStateOf(false)
+    fun isNovaActiveNow(): Boolean = isNovaActiveState.value
     private val pendingConnectAudioBuffer = java.util.concurrent.ConcurrentLinkedDeque<ByteArray>()
     @Volatile
     private var speechDetectedDuringConnect = false
@@ -1864,9 +1865,8 @@ class WakeWordService : Service(),
                                     val isMultiWordWake = lowerPartial.contains(" ") && isExactWake
                                     val requiredHits = when {
                                         cachedExternalMediaPlaying -> 5
-                                        // Full "hello max" / "hello nova" is already long enough — verify instantly!
-                                        voiceAuthActive && isMultiWordWake -> 2
-                                        voiceAuthActive -> 4
+                                        // Both "hello max"/"hello nova" and single "max"/"nova" stay snappy
+                                        voiceAuthActive -> 2
                                         isExactWake -> 1
                                         else -> 2
                                     }
@@ -2098,10 +2098,9 @@ class WakeWordService : Service(),
             emptySet()
         }
         val isMaxPlan = SubscriptionManager.activePlan.value == PlanTier.MAX
-        val requireHelloPhrase = isMaxPlan &&
-            prefs.requireHelloWakePhrase &&
-            prefs.isVoiceAuthEnabled &&
-            VoiceAuthManager.hasEnrolledProfile(applicationContext)
+        // Allow both "Hello Max / Hello Nova" AND single "Max / Nova" to trigger wake-word
+        // and pass through Dual-Engine Voice Auth verification when enabled on Max Plan.
+        val requireHelloPhrase = false
         val phoneticMaxVariants = if (strictMediaMode) {
             setOf("max")
         } else {
@@ -2112,11 +2111,11 @@ class WakeWordService : Service(),
         val phoneticNovaVariants = if (!isMaxPlan) {
             emptySet()
         } else if (strictMediaMode) {
-            // During Reels/Shorts: exact "nova" only (stops false wakes from "nava"/"noah")
+            // During Reels/Shorts: exact "nova" only (stops false wakes from fuzzy sounds)
             setOf("nova")
         } else {
-            // Normal / Music mode: accept Indian-accent Vosk variants for fast reliable wake-up
-            setOf("nova", "nava", "noah")
+            // Normal / Music mode: rich Indian-accent Vosk variants for fast reliable "Nova" wake-up
+            setOf("nova", "novaa", "nava", "noah", "noa", "noha", "noba", "nowa", "nawa", "nuva", "noova", "naova", "nov")
         }
         val allWakeWords = (customWakeWords + phoneticMaxVariants + phoneticNovaVariants).toSet()
 
@@ -2226,8 +2225,8 @@ class WakeWordService : Service(),
             .replace(Regex("[,!?.()]"), " ")
             .split(Regex("\\s+"))
             .filter { it.isNotBlank() && it != "[unk]" }
-        val novaTokens = setOf("nova", "nava", "noah")
-        val maxTokens = setOf("max", "mex", "mac", "macs", "macks", "maks", "maqs", "marks")
+        val novaTokens = setOf("nova", "novaa", "nava", "noah", "noa", "noha", "noba", "nowa", "nawa", "nuva", "noova", "naova", "nov")
+        val maxTokens = setOf("max", "mex", "meks", "mac", "macs", "macks", "maks", "maqs", "maxs", "marks")
         val wakeToken = tokens.firstOrNull { novaTokens.contains(it) || maxTokens.contains(it) } ?: return
         val isNovaWake = novaTokens.contains(wakeToken)
         val currentIsNova = prefs.activeAssistantPersona.equals("nova", ignoreCase = true)

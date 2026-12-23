@@ -707,7 +707,7 @@ object VoiceAuthManager {
             if (rms > maxRms) maxRms = rms
         }
 
-        val threshold = max(0.012f, maxRms * 0.14f)
+        val threshold = max(0.004f, maxRms * 0.10f)
         val padFrames = 4 // 80ms padding
         val kept = ArrayList<Float>(totalSamples)
 
@@ -773,7 +773,7 @@ object VoiceAuthManager {
 
         // Gentle peak normalization for consistent far-field & near-field volume
         if (outPeak in 0.02f..0.60f) {
-            val gain = (0.75f / outPeak).coerceAtMost(6.0f)
+            val gain = (0.75f / outPeak).coerceAtMost(12.0f)
             for (i in out.indices) {
                 out[i] = (out[i] * gain).coerceIn(-1f, 1f)
             }

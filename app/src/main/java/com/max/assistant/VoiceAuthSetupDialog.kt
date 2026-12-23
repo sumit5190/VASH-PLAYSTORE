@@ -106,19 +106,21 @@ fun VoiceAuthSetupContent(
     val prompts = remember(isMaxPlan) {
         if (isMaxPlan) {
             listOf(
-                "Hello Max",
-                "Hello Max, aaj ka weather kaisa hai?",
-                "Hello Nova, ek reminder laga do",
-                "Hello Max, mera WhatsApp kholo",
-                "Hello Max"
+                "Hello Max (normal aawaz mein)",
+                "Max (dheere se / softly bolo)",
+                "Hello Nova (normal aawaz mein)",
+                "Nova (dheere se / softly bolo)",
+                "Hello Nova, aaj ka weather kaisa hai? (normal)",
+                "Hello Max (thoda tez / door se bolo!)",
+                "Nova (tez aawaz / door se bolo!)"
             )
         } else {
             listOf(
-                "Hello Max",
-                "Hello Max, aaj ka weather kaisa hai?",
-                "Hello Max, mera WhatsApp kholo",
-                "Hello Max, meri battery status batao",
-                "Hello Max"
+                "Hello Max (normal aawaz mein)",
+                "Max (dheere se / softly bolo)",
+                "Hello Max, aaj ka weather kaisa hai? (normal)",
+                "Hello Max (thoda tez / door se bolo!)",
+                "Max (tez aawaz mein bolo!)"
             )
         }
     }
@@ -275,8 +277,8 @@ fun VoiceAuthSetupContent(
                 statusText = if (res.verified) "Voice Authenticated! (${(res.fusedScore * 100).toInt()}%)" else "Voice did not match. Please try again."
             } else {
                 val emb = VoiceAuthManager.extractEmbedding(context, pcmBytes, isolateLastUtterance = false)
-                if (emb.voicedSeconds < 0.55f || (emb.sherpa == null && emb.vosk == null)) {
-                    errorText = "Voice too short or quiet (${"%.1f".format(emb.voicedSeconds)}s). Please speak louder and try again."
+                if (emb.voicedSeconds < 0.35f || (emb.sherpa == null && emb.vosk == null)) {
+                    errorText = "Voice too short (${"%.1f".format(emb.voicedSeconds)}s). Please say the prompt clearly and try again."
                     statusText = "Retry sample ${stepIndex + 1}"
                 } else {
                     collectedEmbeddings.add(emb)

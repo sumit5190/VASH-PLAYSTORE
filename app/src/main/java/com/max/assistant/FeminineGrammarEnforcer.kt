@@ -111,18 +111,62 @@ object FeminineGrammarEnforcer {
         )
     )
 
+    private val MASCULINE_RULES = listOf(
+        // Hardcoded tool/router phrases like "kar rahi hoon", "bhej rahi hoon", "dekh rahi hoon"
+        ReplacementRule(
+            Pattern.compile("(?i)\\b(rahi)\\s+(hoon|hu|hun)\\b"),
+            "raha hoon"
+        ),
+        ReplacementRule(
+            Pattern.compile("(?i)\\b(karti)\\s+(hoon|hu|hun)\\b"),
+            "karta hoon"
+        ),
+        ReplacementRule(
+            Pattern.compile("(?i)\\b(sakti)\\s+(hoon|hu|hun)\\b"),
+            "sakta hoon"
+        ),
+        ReplacementRule(
+            Pattern.compile("(?i)\\b(rahungi|karungi|dekhungi|bataungi|chalaungi|bhejungi|lagungi|sunungi|jaungi|aungi|dungi|doongi|dugi)\\b"),
+            // Handled individually below for exact verb preservation
+            "$1"
+        ),
+        ReplacementRule(Pattern.compile("(?i)\\bkarungi\\b"), "karunga"),
+        ReplacementRule(Pattern.compile("(?i)\\bdekhungi\\b"), "dekhunga"),
+        ReplacementRule(Pattern.compile("(?i)\\bbataungi\\b"), "bataunga"),
+        ReplacementRule(Pattern.compile("(?i)\\bchalaungi\\b"), "chalaunga"),
+        ReplacementRule(Pattern.compile("(?i)\\bbhejungi\\b"), "bhejunga"),
+        ReplacementRule(Pattern.compile("(?i)\\blagungi\\b"), "lagunga"),
+        ReplacementRule(Pattern.compile("(?i)\\bsunungi\\b"), "sununga"),
+        ReplacementRule(Pattern.compile("(?i)\\bjaungi\\b"), "jaunga"),
+        ReplacementRule(Pattern.compile("(?i)\\bdungi\\b"), "dunga"),
+        ReplacementRule(Pattern.compile("(?i)\\bdoongi\\b"), "doonga"),
+        ReplacementRule(Pattern.compile("(?i)\\bdugi\\b"), "duga"),
+        ReplacementRule(Pattern.compile("(?i)\\bsamajh\\s+gayi\\b"), "samajh gaya"),
+        ReplacementRule(Pattern.compile("(?i)\\bbhool\\s+gayi\\b"), "bhool gaya"),
+        ReplacementRule(Pattern.compile("(?i)\\bgayi\\s+thi\\b"), "gaya tha"),
+        ReplacementRule(Pattern.compile("(?i)\\brahi\\s+thi\\b"), "raha tha"),
+        ReplacementRule(Pattern.compile("(?i)\\bnahi\\s+kar\\s+sakti\\b"), "nahi kar sakta"),
+        ReplacementRule(Pattern.compile("(?i)\\bbolti\\s+(hoon|hu|hun)\\b"), "bolta hoon"),
+        ReplacementRule(Pattern.compile("(?i)\\bdeti\\s+(hoon|hu|hun)\\b"), "deta hoon"),
+        ReplacementRule(Pattern.compile("(?i)\\bleti\\s+(hoon|hu|hun)\\b"), "leta hoon")
+    )
+
     /**
-     * Transforms any masculine self-references in [text] into grammatically feminine Hindi/Hinglish.
+     * Transforms self-references in [text] to match the active assistant persona:
+     * - MAX (female) -> strictly feminine Hindi/Hinglish
+     * - NOVA (male) -> strictly masculine Hindi/Hinglish
      */
     fun enforceFemininePersona(text: String): String {
         if (text.isBlank()) return text
         val isNova = runCatching {
-            WakeWordService.activeInstance?.let { AppPreferences.getInstance(it).isNovaActive } == true
+            val svc = WakeWordService.activeInstance
+            svc != null && (svc.isNovaActiveNow() || AppPreferences.getInstance(svc).isNovaActive)
         }.getOrDefault(false)
-        if (isNova) return text
 
+        val rules = if (isNova) MASCULINE_RULES else RULES
         var transformed = text
-        for (rule in RULES) {
+        for (rule in rules) {
+            if (rule.replacement == "$1") continue
             val matcher = rule.pattern.matcher(transformed)
             if (matcher.find()) {
                 transformed = matcher.replaceAll(rule.replacement)
