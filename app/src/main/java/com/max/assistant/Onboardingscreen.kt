@@ -1138,6 +1138,7 @@ fun OnboardingScreen(onComplete: () -> Unit) {
     val activePlan by SubscriptionManager.activePlan.collectAsState()
     val isSubscribed by SubscriptionManager.isSubscribed.collectAsState()
     val isFreePlan = !isSubscribed && !prefs.hasActiveSubscription() && activePlan == PlanTier.FREE
+    val isMaxPlan = activePlan == PlanTier.MAX
 
     var scene by remember {
         val initialScene = when (prefs.onboardingCurrentStep) {
@@ -1863,7 +1864,7 @@ fun OnboardingScreen(onComplete: () -> Unit) {
                                             audioSystem.playButtonClick()
                                             audioSystem.playSuccess()
                                             audioSystem.playTransition()
-                                            val nextScene = OnboardingScene.READY
+                                            val nextScene = if (isMaxPlan) OnboardingScene.MICROPHONE_TEST else OnboardingScene.READY
                                             OnboardingSyncManager.syncStepAsync(
                                                 context,
                                                 buildProgress().copy(
@@ -1943,7 +1944,7 @@ fun OnboardingScreen(onComplete: () -> Unit) {
                                         audioSystem.playButtonClick()
                                         audioSystem.playSuccess()
                                         audioSystem.playTransition()
-                                        val nextScene = OnboardingScene.READY
+                                        val nextScene = if (isMaxPlan) OnboardingScene.MICROPHONE_TEST else OnboardingScene.READY
                                         OnboardingSyncManager.syncStepAsync(
                                             context,
                                             buildProgress().copy(
@@ -1967,7 +1968,7 @@ fun OnboardingScreen(onComplete: () -> Unit) {
                                         .clickable {
                                             keyboardController?.hide()
                                             audioSystem.playSelectionClick()
-                                            val nextScene = OnboardingScene.READY
+                                            val nextScene = if (isMaxPlan) OnboardingScene.MICROPHONE_TEST else OnboardingScene.READY
                                             OnboardingSyncManager.syncStepAsync(
                                                 context,
                                                 buildProgress().copy(
@@ -2069,15 +2070,41 @@ fun OnboardingScreen(onComplete: () -> Unit) {
                             }
 
                             OnboardingScene.MICROPHONE_TEST -> {
-                                WakeWordTrainingContent(
-                                    scrollable = false,
-                                    onCompleted = { words ->
-                                        isMicTested = true
-                                        audioSystem.playSuccess()
-                                        audioSystem.playTransition()
-                                        scene = OnboardingScene.CONFIRMATION
+                                if (isMaxPlan) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        VoiceAuthSetupContent(
+                                            mode = VoiceAuthDialogMode.ENROLL,
+                                            onEnrollmentCompleted = {
+                                                isMicTested = true
+                                                audioSystem.playSuccess()
+                                                audioSystem.playTransition()
+                                                scene = OnboardingScene.READY
+                                            }
+                                        )
+                                        androidx.compose.material3.TextButton(
+                                            onClick = {
+                                                audioSystem.playButtonClick()
+                                                audioSystem.playTransition()
+                                                scene = OnboardingScene.READY
+                                            }
+                                        ) {
+                                            Text(
+                                                text = "Skip for now (set up later in Settings)",
+                                                fontSize = 12.5.sp,
+                                                fontFamily = AppFontFamily,
+                                                color = DarkTokens.TextSecondary
+                                            )
+                                        }
                                     }
-                                )
+                                } else {
+                                    LaunchedEffect(Unit) {
+                                        scene = OnboardingScene.READY
+                                    }
+                                }
                             }
 
                             OnboardingScene.CONFIRMATION -> {
@@ -2253,7 +2280,8 @@ fun OnboardingScreen(onComplete: () -> Unit) {
                                     OnboardingScene.LANGUAGE_SELECT -> OnboardingScene.NAME_SETUP
                                     OnboardingScene.CALL_NAME_SETUP -> OnboardingScene.LANGUAGE_SELECT
                                     OnboardingScene.GOOGLE_API_SETUP -> OnboardingScene.CALL_NAME_SETUP
-                                    OnboardingScene.READY -> OnboardingScene.GOOGLE_API_SETUP
+                                    OnboardingScene.MICROPHONE_TEST -> OnboardingScene.GOOGLE_API_SETUP
+                                    OnboardingScene.READY -> if (isMaxPlan) OnboardingScene.MICROPHONE_TEST else OnboardingScene.GOOGLE_API_SETUP
                                     else -> OnboardingScene.ARRIVAL
                                 }
                             }

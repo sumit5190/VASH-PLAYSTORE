@@ -96,6 +96,7 @@ enum class PlanTier(
         badge = "MAX + NOVA",
         perks = listOf(
             "Unlock BOTH Max & Nova full features together",
+            "Voice Lock Authentication (Only your voice unlocks Hello Max / Nova)",
             "Unlimited talk + 100% power on both assistants",
             "Vision, Interpreter, Shopping, Safety & Persistent Memory",
             "Switch between Max & Nova personalities anytime"

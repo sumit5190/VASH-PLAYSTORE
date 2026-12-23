@@ -17,6 +17,10 @@
 -dontwarn com.sun.jna.**
 -dontwarn java.awt.**
 
+# Sherpa-ONNX native bindings (Dual-Engine Voice Authentication)
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-dontwarn com.k2fsa.sherpa.onnx.**
+
 # OkHttp, Java-WebSocket, Gson & JSON
 -dontwarn okhttp3.**
 -dontwarn okio.**

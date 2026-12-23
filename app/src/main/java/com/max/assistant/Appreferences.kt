@@ -523,6 +523,32 @@ class AppPreferences(context: Context) {
         get() = prefs.getBoolean("proactive_idle_chat_enabled", true)
         set(value) = prefs.edit().putBoolean("proactive_idle_chat_enabled", value).apply()
 
+    // ══════════════════════════════════════════════════════
+    // DUAL-ENGINE VOICE AUTHENTICATION (Vosk + Sherpa CAM++)
+    // ══════════════════════════════════════════════════════
+
+    var isVoiceAuthEnabled: Boolean
+        get() = prefs.getBoolean("voice_auth_enabled", false)
+        set(value) = prefs.edit().putBoolean("voice_auth_enabled", value).apply()
+
+    var isVoiceAuthEnrolled: Boolean
+        get() = prefs.getBoolean("voice_auth_enrolled", false)
+        set(value) = prefs.edit().putBoolean("voice_auth_enrolled", value).apply()
+
+    /** STRICT | BALANCED | RELAXED */
+    var voiceAuthSensitivity: String
+        get() = prefs.getString("voice_auth_sensitivity", "BALANCED") ?: "BALANCED"
+        set(value) = prefs.edit().putString("voice_auth_sensitivity", value).apply()
+
+    /** Enforce "Hello Max" / "Hello Nova" (multi-word greeting + name) for stronger voiceprint & anti-false-wake */
+    var requireHelloWakePhrase: Boolean
+        get() = prefs.getBoolean("require_hello_wake_phrase", false)
+        set(value) = prefs.edit().putBoolean("require_hello_wake_phrase", value).apply()
+
+    var voiceAuthSampleCount: Int
+        get() = prefs.getInt("voice_auth_sample_count", 0)
+        set(value) = prefs.edit().putInt("voice_auth_sample_count", value).apply()
+
     fun getCustomWakeWords(): List<String> {
         val json = prefs.getString("custom_wake_words", "[\"max\"]") ?: "[\"max\"]"
         val list = mutableListOf<String>()

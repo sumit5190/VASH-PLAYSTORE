@@ -45,9 +45,9 @@ class AudioRecorderManager {
         const val CHUNK_SIZE = 1600 // 50ms at 16kHz 16-bit Mono
 
         private const val CALIBRATION_FRAMES = 4
-        private const val MIN_SPEECH_FRAMES = 2
+        private const val MIN_SPEECH_FRAMES = 3
         private const val SILENCE_HANGOVER_FRAMES = 6
-        private const val ABSOLUTE_MIN_RMS = 120.0f
+        private const val ABSOLUTE_MIN_RMS = 180.0f
         private const val MAX_LOOKBACK_CHUNKS = 10 // 500ms lookback so word right after "Max" is never clipped
         private const val CONVERSATION_PRE_ROLL_CHUNKS = 6 // 300ms lookback buffer prior to speech onset
         private const val CONVERSATION_SILENCE_HANGOVER_FRAMES = 14 // ~700ms silence hangover delivered to Gemini server VAD
@@ -274,7 +274,11 @@ class AudioRecorderManager {
                         val currentMode = captureMode
 
                         if (currentMode == AudioCaptureMode.WAKE_WORD) {
-                            val convPreBuffer = applyFarFieldGain(buffer, bytesRead, rms, maxGain = 3.5f, targetRms = 1800.0f)
+                            val convPreBuffer = if (rms >= maxOf(currentFloor * 1.8f, 320f)) {
+                                applyFarFieldGain(buffer, bytesRead, rms, maxGain = 2.8f, targetRms = 1800.0f)
+                            } else {
+                                buffer
+                            }
                             lookbackBuffer.addLast(convPreBuffer.copyOf(bytesRead))
                             while (lookbackBuffer.size > MAX_LOOKBACK_CHUNKS) {
                                 lookbackBuffer.pollFirst()
@@ -286,20 +290,12 @@ class AudioRecorderManager {
                                 onVoskAudioChunkAvailable?.invoke(boostedForVosk, bytesRead)
                             }
                         } else {
-                            // ── CONVERSATION MODE: Continuous audio stream to Gemini Server VAD ──
-                            // Boost quiet far-field speech cleanly so words like "time" right after "Max" aren't lost
+                            // ── CONVERSATION MODE: Noise-gated continuous audio stream to Gemini Server VAD ──
+                            // Never amplify quiet room hiss/fan noise — only boost actual speech above noise floor.
                             isStreamingGated = false
-                            if (!isMuted) {
-                                val boostedForGemini = applyFarFieldGain(buffer, bytesRead, rms, maxGain = 3.5f, targetRms = 1800.0f)
-                                onRawAudioChunkAvailable?.invoke(boostedForGemini, bytesRead)
-                                if (onAudioChunkAvailable != null) {
-                                    val base64 = Base64.encodeToString(boostedForGemini.copyOf(bytesRead), Base64.NO_WRAP)
-                                    onAudioChunkAvailable?.invoke(base64)
-                                }
-                            }
 
-                            val baseStartThreshold = maxOf(currentFloor * 1.15f, 110f)
-                            val baseHoldThreshold = maxOf(currentFloor * 1.05f, 75f)
+                            val baseStartThreshold = maxOf(currentFloor * 2.2f, 380f)
+                            val baseHoldThreshold = maxOf(currentFloor * 1.5f, 240f)
 
                             val isFrameActive = if (!isUserSpeaking) {
                                 rms >= baseStartThreshold
@@ -329,6 +325,25 @@ class AudioRecorderManager {
                                     VoiceSessionController.log(RuntimeLogLevel.INFO, "[VAD] User speech ended (700ms silence)")
                                     VoiceSessionController.logVadPerf(currentFloor, baseStartThreshold, 1.0f, speechStartTime, speechEndTime)
                                     onLocalSpeechStateChanged?.invoke(false)
+                                }
+                            }
+
+                            if (!isMuted) {
+                                val outForGemini = when {
+                                    // Real speech: apply gentle far-field gain so quiet real words stay crisp
+                                    isUserSpeaking || rms >= baseStartThreshold ->
+                                        applyFarFieldGain(buffer, bytesRead, rms, maxGain = 2.6f, targetRms = 1800.0f)
+                                    // Deep idle silence/room hiss: send true silence so Gemini never hallucinates noise as speech
+                                    consecutiveSilenceFrames > 4 ->
+                                        ByteArray(bytesRead)
+                                    // Brief edge/pre-onset frames: pass raw unboosted audio
+                                    else ->
+                                        buffer
+                                }
+                                onRawAudioChunkAvailable?.invoke(outForGemini, bytesRead)
+                                if (onAudioChunkAvailable != null) {
+                                    val base64 = Base64.encodeToString(outForGemini.copyOf(bytesRead), Base64.NO_WRAP)
+                                    onAudioChunkAvailable?.invoke(base64)
                                 }
                             }
                         }

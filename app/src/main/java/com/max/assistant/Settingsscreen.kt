@@ -962,6 +962,15 @@ fun SettingsScreen(
     var showTrainingDialog by remember { mutableStateOf(false) }
     var newWakeWordText by remember { mutableStateOf("") }
 
+    // Dual-Engine Voice Authentication states
+    var isVoiceAuthEnabled by remember { mutableStateOf(prefs.isVoiceAuthEnabled) }
+    var isVoiceAuthEnrolled by remember { mutableStateOf(VoiceAuthManager.hasEnrolledProfile(context) || prefs.isVoiceAuthEnrolled) }
+    var requireHelloWakePhrase by remember { mutableStateOf(prefs.requireHelloWakePhrase) }
+    var voiceAuthSensitivity by remember { mutableStateOf(prefs.voiceAuthSensitivity) }
+    var voiceAuthSampleCount by remember { mutableStateOf(prefs.voiceAuthSampleCount) }
+    var showVoiceAuthEnrollDialog by remember { mutableStateOf(false) }
+    var showVoiceAuthTestDialog by remember { mutableStateOf(false) }
+
     // Emergency Contact picker launcher
     val emergencyContactPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -1070,6 +1079,26 @@ fun SettingsScreen(
                     customWakeWords = prefs.getCustomWakeWords()
                     showTrainingDialog = false
                 }
+            )
+        }
+
+        if (showVoiceAuthEnrollDialog) {
+            VoiceAuthSetupDialog(
+                mode = VoiceAuthDialogMode.ENROLL,
+                onDismiss = { showVoiceAuthEnrollDialog = false },
+                onEnrollmentCompleted = {
+                    isVoiceAuthEnrolled = true
+                    isVoiceAuthEnabled = true
+                    requireHelloWakePhrase = true
+                    voiceAuthSampleCount = prefs.voiceAuthSampleCount
+                }
+            )
+        }
+
+        if (showVoiceAuthTestDialog) {
+            VoiceAuthSetupDialog(
+                mode = VoiceAuthDialogMode.VERIFY_TEST,
+                onDismiss = { showVoiceAuthTestDialog = false }
             )
         }
 
@@ -1566,6 +1595,222 @@ fun SettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.padding(vertical = 4.dp)
                         ) {
+                            // Dual-Engine Voice Authentication Card (MAX PLAN EXCLUSIVE)
+                            SettingsCard(accentColor = HeroYellow) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                        Text(
+                                            text = "Voice Authentication (Voice Lock)",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = W100
+                                        )
+                                        Spacer(Modifier.height(3.dp))
+                                        Text(
+                                            text = if (isMaxPlan) {
+                                                "Sirf aapki aawaaz match hone par hi Hello Max / Nova active hoga. Saara processing phone par private rehta hai."
+                                            } else {
+                                                "Voice Lock sirf Max Plan mein unlock hota hai — aapki aawaaz ke bina koi aur Max/Nova activate nahi kar sakta."
+                                            },
+                                            fontSize = 12.sp,
+                                            color = W25,
+                                            lineHeight = 16.sp
+                                        )
+                                    }
+                                    if (!isMaxPlan) {
+                                        PlanLockPill(badgeText = "MAX ONLY", onClick = onOpenSubscription)
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .background(
+                                                    if (isVoiceAuthEnrolled) SavedGreen.copy(alpha = 0.14f) else HeroYellow.copy(alpha = 0.12f),
+                                                    RoundedCornerShape(99.dp)
+                                                )
+                                                .border(
+                                                    0.7.dp,
+                                                    if (isVoiceAuthEnrolled) SavedGreen.copy(alpha = 0.45f) else HeroYellow.copy(alpha = 0.35f),
+                                                    RoundedCornerShape(99.dp)
+                                                )
+                                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(
+                                                text = if (isVoiceAuthEnrolled) "ENROLLED ($voiceAuthSampleCount)" else "NOT SET",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isVoiceAuthEnrolled) SavedGreen else HeroYellow
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (isMaxPlan && isVoiceAuthEnrolled) {
+                                    Spacer(Modifier.height(10.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Enable Voice Lock",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = W100
+                                        )
+                                        NeumorphicSwitch(
+                                            checked = isVoiceAuthEnabled,
+                                            onCheckedChange = { checked ->
+                                                isVoiceAuthEnabled = checked
+                                                prefs.isVoiceAuthEnabled = checked
+                                            }
+                                        )
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                            Text(
+                                                text = "Require \"Hello Max\" / \"Hello Nova\"",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = W100
+                                            )
+                                            Text(
+                                                text = "Blocks single-word false wakes & improves accuracy",
+                                                fontSize = 11.sp,
+                                                color = W25
+                                            )
+                                        }
+                                        NeumorphicSwitch(
+                                            checked = requireHelloWakePhrase,
+                                            onCheckedChange = { checked ->
+                                                requireHelloWakePhrase = checked
+                                                prefs.requireHelloWakePhrase = checked
+                                            }
+                                        )
+                                    }
+                                    Spacer(Modifier.height(10.dp))
+                                    Text(
+                                        text = "MATCH STRICTNESS",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 1.sp,
+                                        color = W25
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        VoiceAuthSensitivity.entries.forEach { level ->
+                                            val selected = voiceAuthSensitivity.equals(level.id, ignoreCase = true)
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(if (selected) HeroYellow.copy(alpha = 0.20f) else W04)
+                                                    .border(
+                                                        1.dp,
+                                                        if (selected) HeroYellow else Color(0x28FFFFFF),
+                                                        RoundedCornerShape(10.dp)
+                                                    )
+                                                    .clickable {
+                                                        voiceAuthSensitivity = level.id
+                                                        prefs.voiceAuthSensitivity = level.id
+                                                    }
+                                                    .padding(vertical = 8.dp)
+                                            ) {
+                                                Text(
+                                                    text = level.label,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (selected) HeroYellow else W100
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Spacer(Modifier.height(12.dp))
+                                if (!isMaxPlan) {
+                                    Button(
+                                        onClick = onOpenSubscription,
+                                        modifier = Modifier.fillMaxWidth().height(42.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = HeroYellow.copy(alpha = 0.16f),
+                                            contentColor = HeroYellow
+                                        ),
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, HeroYellow.copy(alpha = 0.45f))
+                                    ) {
+                                        Text(
+                                            text = "🔒 Unlock Voice Lock with Max Plan",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                } else {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = { showVoiceAuthEnrollDialog = true },
+                                            modifier = Modifier.weight(1f).height(42.dp),
+                                            shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = HeroYellow, contentColor = Color(0xFF0A0E17))
+                                        ) {
+                                            Text(
+                                                text = if (isVoiceAuthEnrolled) "Re-record" else "Set Up Voice Lock",
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                        if (isVoiceAuthEnrolled) {
+                                            OutlinedButton(
+                                                onClick = { showVoiceAuthTestDialog = true },
+                                                modifier = Modifier.weight(1f).height(42.dp),
+                                                shape = RoundedCornerShape(12.dp),
+                                                border = androidx.compose.foundation.BorderStroke(1.dp, HeroCyan.copy(alpha = 0.5f))
+                                            ) {
+                                                Text(
+                                                    text = "Test Voice",
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = HeroCyan
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (isVoiceAuthEnrolled) {
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            text = "Remove Voice Profile",
+                                            fontSize = 11.5.sp,
+                                            color = Color(0xFFF87171),
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier
+                                                .align(Alignment.CenterHorizontally)
+                                                .clickable {
+                                                    VoiceAuthManager.clearProfile(context)
+                                                    isVoiceAuthEnrolled = false
+                                                    isVoiceAuthEnabled = false
+                                                    requireHelloWakePhrase = false
+                                                    voiceAuthSampleCount = 0
+                                                }
+                                                .padding(vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+
                             // Proactive Idle Check-in Card (Swiggy-style)
                             SettingsCard(accentColor = HeroCyan) {
                                 Row(

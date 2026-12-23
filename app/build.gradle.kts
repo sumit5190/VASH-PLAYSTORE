@@ -222,9 +222,14 @@ dependencies {
         "org.json:json:20231013"
     )
 
-    // Vosk
+    // Vosk (ASR + SpeakerModel x-vector)
     implementation(
         "com.alphacephei:vosk-android:0.3.75"
+    )
+
+    // Sherpa-ONNX (WeSpeaker CAM++ LM neural speaker verification)
+    implementation(
+        files("libs/sherpa-onnx-static-link-onnxruntime-2.0.4.aar")
     )
 
     // Google Sign-In (Gmail ID Token verified on backend server)

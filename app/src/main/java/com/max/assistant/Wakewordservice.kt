@@ -1647,6 +1647,10 @@ class WakeWordService : Service(),
                 }
             }
             model = Model(modelDir.absolutePath)
+            VoiceAuthManager.attachVoskAsrModel(model)
+            scope.launch {
+                VoiceAuthManager.ensureInitialized(applicationContext)
+            }
             val vocabularyJson = buildVoskVocabularyJson()
             recognizer = Recognizer(model, SAMPLE_RATE.toFloat(), vocabularyJson)
             Log.d(TAG, "✅ Vosk model loaded with restricted vocabulary: $modelDirName")
@@ -1661,13 +1665,13 @@ class WakeWordService : Service(),
 
     private fun buildVoskVocabularyJson(): String {
         val baseWords = linkedSetOf(
-            "max", "mex", "maks", "mac", "marks", "nova", "nava", "noah",
-            "hello", "hey", "hi", "ok", "okay", "suno", "namaste",
+            "max", "mex", "mac", "marks", "nova", "nava", "noah",
+            "hello", "hey", "hi", "ok", "okay", "namaste",
             "next", "tax", "box", "six", "relax", "match", "much",
-            "pack", "back", "open", "launch", "kholo", "run", "start", "play", "stop", "close",
+            "pack", "back", "open", "launch", "run", "start", "play", "stop", "close",
             "set", "youtube", "whatsapp", "chrome", "instagram", "spotify", "facebook", "settings",
-            "camera", "gallery", "phone", "messages", "maps", "gmail", "photos", "netflix",
-            "amazon", "flipkart"
+            "camera", "gallery", "phone", "messages", "maps", "gmail", "photos",
+            "amazon"
         )
         try {
             prefs.getCustomWakeWords().forEach { customWord ->
@@ -1801,14 +1805,18 @@ class WakeWordService : Service(),
                     if (!wasSuppressedByReelsOrVideo) {
                         wasSuppressedByReelsOrVideo = true
                         recognizer?.reset()
+                        VoiceAuthManager.clearRollingBuffer()
                         Log.i("VoiceSession", "🔇 [VOSK_SUPPRESSED] Reels/Shorts/Video active — ignoring wake word")
                     }
                 } else {
                     if (wasSuppressedByReelsOrVideo) {
                         wasSuppressedByReelsOrVideo = false
                         recognizer?.reset()
+                        VoiceAuthManager.clearRollingBuffer()
                         Log.i("VoiceSession", "🎙️ [VOSK_RESUMED] Reels/Shorts/Video stopped — listening resumed")
                     }
+
+                    VoiceAuthManager.pushAudioChunk(buffer, bytesRead)
 
                     if (recognizer!!.acceptWaveForm(buffer, bytesRead)) {
                         consecutivePartialWakeHits = 0
@@ -1827,11 +1835,11 @@ class WakeWordService : Service(),
                                 )
                                 if (isWake && !wakeWordJustDetected) {
                                     Log.i("VoiceSession", "🗣️ [VOSK_FINAL_WAKE] text='$text' command='$command'")
+                                    val audioSnap = VoiceAuthManager.snapshotRecentAudio(2.2f)
                                     wakeWordJustDetected = true
                                     consecutivePartialWakeHits = 0
                                     recognizer?.reset()
-                                    applyWakePersonaFromUtterance(text)
-                                    mainScope.launch { onWakeWordDetected(command) }
+                                    verifyWakeAndLaunch(text, command, audioSnap)
                                 }
                             }
                         }
@@ -1848,21 +1856,28 @@ class WakeWordService : Service(),
                                 )
                                 if (isWake) {
                                     consecutivePartialWakeHits++
+                                    val voiceAuthActive = SubscriptionManager.activePlan.value == PlanTier.MAX &&
+                                        prefs.isVoiceAuthEnabled &&
+                                        VoiceAuthManager.hasEnrolledProfile(applicationContext)
                                     val lowerPartial = text.lowercase().trim()
                                     val isExactWake = lowerPartial.contains("max") || lowerPartial.contains("nova")
+                                    val isMultiWordWake = lowerPartial.contains(" ") && isExactWake
                                     val requiredHits = when {
                                         cachedExternalMediaPlaying -> 5
+                                        // Full "hello max" / "hello nova" is already long enough — verify instantly!
+                                        voiceAuthActive && isMultiWordWake -> 2
+                                        voiceAuthActive -> 4
                                         isExactWake -> 1
                                         else -> 2
                                     }
                                     val isStableWake = (!command.isNullOrBlank()) || (consecutivePartialWakeHits >= requiredHits)
                                     if (isStableWake && !wakeWordJustDetected) {
                                         Log.i("VoiceSession", "🗣️ [VOSK_PARTIAL_WAKE] text='$text' command='$command' mediaMode=$cachedExternalMediaPlaying")
+                                        val audioSnap = VoiceAuthManager.snapshotRecentAudio(2.2f)
                                         wakeWordJustDetected = true
                                         consecutivePartialWakeHits = 0
                                         recognizer?.reset()
-                                        applyWakePersonaFromUtterance(text)
-                                        mainScope.launch { onWakeWordDetected(command) }
+                                        verifyWakeAndLaunch(text, command, audioSnap)
                                     }
                                 } else {
                                     consecutivePartialWakeHits = 0
@@ -1896,9 +1911,9 @@ class WakeWordService : Service(),
                     }
                     val rms = if (count > 0) kotlin.math.sqrt(sumSq / count) else 0.0
                     if (rms > maxConnectRms) maxConnectRms = rms
-                    if (rms > 280.0 || isUserSpeakingState.value) {
+                    if (rms > 650.0 || isUserSpeakingState.value) {
                         connectSpeechFrames++
-                        if (connectSpeechFrames >= 2 || isUserSpeakingState.value) {
+                        if (connectSpeechFrames >= 3 || isUserSpeakingState.value) {
                             speechDetectedDuringConnect = true
                         }
                     } else {
@@ -1952,6 +1967,30 @@ class WakeWordService : Service(),
         }
     }
 
+    fun pauseMicForVoiceEnrollment() {
+        try {
+            stopVoskListening()
+            audioCaptureEngine.stopRecording()
+            Log.i(TAG, "🎙️ Mic paused for Voice Auth enrollment/test")
+        } catch (e: Exception) {
+            Log.w(TAG, "pauseMicForVoiceEnrollment error: ${e.message}")
+        }
+    }
+
+    fun resumeMicAfterVoiceEnrollment() {
+        mainScope.launch {
+            try {
+                if (!isServiceDestroyed && activeInstance != null && !VoiceSessionController.isConversationActive()) {
+                    wakeWordJustDetected = false
+                    startVoskListening()
+                    Log.i(TAG, "🎙️ Mic resumed after Voice Auth enrollment/test")
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "resumeMicAfterVoiceEnrollment error: ${e.message}")
+            }
+        }
+    }
+
     private fun startVoskListening() {
         if (isServiceDestroyed || activeInstance == null) return
         if (isVoskListening || wakeWordJustDetected) return
@@ -1995,6 +2034,51 @@ class WakeWordService : Service(),
 
 
 
+    private fun verifyWakeAndLaunch(text: String, command: String?, audioSnapshot: ByteArray) {
+        val voiceAuthActive = SubscriptionManager.activePlan.value == PlanTier.MAX &&
+            prefs.isVoiceAuthEnabled &&
+            VoiceAuthManager.hasEnrolledProfile(applicationContext)
+        if (!voiceAuthActive) {
+            VoiceAuthManager.clearRollingBuffer()
+            applyWakePersonaFromUtterance(text)
+            mainScope.launch { onWakeWordDetected(command) }
+            return
+        }
+
+        scope.launch {
+            val result = VoiceAuthManager.verifyAudio(
+                applicationContext,
+                audioSnapshot,
+                isolateLastUtterance = true
+            )
+            // Always clear rolling buffer so this utterance never pollutes the next attempt
+            VoiceAuthManager.clearRollingBuffer()
+            if (result.verified) {
+                Log.i(
+                    "VoiceSession",
+                    "✅ [VOICE_AUTH_PASS] text='$text' fused=${"%.2f".format(result.fusedScore)} " +
+                        "cam++=${"%.2f".format(result.sherpaScore)} vosk=${"%.2f".format(result.voskScore)}"
+                )
+                mainScope.launch {
+                    applyWakePersonaFromUtterance(text)
+                    onWakeWordDetected(command)
+                }
+            } else {
+                Log.w(
+                    "VoiceSession",
+                    "🔒 [VOICE_AUTH_REJECTED] text='$text' reason='${result.reason}' " +
+                        "fused=${"%.2f".format(result.fusedScore)} cam++=${"%.2f".format(result.sherpaScore)} " +
+                        "vosk=${"%.2f".format(result.voskScore)}"
+                )
+                mainScope.launch {
+                    try { recognizer?.reset() } catch (_: Exception) {}
+                    consecutivePartialWakeHits = 0
+                    wakeWordJustDetected = false
+                }
+            }
+        }
+    }
+
     private var lastExternalMediaSeenMs = 0L
 
     private fun extractWakeWordAndCommand(
@@ -2014,9 +2098,15 @@ class WakeWordService : Service(),
             emptySet()
         }
         val isMaxPlan = SubscriptionManager.activePlan.value == PlanTier.MAX
+        val requireHelloPhrase = isMaxPlan &&
+            prefs.requireHelloWakePhrase &&
+            prefs.isVoiceAuthEnabled &&
+            VoiceAuthManager.hasEnrolledProfile(applicationContext)
         val phoneticMaxVariants = if (strictMediaMode) {
             setOf("max")
         } else {
+            // Combine upstream phonetic variants so Vosk Indian-accent triggers stay snappy;
+            // Dual-Engine Voice Auth verifies the real speaker when enabled on Max Plan.
             setOf("max", "maks", "mex", "meks", "mac", "macs", "macks", "maqs", "maxs")
         }
         val phoneticNovaVariants = if (!isMaxPlan) {
@@ -2029,6 +2119,25 @@ class WakeWordService : Service(),
             setOf("nova", "nava", "noah")
         }
         val allWakeWords = (customWakeWords + phoneticMaxVariants + phoneticNovaVariants).toSet()
+
+        // When Voice Auth is active with "Hello Max / Hello Nova" enforced:
+        // Require a multi-word greeting + wake word (or multi-word custom phrase)
+        // so both models receive enough voiced audio for high-confidence speaker verification.
+        if (requireHelloPhrase) {
+            if (validHelloWords.contains(rawTokens[0]) && rawTokens.size > 1 && allWakeWords.contains(rawTokens[1])) {
+                val commandTokens = rawTokens.drop(2)
+                val command = if (commandTokens.isEmpty() || commandTokens.any { it == "[unk]" }) null else commandTokens.joinToString(" ").trim()
+                return Pair(true, command)
+            }
+            for (phrase in customWakeWords) {
+                if (phrase.contains(" ") && cleanText.startsWith(phrase)) {
+                    val remainder = cleanText.removePrefix(phrase).trim()
+                    val command = if (remainder.isBlank()) null else remainder
+                    return Pair(true, command)
+                }
+            }
+            return Pair(false, null)
+        }
 
         // During Reels / Video / Media playback:
         // Keep listening for exact wake words ("max"/"nova"/"hey max"/"max <command>"),
