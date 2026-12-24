@@ -1872,9 +1872,17 @@ class WakeWordService : Service(),
                                         lowerPartial.startsWith("max ") || lowerPartial.startsWith("nova ") ||
                                         lowerPartial.endsWith(" max") || lowerPartial.endsWith(" nova")
                                     val isMultiWordWake = lowerPartial.contains(" ") && isExactWake
-                                    // Require multiple consecutive partial frames so "no" / "know" / "bhai"
-                                    // never false-triggers "nova" on a single 50ms Vosk partial guess.
+                                    val isNovaPartial = lowerPartial == "nova" ||
+                                        lowerPartial.startsWith("nova ") ||
+                                        lowerPartial.endsWith(" nova") ||
+                                        lowerPartial.contains(" nova ")
+                                    val hasUnkInPartial = lowerPartial.contains("[unk]")
+                                    // Extra strict for Nova so random "no" / "now" / Hindi chatter never false-triggers.
+                                    // Max keeps snappy 2-3 frame triggering.
                                     val requiredHits = when {
+                                        isNovaPartial && cachedExternalMediaPlaying -> 7
+                                        isNovaPartial && hasUnkInPartial -> 8
+                                        isNovaPartial -> 6
                                         cachedExternalMediaPlaying -> 5
                                         voiceAuthActive -> 3
                                         isMultiWordWake -> 2
@@ -2127,12 +2135,9 @@ class WakeWordService : Service(),
         }
         val phoneticNovaVariants = if (!isMaxPlan) {
             emptySet()
-        } else if (strictMediaMode) {
-            // During Reels/Shorts: exact "nova" only (stops false wakes from fuzzy sounds)
-            setOf("nova")
         } else {
-            // Strict Nova wake-word matching: only "nova" and ultra-close variants (stops false triggers)
-            setOf("nova", "novaa", "nuva", "noova")
+            // Ultra-strict: exact "nova" only (eliminates false wakes from "no"/"now"/random speech)
+            setOf("nova")
         }
         val allWakeWords = (customWakeWords + phoneticMaxVariants + phoneticNovaVariants).toSet()
 
@@ -2212,9 +2217,10 @@ class WakeWordService : Service(),
             return Pair(true, command)
         }
 
-        // 3. Exact "max"/"nova" anywhere in a clean <=3 word phrase with no [unk]
+        // 3. Exact "max" anywhere in a clean <=3 word phrase with no [unk]
+        // ("nova" is intentionally excluded from mid-sentence matching to prevent false activations)
         if (!strictMediaMode && !hadLeadingUnk && rawTokens.size <= 3 && rawTokens.none { it == "[unk]" }) {
-            val strictMidWords = (setOf("max", "nova").filter { allWakeWords.contains(it) } + customWakeWords).toSet()
+            val strictMidWords = (setOf("max").filter { allWakeWords.contains(it) } + customWakeWords).toSet()
             val wakeIdx = rawTokens.indexOfFirst { strictMidWords.contains(it) }
             if (wakeIdx >= 0) {
                 val after = rawTokens.drop(wakeIdx + 1)
@@ -2242,7 +2248,7 @@ class WakeWordService : Service(),
             .replace(Regex("[,!?.()]"), " ")
             .split(Regex("\\s+"))
             .filter { it.isNotBlank() && it != "[unk]" }
-        val novaTokens = setOf("nova", "novaa", "nuva", "noova")
+        val novaTokens = setOf("nova")
         val maxTokens = setOf("max", "mex", "meks", "mac", "macs", "macks", "maks", "maqs", "maxs", "marks")
         val wakeToken = tokens.firstOrNull { novaTokens.contains(it) || maxTokens.contains(it) } ?: return
         val isNovaWake = novaTokens.contains(wakeToken)
