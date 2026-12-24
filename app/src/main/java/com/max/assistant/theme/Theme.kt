@@ -267,8 +267,8 @@ fun LiquidGlassBackground(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        // Shift image upward so the Arc Reactor + V-orb sits cleanly at top-center
-                        if (colors.isDark) translationY = -88.dp.toPx()
+                        // Shift image upward so the compact Arc Reactor + V-orb sits cleanly at top-center
+                        if (colors.isDark) translationY = -132.dp.toPx()
                     }
             )
 
@@ -280,8 +280,8 @@ fun LiquidGlassBackground(
                         .fillMaxSize()
                         .drawBehind {
                             val cx = size.width * 0.5f
-                            val cy = size.height * 0.29f
-                            val ringR = size.width * 0.36f
+                            val cy = size.height * 0.25f
+                            val ringR = size.width * 0.28f
                             drawCircle(
                                 brush = Brush.radialGradient(
                                     0.0f to Color.Transparent,
