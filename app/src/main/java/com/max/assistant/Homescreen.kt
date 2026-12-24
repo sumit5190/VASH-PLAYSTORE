@@ -366,21 +366,22 @@ fun HomeContent(
             }
         }
 
-        // ── 2. UPPER-CENTER ORB (CENTERED IN ARC REACTOR, SCROLLS WITH PAGE) ──
+        // ── 2. TAPPABLE AREA OVER THE BAKED ARC REACTOR + V-ORB BACKGROUND ──
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .offset(y = 14.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            NovaCentralOrb(
-                orbState = orbState,
-                goldColor = goldAccent,
-                silverColor = silverAccent,
-                onClick = handleOrbOrTalkTap
+            Box(
+                modifier = Modifier
+                    .size(280.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = handleOrbOrTalkTap
+                    )
             )
 
-            // Minimal subtle assistant identity text
+            // Minimal subtle assistant identity text right below the reactor
             Text(
                 text = if (isRunning) "LISTENING" else "V A S H",
                 fontSize = 10.sp,

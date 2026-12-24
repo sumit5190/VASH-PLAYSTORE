@@ -253,7 +253,7 @@ fun LiquidGlassBackground(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(if (colors.isDark) Color(0xFF050609) else colors.bgDeep)
+            .background(if (colors.isDark) Color(0xFF000000) else colors.bgDeep)
     ) {
         if (clampedHome > 0.01f) {
             Image(
@@ -262,16 +262,22 @@ fun LiquidGlassBackground(
                 ),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
+                alignment = androidx.compose.ui.Alignment.TopCenter,
                 alpha = if (colors.isDark) {
                     // Dim steel Arc Reactor when OFF; full bright illumination when Tap to Talk is ON
-                    clampedHome * (0.42f + 0.58f * reactorPower)
+                    clampedHome * (0.45f + 0.55f * reactorPower)
                 } else {
                     clampedHome
                 },
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        // Shift image upward so the Arc Reactor + V-orb sits cleanly at top-center
+                        if (colors.isDark) translationY = -88.dp.toPx()
+                    }
             )
 
-            // Active-only Arc Reactor champagne-gold / white power-up halo around the top-center ring
+            // Active-only subtle breathing power halo over the Arc Reactor ring when ON
             if (colors.isDark && reactorPower > 0.02f) {
                 val powerAlpha = clampedHome * reactorPower * pulse
                 Box(
@@ -279,38 +285,22 @@ fun LiquidGlassBackground(
                         .fillMaxSize()
                         .drawBehind {
                             val cx = size.width * 0.5f
-                            val cy = size.height * 0.26f
-                            val ringR = size.width * 0.29f
-                            // Soft radial glow radiating from the Arc Reactor coils ONLY when active
+                            val cy = size.height * 0.29f
+                            val ringR = size.width * 0.36f
                             drawCircle(
                                 brush = Brush.radialGradient(
                                     0.0f to Color.Transparent,
-                                    0.42f to Color.Transparent,
-                                    0.64f to Color(0xFFFFE599).copy(alpha = 0.22f * powerAlpha),
-                                    0.78f to Color(0xFFF3C64F).copy(alpha = 0.16f * powerAlpha),
+                                    0.55f to Color.Transparent,
+                                    0.74f to Color(0xFFFFE599).copy(alpha = 0.16f * powerAlpha),
+                                    0.86f to Color(0xFFF3C64F).copy(alpha = 0.10f * powerAlpha),
                                     1.0f to Color.Transparent,
                                     center = Offset(cx, cy),
-                                    radius = ringR * 1.45f
+                                    radius = ringR * 1.25f
                                 ),
-                                radius = ringR * 1.45f,
+                                radius = ringR * 1.25f,
                                 center = Offset(cx, cy)
                             )
                         }
-                )
-            }
-
-            // Subtle dark readability scrim so cards & text remain crisp
-            if (colors.isDark) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color(0x26000000),
-                                0.45f to Color(0x14000000),
-                                1f to Color(0x4D000000)
-                            )
-                        )
                 )
             }
         }
