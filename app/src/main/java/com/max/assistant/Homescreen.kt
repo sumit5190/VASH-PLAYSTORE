@@ -45,6 +45,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -1269,174 +1270,203 @@ fun VoiceInteractionButton(
     val interactionSource = remember { MutableInteractionSource() }
     val fingerDown by interactionSource.collectIsPressedAsState()
 
-    // Calm & static when OFF; smooth liquid-glass bubble & wobble when ON (matches the notch bar!)
-    val activeMix by animateFloatAsState(
+    // OFF = completely static clean glass pill; ON = whole button morphs/wobbles like real water!
+    val energy by animateFloatAsState(
         targetValue = if (isListening) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 260f),
-        label = "liquid_active_mix"
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = 240f),
+        label = "water_energy"
     )
     val tapScale by animateFloatAsState(
         targetValue = if (fingerDown) 0.94f else 1.0f,
-        animationSpec = spring(dampingRatio = 0.52f, stiffness = 420f),
-        label = "liquid_tap_scale"
+        animationSpec = spring(dampingRatio = 0.54f, stiffness = 420f),
+        label = "water_tap_scale"
     )
 
-    val infiniteTransition = rememberInfiniteTransition(label = "liquid_btn_loop")
-    val phase by infiniteTransition.animateFloat(
+    val infiniteTransition = rememberInfiniteTransition(label = "water_btn_loop")
+    val timeSec by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = (2f * Math.PI).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 4200, easing = LinearEasing),
+            animation = tween(durationMillis = 3200, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "liquid_phase"
+        label = "water_time"
     )
     val glintPhase by infiniteTransition.animateFloat(
         initialValue = 0f,
-        targetValue = 1f,
+        targetValue = (2f * Math.PI).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2800, easing = LinearEasing),
+            animation = tween(durationMillis = 2600, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "liquid_glint"
+        label = "water_glint"
     )
 
-    val pillShape = RoundedCornerShape(NovaTokens.Radius.Pill)
     val isDark = colors.isDark
     val textColor = if (isListening) Color(0xFFFFE599) else if (isDark) Color(0xFFF1F5F9) else Color(0xFF0F172A)
-
-    // Subtle organic water-droplet squash & stretch only when listening (0 when static!)
-    val wobbleX = 1f + activeMix * (0.022f * kotlin.math.sin(phase.toDouble()).toFloat())
-    val wobbleY = 1f + activeMix * (-0.026f * kotlin.math.sin(phase.toDouble()).toFloat())
 
     Box(
         modifier = Modifier
             .graphicsLayer {
-                scaleX = tapScale * wobbleX
-                scaleY = tapScale * wobbleY
+                scaleX = tapScale
+                scaleY = tapScale
             }
-            .clip(pillShape)
             .drawBehind {
-                val r = size.height / 2f
-                val corner = CornerRadius(r, r)
+                val w = size.width
+                val h = size.height
+                val r = h * 0.5f
+                val cx = w * 0.5f
+                val cy = h * 0.5f
+                val amp = energy * 3.6.dp.toPx()
 
-                // 1. Clear translucent liquid glass body (same aesthetic as the notch bar)
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        if (isDark) {
+                // Build an organic wobbling pill contour (exact real water-drop edge deformation)
+                val samples = 72
+                val straightHalf = ((w - h) * 0.5f).coerceAtLeast(0f)
+                val path = Path()
+                for (i in 0..samples) {
+                    val u = (i.toFloat() / samples.toFloat()) * (2.0 * Math.PI)
+                    val dx: Float
+                    val dy: Float
+                    val nx: Float
+                    val ny: Float
+                    val cosU = kotlin.math.cos(u).toFloat()
+                    val sinU = kotlin.math.sin(u).toFloat()
+
+                    // Smooth capsule parameterization
+                    val angle = u.toFloat()
+                    val pxBase = cx + (straightHalf + r) * cosU
+                    val clampedX = pxBase.coerceIn(cx - straightHalf, cx + straightHalf)
+                    val localAngle = kotlin.math.atan2(sinU * r, (pxBase - clampedX).takeIf { kotlin.math.abs(it) > 0.001f } ?: (cosU * 0.001f))
+                    val baseX = clampedX + kotlin.math.cos(localAngle) * r
+                    val baseY = cy + kotlin.math.sin(localAngle) * r
+                    nx = kotlin.math.cos(localAngle)
+                    ny = kotlin.math.sin(localAngle)
+
+                    // Multi-harmonic traveling water wave around the boundary (zero when static!)
+                    val wave = if (amp > 0.01f) {
+                        val w1 = kotlin.math.sin(angle * 3.0 + timeSec * 2.0) * 0.50
+                        val w2 = kotlin.math.sin(angle * 5.0 - timeSec * 3.0) * 0.30
+                        val w3 = kotlin.math.cos(angle * 2.0 + timeSec * 1.0) * 0.20
+                        (w1 + w2 + w3).toFloat() * amp
+                    } else 0f
+
+                    dx = baseX + nx * wave
+                    dy = baseY + ny * wave
+                    if (i == 0) path.moveTo(dx, dy) else path.lineTo(dx, dy)
+                }
+                path.close()
+
+                // 1. Subtle soft contact shadow under the liquid glass pill
+                drawPath(
+                    path = path,
+                    color = Color.Black.copy(alpha = if (isDark) 0.24f else 0.10f),
+                    style = Stroke(width = 3.dp.toPx())
+                )
+
+                // 2. Clear translucent liquid glass body (same clean feel as notch bar)
+                drawPath(
+                    path = path,
+                    brush = Brush.horizontalGradient(
+                        colors = if (isDark) {
                             listOf(
-                                Color(0xCC1E2430),
-                                Color(0xD90E121A),
-                                Color(0xCC1A1710)
+                                Color(0xD4242A36),
+                                Color(0xB8181D28),
+                                Color(0xC8252118),
+                                Color(0xB8181D28),
+                                Color(0xD4242A36)
                             )
                         } else {
                             listOf(
-                                Color(0xE8FFFFFF),
+                                Color(0xECFFFFFF),
                                 Color(0xDCEAF0F7),
-                                Color(0xE8F6EEDD)
+                                Color(0xE8F6EEDD),
+                                Color(0xDCEAF0F7),
+                                Color(0xECFFFFFF)
                             )
-                        }
-                    ),
-                    cornerRadius = corner
-                )
-
-                // 2. Active-only floating liquid glass bubbles drifting inside the pill
-                if (activeMix > 0.02f) {
-                    val bubbleSpecs = listOf(
-                        Triple(0.16f, 0.28f, 10f),
-                        Triple(0.36f, 0.72f, 14f),
-                        Triple(0.60f, 0.35f, 11f),
-                        Triple(0.80f, 0.65f, 13f),
-                        Triple(0.48f, 0.55f, 8f)
+                        },
+                        startX = 0f,
+                        endX = w
                     )
-                    bubbleSpecs.forEachIndexed { idx, (baseX, baseY, radDp) ->
-                        val t = phase + idx * 1.25f
-                        val cx = size.width * (baseX + 0.055f * kotlin.math.cos(t.toDouble()).toFloat())
-                        val cy = size.height * (baseY + 0.16f * kotlin.math.sin((t * 1.3f).toDouble()).toFloat())
-                        val rad = radDp.dp.toPx() * (0.85f + 0.18f * kotlin.math.sin((t * 1.7f).toDouble()).toFloat())
-                        // Soft translucent bubble body
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    Color(0xFFFFF3C4).copy(alpha = 0.24f * activeMix),
-                                    goldAccent.copy(alpha = 0.12f * activeMix),
-                                    Color.Transparent
-                                ),
-                                center = Offset(cx - rad * 0.25f, cy - rad * 0.25f),
-                                radius = rad
-                            ),
-                            radius = rad,
-                            center = Offset(cx, cy)
-                        )
-                        // Tiny crisp bubble specular dot
-                        drawCircle(
-                            color = Color.White.copy(alpha = 0.42f * activeMix),
-                            radius = (rad * 0.20f).coerceAtLeast(1.2f),
-                            center = Offset(cx - rad * 0.32f, cy - rad * 0.32f)
-                        )
-                    }
-                }
-
-                // 3. Curved meniscus inner dark ring just inside the water edge
-                drawRoundRect(
-                    color = Color.Black.copy(alpha = if (isDark) 0.26f else 0.08f),
-                    topLeft = Offset(2.dp.toPx(), 2.dp.toPx()),
-                    size = Size(size.width - 4.dp.toPx(), size.height - 4.dp.toPx()),
-                    cornerRadius = CornerRadius(r - 2.dp.toPx(), r - 2.dp.toPx()),
-                    style = Stroke(width = 2.6.dp.toPx())
                 )
 
-                // 4. Bottom water-drop light pool (droplet refraction)
-                drawRoundRect(
+                // 3. Bottom water-drop refraction light pool
+                drawPath(
+                    path = path,
                     brush = Brush.verticalGradient(
                         0.0f to Color.Transparent,
-                        0.58f to Color.Transparent,
-                        1.0f to goldAccent.copy(alpha = 0.16f + 0.18f * activeMix)
-                    ),
-                    cornerRadius = corner
+                        0.55f to Color.Transparent,
+                        1.0f to goldAccent.copy(alpha = 0.14f + 0.20f * energy)
+                    )
                 )
 
-                // 5. Glossy curved top specular glaze (glass crescent)
-                drawRoundRect(
+                // 4. Glossy curved top specular glaze (glass droplet sheen)
+                drawPath(
+                    path = path,
                     brush = Brush.verticalGradient(
                         0.0f to Color.White.copy(alpha = if (isDark) 0.30f else 0.85f),
-                        0.38f to Color.White.copy(alpha = 0.05f),
+                        0.38f to Color.White.copy(alpha = 0.04f),
                         1.0f to Color.Transparent
-                    ),
-                    topLeft = Offset(4.dp.toPx(), 1.5.dp.toPx()),
-                    size = Size(size.width - 8.dp.toPx(), size.height * 0.46f),
-                    cornerRadius = CornerRadius(r, r)
+                    )
                 )
 
-                // 6. Refined glass rim (static when OFF, traveling liquid specular glint when ON)
-                if (activeMix > 0.02f) {
-                    val gx = size.width * (glintPhase * 1.6f - 0.3f)
-                    drawRoundRect(
-                        brush = Brush.linearGradient(
-                            colors = listOf(
-                                goldAccent.copy(alpha = 0.42f),
-                                Color(0xFFFFF8D6).copy(alpha = 0.96f),
-                                goldAccent.copy(alpha = 0.85f),
-                                Color.White.copy(alpha = 0.55f),
-                                goldAccent.copy(alpha = 0.42f)
-                            ),
-                            start = Offset(gx - size.width * 0.45f, 0f),
-                            end = Offset(gx + size.width * 0.45f, size.height)
-                        ),
-                        cornerRadius = corner,
-                        style = Stroke(width = 1.6.dp.toPx())
-                    )
-                } else {
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
+                // 5. Crisp curved water meniscus rim
+                drawPath(
+                    path = path,
+                    brush = Brush.horizontalGradient(
+                        colors = if (energy > 0.05f) {
                             listOf(
-                                Color.White.copy(alpha = if (isDark) 0.45f else 0.95f),
+                                goldAccent.copy(alpha = 0.72f),
+                                Color(0xFFFFF6CC).copy(alpha = 0.90f),
                                 goldAccent.copy(alpha = 0.55f),
-                                Color.White.copy(alpha = if (isDark) 0.18f else 0.65f)
+                                Color(0xFFFFF6CC).copy(alpha = 0.90f),
+                                goldAccent.copy(alpha = 0.72f)
                             )
+                        } else {
+                            listOf(
+                                Color.White.copy(alpha = if (isDark) 0.52f else 0.92f),
+                                goldAccent.copy(alpha = 0.42f),
+                                Color.White.copy(alpha = if (isDark) 0.36f else 0.80f),
+                                goldAccent.copy(alpha = 0.42f),
+                                Color.White.copy(alpha = if (isDark) 0.52f else 0.92f)
+                            )
+                        },
+                        startX = 0f,
+                        endX = w
+                    ),
+                    style = Stroke(width = 1.6.dp.toPx())
+                )
+
+                // 6. Active-only traveling specular glint dot orbiting the water rim (like notch bar dot1)
+                if (energy > 0.05f) {
+                    val g1x = cx + kotlin.math.cos(glintPhase.toDouble()).toFloat() * (w * 0.48f)
+                    val g1y = cy + kotlin.math.sin(glintPhase.toDouble()).toFloat() * (h * 0.48f)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.90f * energy),
+                                Color(0xFFFFF3B8).copy(alpha = 0.38f * energy),
+                                Color.Transparent
+                            ),
+                            center = Offset(g1x, g1y),
+                            radius = 12.dp.toPx()
                         ),
-                        cornerRadius = corner,
-                        style = Stroke(width = 1.2.dp.toPx())
+                        radius = 12.dp.toPx(),
+                        center = Offset(g1x, g1y)
+                    )
+                    val g2x = cx + kotlin.math.cos((glintPhase + Math.PI).toDouble()).toFloat() * (w * 0.48f)
+                    val g2y = cy + kotlin.math.sin((glintPhase + Math.PI).toDouble()).toFloat() * (h * 0.48f)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color(0xFFFFF3B8).copy(alpha = 0.72f * energy),
+                                goldAccent.copy(alpha = 0.25f * energy),
+                                Color.Transparent
+                            ),
+                            center = Offset(g2x, g2y),
+                            radius = 9.dp.toPx()
+                        ),
+                        radius = 9.dp.toPx(),
+                        center = Offset(g2x, g2y)
                     )
                 }
             }
@@ -1452,34 +1482,12 @@ fun VoiceInteractionButton(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (isListening) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(2.5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.height(16.dp)
-                ) {
-                    val phases = listOf(0.0, 0.35, 0.7, 0.25)
-                    phases.forEach { offset ->
-                        val hFraction = (0.35f + 0.65f * kotlin.math.abs(
-                            kotlin.math.sin((glintPhase + offset) * Math.PI * 2.0)
-                        ).toFloat())
-                        Box(
-                            modifier = Modifier
-                                .width(2.6.dp)
-                                .fillMaxHeight(hFraction)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(Color(0xFFFFE599))
-                        )
-                    }
-                }
-            } else {
-                Icon(
-                    imageVector = Icons.Outlined.Mic,
-                    contentDescription = "Tap to Talk",
-                    tint = goldAccent,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
+            Icon(
+                imageVector = if (isListening) Icons.Outlined.GraphicEq else Icons.Outlined.Mic,
+                contentDescription = if (isListening) "Listening" else "Tap to Talk",
+                tint = if (isListening) Color(0xFFFFE599) else goldAccent,
+                modifier = Modifier.size(18.dp)
+            )
             Text(
                 text = if (isListening) "Listening..." else "Tap to Talk",
                 fontSize = 14.sp,
