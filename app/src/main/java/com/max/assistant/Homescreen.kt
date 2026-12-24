@@ -260,11 +260,10 @@ fun HomeContent(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
             .statusBarsPadding()
             .padding(horizontal = NovaTokens.Spacing.ScreenHorizontal)
-            .padding(top = 10.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(top = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         // ── 1. TOP HEADER & PROFILE SECTION ─────────────────────
         Row(
@@ -366,11 +365,11 @@ fun HomeContent(
             }
         }
 
-        // ── 2. UPPER-MIDDLE V LOGO + ORGANIC AUDIO AURA ─────────
+        // ── 2. PINNED UPPER-CENTER ORB (NEVER SCROLLS, CENTERED IN ARC REACTOR) ──
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 6.dp),
+                .offset(y = (-14).dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             NovaCentralOrb(
@@ -390,7 +389,16 @@ fun HomeContent(
             )
         }
 
-        // ── 3. VOICE INTERACTION BUTTON ("Tap to Talk" — Lowered) ─
+        // ── 3. SCROLLABLE CONTENT BELOW PINNED ORB ─────────────
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+        // ── 3a. VOICE INTERACTION BUTTON ("Tap to Talk") ───────
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -642,6 +650,7 @@ fun HomeContent(
                 accent = silverAccent,
                 onClick = { showTelemetryModal = true }
             )
+        }
         }
     }
 
