@@ -1315,21 +1315,24 @@ fun VoiceInteractionButton(
 
     val pillShape = RoundedCornerShape(NovaTokens.Radius.Pill)
     val isDark = colors.isDark
-    val cavityBg = if (isDark) Color(0xFF06080C) else Color(0xFFBDC5D1)
+    val cavityBg = if (isDark) Color(0xFF05070B) else Color(0xFFB4BDCB)
     val goldBorderBrush = Brush.horizontalGradient(
-        listOf(Color(0xFFB58624), goldAccent, Color(0xFFFFF2B8), goldAccent, Color(0xFFB58624))
+        listOf(Color(0xFFC89426), goldAccent, Color(0xFFFFF3B8), goldAccent, Color(0xFFC89426))
     )
+    // High-contrast metallic cap colors so the UP vs PRESSED-IN 3D effect pops clearly:
+    // - UP (OFF): bright satin titanium-slate cap with luminous top highlight (clearly pops forward)
+    // - DOWN (ON): rich recessed dark-bronze cap with deep top inner shadow (clearly sunk inside)
     val capTop = if (isDark) {
-        if (isDepressed) Color(0xFF0D1119) else Color(0xFF2B3345)
+        if (isDepressed) Color(0xFF1A1409) else Color(0xFF434E66)
     } else {
-        if (isDepressed) Color(0xFFC9D1DD) else Color(0xFFFFFFFF)
+        if (isDepressed) Color(0xFFC2CAD6) else Color(0xFFFFFFFF)
     }
     val capBottom = if (isDark) {
-        if (isDepressed) Color(0xFF1A202D) else Color(0xFF141924)
+        if (isDepressed) Color(0xFF2D2310) else Color(0xFF222836)
     } else {
-        if (isDepressed) Color(0xFFECF0F6) else Color(0xFFD7DEE9)
+        if (isDepressed) Color(0xFFE7ECF3) else Color(0xFFD0D8E4)
     }
-    val textColor = if (isListening) goldAccent else if (isDark) Color(0xFFF1F5F9) else Color(0xFF1E293B)
+    val textColor = if (isListening) Color(0xFFFFD86B) else if (isDark) Color(0xFFFFFFFF) else Color(0xFF0F172A)
 
     // OUTER FRAME — Fixed stationary golden border (NEVER moves, NEVER scales!)
     Box(
