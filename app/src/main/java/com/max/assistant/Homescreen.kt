@@ -369,7 +369,7 @@ fun HomeContent(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .offset(y = (-14).dp),
+                .offset(y = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             NovaCentralOrb(
