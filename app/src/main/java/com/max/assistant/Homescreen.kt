@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.BlurMaskFilter
+import android.graphics.Paint as AndroidPaint
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.location.Geocoder
@@ -46,6 +48,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -1265,46 +1269,40 @@ fun VoiceInteractionButton(
     val interactionSource = remember { MutableInteractionSource() }
     val fingerDown by interactionSource.collectIsPressedAsState()
 
-    // Latched mechanical toggle feel:
-    // - OFF (!isListening): visibly RAISED / popped UP
-    // - ON (isListening): stays visibly PRESSED DOWN / recessed inward
-    // - Finger down: extra instant push-in bounce
+    // Skeuomorphic / Neumorphic tactile toggle:
+    // - OFF (!isListening): popped UP with soft blurred top-left light + bottom-right dark shadows
+    // - ON (isListening): stays pressed IN inside the molded bezel with inner concave shadows
     val isDepressed = isListening || fingerDown
 
+    val depthAnim by animateFloatAsState(
+        targetValue = when {
+            fingerDown -> 1.0f
+            isListening -> 0.92f
+            else -> 0.0f
+        },
+        animationSpec = spring(dampingRatio = 0.58f, stiffness = 360f),
+        label = "skeuo_depth"
+    )
     val scale by animateFloatAsState(
         targetValue = when {
-            fingerDown -> 0.91f
-            isListening -> 0.945f
+            fingerDown -> 0.925f
+            isListening -> 0.95f
             else -> 1.0f
         },
-        animationSpec = spring(dampingRatio = 0.56f, stiffness = 420f),
-        label = "toggle_btn_scale"
+        animationSpec = spring(dampingRatio = 0.58f, stiffness = 360f),
+        label = "skeuo_scale"
     )
-    val elevation by animateDpAsState(
+    val pressOffset by animateDpAsState(
         targetValue = when {
-            fingerDown -> 0.dp
-            isListening -> 0.dp
-            else -> 12.dp
-        },
-        animationSpec = spring(dampingRatio = 0.62f, stiffness = 420f),
-        label = "toggle_btn_elevation"
-    )
-    val pushOffsetY by animateDpAsState(
-        targetValue = when {
-            fingerDown -> 3.5.dp
-            isListening -> 2.5.dp
+            fingerDown -> 3.dp
+            isListening -> 2.dp
             else -> 0.dp
         },
-        animationSpec = spring(dampingRatio = 0.60f, stiffness = 420f),
-        label = "toggle_btn_y"
-    )
-    val depressedProgress by animateFloatAsState(
-        targetValue = if (isDepressed) 1f else 0f,
-        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
-        label = "toggle_btn_progress"
+        animationSpec = spring(dampingRatio = 0.58f, stiffness = 360f),
+        label = "skeuo_offset"
     )
 
-    val infiniteTransition = rememberInfiniteTransition(label = "push_btn_eq")
+    val infiniteTransition = rememberInfiniteTransition(label = "skeuo_eq")
     val wavePhase by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
@@ -1312,149 +1310,187 @@ fun VoiceInteractionButton(
             animation = tween(durationMillis = 1400, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "push_btn_eq_phase"
+        label = "skeuo_eq_phase"
     )
+
+    // Pre-allocate native paints for smooth 60fps BlurMaskFilter neumorphic shadows
+    val lightPaint = remember { AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply { style = AndroidPaint.Style.FILL } }
+    val darkPaint = remember { AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply { style = AndroidPaint.Style.FILL } }
+    val innerPaint = remember { AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply { style = AndroidPaint.Style.STROKE } }
 
     val pillShape = RoundedCornerShape(NovaTokens.Radius.Pill)
-    val wellColor = if (colors.isDark) Color(0xFF06080D) else Color(0xFFC5CCD8)
+    val isDark = colors.isDark
+    val raisedTop = if (isDark) Color(0xFF282F40) else Color(0xFFF7F9FC)
+    val raisedBot = if (isDark) Color(0xFF141822) else Color(0xFFD6DCE7)
+    val insetTop = if (isDark) Color(0xFF0C0F16) else Color(0xFFC5CDD9)
+    val insetBot = if (isDark) Color(0xFF1C2230) else Color(0xFFEEF2F7)
 
-    val surfaceTop = if (colors.isDark) {
-        if (isDepressed) Color(0xFF0A0D13) else Color(0xFF283042)
-    } else {
-        if (isDepressed) Color(0xFFD0D7E2) else Color(0xFFFFFFFF)
-    }
-    val surfaceBottom = if (colors.isDark) {
-        if (isDepressed) Color(0xFF171C28) else Color(0xFF151A25)
-    } else {
-        if (isDepressed) Color(0xFFEDF1F7) else Color(0xFFDCE3EE)
-    }
-
+    val surfaceBrush = Brush.linearGradient(
+        colors = listOf(
+            if (isDepressed) insetTop else raisedTop,
+            if (isDepressed) insetBot else raisedBot
+        ),
+        start = Offset(0f, 0f),
+        end = Offset(0f, 160f)
+    )
     val goldBorderBrush = Brush.horizontalGradient(
         if (isDepressed) {
-            listOf(Color(0xFF9A711B), goldAccent.copy(alpha = 0.85f), Color(0xFFE5C15E), goldAccent.copy(alpha = 0.85f), Color(0xFF9A711B))
+            listOf(Color(0xFF8C6719), goldAccent.copy(alpha = 0.80f), Color(0xFFD4B254), goldAccent.copy(alpha = 0.80f), Color(0xFF8C6719))
         } else {
-            listOf(Color(0xFFB88621), goldAccent, Color(0xFFFFF3B8), goldAccent, Color(0xFFB88621))
+            listOf(Color(0xFFB58624), goldAccent, Color(0xFFFFF2B8), goldAccent, Color(0xFFB58624))
         }
     )
-    val textColor = if (isListening) goldAccent else if (colors.isDark) Color(0xFFF8FAFC) else Color(0xFF0F172A)
+    val textColor = if (isListening) goldAccent else if (isDark) Color(0xFFF1F5F9) else Color(0xFF1E293B)
 
-    // Single recessed socket area — button visibly pops UP when OFF and stays pressed IN when ON
+    // Outer wrapper holds blurred neumorphic cast shadows (zero glow, pure physical light & shadow)
     Box(
         modifier = Modifier
-            .clip(pillShape)
-            .background(wellColor, pillShape)
-            .padding(2.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                    translationY = pushOffsetY.toPx()
-                    shadowElevation = elevation.toPx()
-                    shape = pillShape
-                    clip = false
-                }
-                .clip(pillShape)
-                .background(
-                    Brush.verticalGradient(listOf(surfaceTop, surfaceBottom)),
-                    pillShape
-                )
-                .drawBehind {
-                    val r = size.height / 2f
-                    val corner = CornerRadius(r, r)
-
-                    // Strong visual contrast between RAISED (bright top highlight / dark bottom)
-                    // and DEPRESSED/INSET (deep dark top inner shadow / subtle light bottom lip)
-                    val topColor = if (depressedProgress > 0.5f) {
-                        Color.Black.copy(alpha = if (colors.isDark) 0.72f else 0.34f)
-                    } else {
-                        Color.White.copy(alpha = if (colors.isDark) 0.24f else 0.85f)
-                    }
-                    val bottomColor = if (depressedProgress > 0.5f) {
-                        Color.White.copy(alpha = if (colors.isDark) 0.14f else 0.60f)
-                    } else {
-                        Color.Black.copy(alpha = if (colors.isDark) 0.55f else 0.22f)
-                    }
-
-                    // Top inner shadow/highlight band
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            0.0f to topColor,
-                            0.38f to Color.Transparent,
-                            0.66f to Color.Transparent,
-                            1.0f to bottomColor
-                        ),
-                        cornerRadius = corner
-                    )
-
-                    // Crisp top inner bevel line when raised (pops forward) or dark recess line when pushed in
-                    drawRoundRect(
-                        color = if (depressedProgress > 0.5f) {
-                            Color.Black.copy(alpha = 0.55f)
+            .padding(horizontal = 10.dp, vertical = 10.dp)
+            .drawBehind {
+                val r = size.height / 2f
+                val raisedStrength = (1f - depthAnim).coerceIn(0f, 1f)
+                if (raisedStrength > 0.02f) {
+                    val shift = (5.5.dp.toPx() * raisedStrength)
+                    val blur = (11.dp.toPx() * raisedStrength).coerceAtLeast(1f)
+                    drawIntoCanvas { canvas ->
+                        // Top-left soft neumorphic highlight shadow
+                        lightPaint.color = if (isDark) {
+                            android.graphics.Color.argb((72 * raisedStrength).toInt(), 92, 108, 140)
                         } else {
-                            Color.White.copy(alpha = if (colors.isDark) 0.20f else 0.80f)
-                        },
-                        topLeft = Offset(3.dp.toPx(), 1.5.dp.toPx()),
-                        size = Size(size.width - 6.dp.toPx(), size.height - 3.dp.toPx()),
-                        cornerRadius = corner,
-                        style = Stroke(width = 1.2.dp.toPx())
-                    )
-                }
-                .border(
-                    width = if (isDepressed) 1.3.dp else 1.6.dp,
-                    brush = goldBorderBrush,
-                    shape = pillShape
-                )
-                .clickable(
-                    interactionSource = interactionSource,
-                    indication = null,
-                    onClick = onClick
-                )
-                .padding(horizontal = 32.dp, vertical = 14.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (isListening) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.height(16.dp)
-                    ) {
-                        val phases = listOf(0.0, 0.35, 0.7, 0.25)
-                        phases.forEach { offset ->
-                            val hFraction = (0.35f + 0.65f * kotlin.math.abs(
-                                kotlin.math.sin((wavePhase + offset) * Math.PI * 2.0)
-                            ).toFloat())
-                            Box(
-                                modifier = Modifier
-                                    .width(2.6.dp)
-                                    .fillMaxHeight(hFraction)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(goldAccent)
-                            )
+                            android.graphics.Color.argb((215 * raisedStrength).toInt(), 255, 255, 255)
                         }
+                        lightPaint.maskFilter = BlurMaskFilter(blur, BlurMaskFilter.Blur.NORMAL)
+                        canvas.nativeCanvas.drawRoundRect(
+                            -shift * 0.8f, -shift * 0.8f,
+                            size.width - shift * 0.8f, size.height - shift * 0.8f,
+                            r, r, lightPaint
+                        )
+
+                        // Bottom-right deep neumorphic drop shadow
+                        darkPaint.color = if (isDark) {
+                            android.graphics.Color.argb((195 * raisedStrength).toInt(), 2, 4, 9)
+                        } else {
+                            android.graphics.Color.argb((115 * raisedStrength).toInt(), 148, 163, 184)
+                        }
+                        darkPaint.maskFilter = BlurMaskFilter(blur * 1.15f, BlurMaskFilter.Blur.NORMAL)
+                        canvas.nativeCanvas.drawRoundRect(
+                            shift, shift * 1.15f,
+                            size.width + shift, size.height + shift * 1.15f,
+                            r, r, darkPaint
+                        )
+                    }
+                }
+            }
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                translationY = pressOffset.toPx()
+                translationX = (pressOffset.toPx() * 0.35f)
+            }
+            .clip(pillShape)
+            .background(surfaceBrush, pillShape)
+            .drawBehind {
+                val r = size.height / 2f
+                val corner = CornerRadius(r, r)
+
+                // Skeuomorphic inner cavity blur when pressed IN / latched ON
+                if (depthAnim > 0.02f) {
+                    val insetBlur = (7.dp.toPx() * depthAnim).coerceAtLeast(1f)
+                    val insetStroke = 5.5.dp.toPx() * depthAnim
+                    drawIntoCanvas { canvas ->
+                        // Dark top-left inner shadow inside button cavity
+                        innerPaint.strokeWidth = insetStroke
+                        innerPaint.color = if (isDark) {
+                            android.graphics.Color.argb((210 * depthAnim).toInt(), 0, 0, 0)
+                        } else {
+                            android.graphics.Color.argb((105 * depthAnim).toInt(), 100, 116, 139)
+                        }
+                        innerPaint.maskFilter = BlurMaskFilter(insetBlur, BlurMaskFilter.Blur.NORMAL)
+                        canvas.nativeCanvas.drawRoundRect(
+                            -1.dp.toPx(), -1.dp.toPx(),
+                            size.width + 2.dp.toPx(), size.height + 2.dp.toPx(),
+                            r, r, innerPaint
+                        )
+
+                        // Soft bottom-right inner rim highlight
+                        innerPaint.strokeWidth = insetStroke * 0.55f
+                        innerPaint.color = if (isDark) {
+                            android.graphics.Color.argb((68 * depthAnim).toInt(), 110, 128, 160)
+                        } else {
+                            android.graphics.Color.argb((175 * depthAnim).toInt(), 255, 255, 255)
+                        }
+                        canvas.nativeCanvas.drawRoundRect(
+                            1.5.dp.toPx(), 1.5.dp.toPx(),
+                            size.width - 1.dp.toPx(), size.height - 1.dp.toPx(),
+                            r, r, innerPaint
+                        )
                     }
                 } else {
-                    Icon(
-                        imageVector = Icons.Outlined.Mic,
-                        contentDescription = "Tap to Talk",
-                        tint = goldAccent,
-                        modifier = Modifier.size(18.dp)
+                    // Subtle molded skeuomorphic dome specular highlight along upper edge when UP
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            0.0f to Color.White.copy(alpha = if (isDark) 0.16f else 0.78f),
+                            0.42f to Color.White.copy(alpha = 0.02f),
+                            1.0f to Color.Transparent
+                        ),
+                        topLeft = Offset(3.dp.toPx(), 1.5.dp.toPx()),
+                        size = Size(size.width - 6.dp.toPx(), size.height * 0.50f),
+                        cornerRadius = corner
                     )
                 }
-                Text(
-                    text = if (isListening) "Listening..." else "Tap to Talk",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = textColor,
-                    letterSpacing = 0.35.sp
+            }
+            .border(
+                width = if (isDepressed) 1.2.dp else 1.5.dp,
+                brush = goldBorderBrush,
+                shape = pillShape
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 32.dp, vertical = 14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (isListening) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.height(16.dp)
+                ) {
+                    val phases = listOf(0.0, 0.35, 0.7, 0.25)
+                    phases.forEach { offset ->
+                        val hFraction = (0.35f + 0.65f * kotlin.math.abs(
+                            kotlin.math.sin((wavePhase + offset) * Math.PI * 2.0)
+                        ).toFloat())
+                        Box(
+                            modifier = Modifier
+                                .width(2.6.dp)
+                                .fillMaxHeight(hFraction)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(goldAccent)
+                        )
+                    }
+                }
+            } else {
+                Icon(
+                    imageVector = Icons.Outlined.Mic,
+                    contentDescription = "Tap to Talk",
+                    tint = goldAccent,
+                    modifier = Modifier.size(18.dp)
                 )
             }
+            Text(
+                text = if (isListening) "Listening..." else "Tap to Talk",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = textColor,
+                letterSpacing = 0.35.sp
+            )
         }
     }
 }
