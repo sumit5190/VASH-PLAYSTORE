@@ -390,22 +390,22 @@ fun HomeContent(
         ) {
             Box(
                 modifier = Modifier
-                    .size(258.dp)
+                    .size(276.dp)
                     .drawBehind {
                         if (reactorPower > 0.02f) {
-                            val r = size.minDimension * 0.50f
+                            val r = size.minDimension * 0.495f
                             val glowA = reactorPower * reactorPulse
                             drawCircle(
                                 brush = Brush.radialGradient(
                                     0.0f to Color.Transparent,
-                                    0.42f to Color(0xFFFFE599).copy(alpha = 0.24f * glowA),
-                                    0.68f to Color(0xFFF3C64F).copy(alpha = 0.30f * glowA),
-                                    0.86f to Color(0xFFD4AF37).copy(alpha = 0.14f * glowA),
+                                    0.44f to Color(0xFFFFE599).copy(alpha = 0.22f * glowA),
+                                    0.66f to Color(0xFFF3C64F).copy(alpha = 0.30f * glowA),
+                                    0.84f to Color(0xFFD4AF37).copy(alpha = 0.12f * glowA),
                                     1.0f to Color.Transparent,
                                     center = center,
-                                    radius = r * 1.28f
+                                    radius = r
                                 ),
-                                radius = r * 1.28f,
+                                radius = r,
                                 center = center
                             )
                         }
@@ -422,7 +422,7 @@ fun HomeContent(
                     contentDescription = "Vash AI Arc Reactor",
                     contentScale = ContentScale.Fit,
                     alpha = 0.58f + 0.42f * reactorPower,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.size(236.dp)
                 )
             }
 
