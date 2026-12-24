@@ -28,7 +28,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import kotlin.math.sin
 
-/** Ring + live orb. energy: 0 = idle (slightly softer glow, calm motion), 1 = full active. */
+/** Ring + live orb. energy: 0 = idle (slightly softer glow, calm motion), 1 = full active (golden ring glow). */
 @Composable
 fun VashReactorHero(energy: Float, onClick: () -> Unit) {
     val power by animateFloatAsState(energy.coerceIn(0f, 1f), tween(650), label = "ring_power")
@@ -36,6 +36,25 @@ fun VashReactorHero(energy: Float, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .size(320.dp)
+            .drawBehind {
+                if (power > 0.02f) {
+                    val maxR = size.minDimension * 0.495f
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            0.0f to Color.Transparent,
+                            0.42f to Color.Transparent,
+                            0.62f to Color(0xFFFFE599).copy(alpha = 0.24f * power),
+                            0.74f to Color(0xFFF3C64F).copy(alpha = 0.28f * power),
+                            0.86f to Color(0xFFD4AF37).copy(alpha = 0.12f * power),
+                            1.0f to Color.Transparent,
+                            center = center,
+                            radius = maxR
+                        ),
+                        radius = maxR,
+                        center = center
+                    )
+                }
+            }
             .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
