@@ -45,6 +45,9 @@ class AudioPlayerManager {
     private var playbackEndJob: Job? = null
 
     var onPlaybackStateChanged: ((Boolean) -> Unit)? = null
+    var onAudioLevelChanged: ((Float) -> Unit)? = null
+    @Volatile
+    private var lastLevelEmitMs: Long = 0L
 
     @Volatile
     var isPlayingState = false
@@ -53,7 +56,8 @@ class AudioPlayerManager {
     fun initialize() {
         try {
             val minBuffer = AudioTrack.getMinBufferSize(SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT)
-            val bufferSize = maxOf(minBuffer * 2, 4096)
+            // Generous jitter buffer (~340ms+ at 24kHz PCM16) prevents choppy/cut-cut voice
+            val bufferSize = maxOf(minBuffer * 4, 16384)
 
             // USAGE_ASSISTANT + CONTENT_TYPE_SPEECH routes cleanly to the phone's MAIN LOUDSPEAKER
             audioTrack = AudioTrack.Builder()
@@ -72,11 +76,6 @@ class AudioPlayerManager {
                 )
                 .setBufferSizeInBytes(bufferSize)
                 .setTransferMode(AudioTrack.MODE_STREAM)
-                .apply {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
-                    }
-                }
                 .build()
 
             audioTrack?.setVolume(currentGain)
@@ -111,6 +110,26 @@ class AudioPlayerManager {
                         }
 
                         try {
+                            val levelCb = onAudioLevelChanged
+                            if (levelCb != null && bytes.size >= 4) {
+                                val nowMs = System.currentTimeMillis()
+                                if (nowMs - lastLevelEmitMs >= 30L) {
+                                    lastLevelEmitMs = nowMs
+                                    var sumSq = 0.0
+                                    var samples = 0
+                                    var i = 0
+                                    while (i < bytes.size - 1) {
+                                        val lo = bytes[i].toInt() and 0xFF
+                                        val hi = bytes[i + 1].toInt()
+                                        val sample = (hi shl 8) or lo
+                                        sumSq += (sample * sample).toDouble()
+                                        samples++
+                                        i += 16 // Fast sub-sampling (every 8th PCM16 sample)
+                                    }
+                                    val rms = if (samples > 0) kotlin.math.sqrt(sumSq / samples).toFloat() else 0f
+                                    levelCb((rms / 5200f).coerceIn(0f, 1f))
+                                }
+                            }
                             if (audioTrack?.state == AudioTrack.STATE_INITIALIZED) {
                                 audioTrack?.write(bytes, 0, bytes.size)
                             }
@@ -125,13 +144,14 @@ class AudioPlayerManager {
                         if (queueEmpty) {
                             playbackEndJob?.cancel()
                             playbackEndJob = scope.launch {
-                                delay(140) // low-latency hardware buffer playout tail
+                                delay(380) // smooth tail so brief packet gaps don't cut echo suppression mid-sentence
                                 var stillEmpty = false
                                 synchronized(lock) {
                                     stillEmpty = audioQueue.isEmpty()
                                 }
                                 if (stillEmpty && isPlayingState) {
                                     isPlayingState = false
+                                    onAudioLevelChanged?.invoke(0f)
                                     VoiceSessionController.recordGeminiAudioPlaybackEnded()
                                     Log.i("AudioDiagnostics", "🛑 [TTS_END] (Gemini Audio) Assistant stopped speaking")
                                     withContext(Dispatchers.Main) {
@@ -192,6 +212,7 @@ class AudioPlayerManager {
             audioTrack?.play()
             if (isPlayingState) {
                 isPlayingState = false
+                onAudioLevelChanged?.invoke(0f)
                 VoiceSessionController.recordGeminiAudioPlaybackEnded()
                 scope.launch(Dispatchers.Main) {
                     onPlaybackStateChanged?.invoke(false)
@@ -218,6 +239,7 @@ class AudioPlayerManager {
             audioTrack = null
             if (isPlayingState) {
                 isPlayingState = false
+                onAudioLevelChanged?.invoke(0f)
                 VoiceSessionController.recordGeminiAudioPlaybackEnded()
                 onPlaybackStateChanged?.invoke(false)
             }

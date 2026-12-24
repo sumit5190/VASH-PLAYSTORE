@@ -53,8 +53,8 @@ class AudioRecorderManager {
         private const val CONVERSATION_SILENCE_HANGOVER_FRAMES = 14 // ~700ms silence hangover delivered to Gemini server VAD
         private const val WAKE_TARGET_RMS = 2800.0f
         private const val MAX_WAKE_GAIN = 10.0f
-        private const val CONV_TARGET_RMS = 2400.0f
-        private const val MAX_CONV_GAIN = 4.5f
+        private const val CONV_TARGET_RMS = 2600.0f
+        private const val MAX_CONV_GAIN = 6.0f
     }
 
     private var audioRecord: AudioRecord? = null
@@ -69,8 +69,11 @@ class AudioRecorderManager {
     var onVoskAudioChunkAvailable: ((ByteArray, Int) -> Unit)? = null
     var onAudioChunkAvailable: ((String) -> Unit)? = null
     var onLocalSpeechStateChanged: ((Boolean) -> Unit)? = null
+    var onAudioLevelChanged: ((Float) -> Unit)? = null
     var onBargeInDetected: (() -> Unit)? = null
     var onMicrophoneFailure: (() -> Unit)? = null
+    @Volatile
+    private var lastLevelEmitMs: Long = 0L
 
     private val _micState = MutableStateFlow(MicState.MIC_OFF)
     val micState: StateFlow<MicState> = _micState.asStateFlow()
@@ -250,10 +253,11 @@ class AudioRecorderManager {
                                 bargeSumSq += (sample * sample).toDouble()
                             }
                             val bargeRms = if (sampleCount > 0) sqrt(bargeSumSq / sampleCount).toFloat() else 0f
-                            val bargeThreshold = maxOf(adaptiveNoiseFloor * 2.8f, 1400.0f)
+                            // High threshold + 5 frames (~250ms) prevents speaker echo from chopping AI voice
+                            val bargeThreshold = maxOf(adaptiveNoiseFloor * 4.5f, 2400.0f)
                             if (bargeRms >= bargeThreshold) {
                                 consecutiveBargeInFrames++
-                                if (consecutiveBargeInFrames >= 3) {
+                                if (consecutiveBargeInFrames >= 5) {
                                     consecutiveBargeInFrames = 0
                                     isAssistantSpeaking = false
                                     lastAssistantSpeakingEndTime = 0L
@@ -291,6 +295,17 @@ class AudioRecorderManager {
                         }
                         val rms = if (sampleCount > 0) sqrt(sumSquare / sampleCount).toFloat() else 0f
 
+                        // Emit normalized live mic energy (~33fps max) for Liquid Glass notch waveform
+                        val levelCb = onAudioLevelChanged
+                        if (levelCb != null) {
+                            val nowMs = System.currentTimeMillis()
+                            if (nowMs - lastLevelEmitMs >= 30L) {
+                                lastLevelEmitMs = nowMs
+                                val normalized = ((rms - 120f) / 3600f).coerceIn(0f, 1f)
+                                levelCb(normalized)
+                            }
+                        }
+
                         // Continuous noise floor tracking (only in clean listening mode)
                         if (calibrationCount < CALIBRATION_FRAMES) {
                             calibrationCount++
@@ -298,7 +313,7 @@ class AudioRecorderManager {
                         } else if (rms < adaptiveNoiseFloor * 1.5f) {
                             adaptiveNoiseFloor = (adaptiveNoiseFloor * 0.97f) + (rms * 0.03f)
                         }
-                        val currentFloor = adaptiveNoiseFloor.coerceIn(ABSOLUTE_MIN_RMS, 650f)
+                        val currentFloor = adaptiveNoiseFloor.coerceIn(ABSOLUTE_MIN_RMS, 320f)
 
                         val currentMode = captureMode
 
@@ -357,16 +372,13 @@ class AudioRecorderManager {
                             }
 
                             if (!isMuted) {
+                                // Continuously stream clean, boosted audio so Gemini's native VAD hears soft speech effortlessly
                                 val outForGemini = when {
-                                    // Real or soft speech: boost cleanly so normal/distant voice is crystal clear to Gemini
                                     isUserSpeaking || rms >= baseStartThreshold || rms >= baseHoldThreshold ->
                                         applyFarFieldGain(buffer, bytesRead, rms, maxGain = MAX_CONV_GAIN, targetRms = CONV_TARGET_RMS)
-                                    // Only mute deep idle silence after 500ms+ with zero speech activity
-                                    consecutiveSilenceFrames > 10 && rms < currentFloor * 0.9f ->
-                                        ByteArray(bytesRead)
-                                    // Pre-onset / trailing soft syllables: pass boosted gently so words never clip
-                                    else ->
-                                        applyFarFieldGain(buffer, bytesRead, rms, maxGain = 2.0f, targetRms = 1600.0f)
+                                    rms >= ABSOLUTE_MIN_RMS * 0.6f ->
+                                        applyFarFieldGain(buffer, bytesRead, rms, maxGain = 3.0f, targetRms = 1800.0f)
+                                    else -> buffer
                                 }
                                 onRawAudioChunkAvailable?.invoke(outForGemini, bytesRead)
                                 if (onAudioChunkAvailable != null) {
@@ -401,6 +413,7 @@ class AudioRecorderManager {
     fun switchToConversation(generationId: Long = 0L) {
         currentGenerationId = generationId
         captureMode = AudioCaptureMode.CONVERSATION
+        smoothedFarFieldGain = 1.0f
         conversationLookbackBuffer.clear()
         VoiceSessionController.log(RuntimeLogLevel.INFO, "⚡ [MIC_SWITCH] Switch -> CONVERSATION (genId=$generationId)")
         if (lookbackBuffer.isNotEmpty()) {
@@ -418,6 +431,7 @@ class AudioRecorderManager {
 
     fun switchToWakeWord() {
         captureMode = AudioCaptureMode.WAKE_WORD
+        smoothedFarFieldGain = 1.0f
         lookbackBuffer.clear()
         conversationLookbackBuffer.clear()
         isStreamingGated = true

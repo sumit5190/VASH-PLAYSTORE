@@ -189,6 +189,7 @@ class WakeWordService : Service(),
 
     private var windowManager: WindowManager? = null
     private var overlayView: View? = null
+    private var barOverlayView: View? = null
 
     // ══════════════════════════════════════════════════════
     // MAIN GEMINI SESSION (Wake word triggered)
@@ -205,6 +206,12 @@ class WakeWordService : Service(),
     private val isConnectedState = mutableStateOf(false)
     private val shouldDismissState = mutableStateOf(false)
     private val isNovaActiveState = mutableStateOf(false)
+    private val audioLevelState = mutableStateOf(0f)
+    private val adaptiveBackdropState = mutableStateOf<Bitmap?>(null)
+    private val adaptivePaletteState = mutableStateOf<LiquidGlassPalette?>(null)
+    private val topCutoutPxState = mutableStateOf(0)
+    private var adaptiveBackdropJob: Job? = null
+    private var pendingRecycleBackdrop: Bitmap? = null
     fun isNovaActiveNow(): Boolean = isNovaActiveState.value
     private val pendingConnectAudioBuffer = java.util.concurrent.ConcurrentLinkedDeque<ByteArray>()
     @Volatile
@@ -873,38 +880,19 @@ class WakeWordService : Service(),
         duckRingVolume()
         boostAnnouncementVolume()
 
-        // 2. Prepare announcement text (enriched with AI Call Screening name + reason if available!)
+        // 2. Prepare announcement text
         val callName = prefs.callName
-        val screenedRing = CallScreeningManager.getFreshLocalRingContext()
-            ?: runCatching {
-                runBlocking {
-                    withTimeoutOrNull(1800L) {
-                        CallScreeningManager.fetchLatestRingContext(applicationContext)
-                    }
-                }
-            }.getOrNull()
-        if (screenedRing != null) {
-            CallScreeningManager.consumeRingContext()
+        val displayName = if (name.isBlank() || name == "Unknown Caller") {
+            "anjaan number"
+        } else {
+            name
         }
-
-        val displayName = when {
-            screenedRing != null && screenedRing.callerName.isNotBlank() && screenedRing.callerName != "Unknown" ->
-                screenedRing.callerName
-            name.isBlank() || name == "Unknown Caller" -> "anjaan number"
-            else -> name
-        }
-        val screenedReason = screenedRing?.reason?.takeIf { it.isNotBlank() }
 
         val userLang = prefs.language.ifBlank { "Hinglish" }
-        val hinglishAnnouncement = when {
-            screenedReason != null && callControl ->
-                "$callName, $displayName call kar raha hai — $screenedReason. Kya call uthaoon ya reject karoon?"
-            screenedReason != null ->
-                "$callName, $displayName call kar raha hai — $screenedReason."
-            callControl ->
-                "$callName, $displayName ka call aa raha hai — uthana hai ya cut karein?"
-            else ->
-                "$callName, $displayName ka call aa raha hai"
+        val hinglishAnnouncement = if (callControl) {
+            "$callName, $displayName ka call aa raha hai — uthana hai ya cut karein?"
+        } else {
+            "$callName, $displayName ka call aa raha hai"
         }
 
         val translatedAnnouncement = when (userLang.lowercase().trim()) {
@@ -1067,11 +1055,11 @@ class WakeWordService : Service(),
             }
         }
 
-        // Send SMS
+        // Direct background SEND_SMS disabled for non-emergency auto-replies to comply
+        // with Google Play's SMS Permissions policy (SEND_SMS is strictly reserved for Emergency SOS).
         val cleanNum = number.replace(Regex("[^+\\d]"), "")
         if (cleanNum.isNotBlank()) {
-            MJSmsManager.sendSmsToNumber(cleanNum, finalMessage)
-            Log.d(TAG, "🚗 Driving Mode: Auto-reply SMS sent to $cleanNum (count=$callCount): \"$finalMessage\"")
+            Log.d(TAG, "🚗 Driving Mode: Skipped auto-reply SMS to $cleanNum (count=$callCount) for Play SMS policy compliance. Draft: \"$finalMessage\"")
         }
     }
 
@@ -1880,16 +1868,20 @@ class WakeWordService : Service(),
                                         prefs.isVoiceAuthEnabled &&
                                         VoiceAuthManager.hasEnrolledProfile(applicationContext)
                                     val lowerPartial = text.lowercase().trim()
-                                    val isExactWake = lowerPartial.contains("max") || lowerPartial.contains("nova")
+                                    val isExactWake = lowerPartial == "max" || lowerPartial == "nova" ||
+                                        lowerPartial.startsWith("max ") || lowerPartial.startsWith("nova ") ||
+                                        lowerPartial.endsWith(" max") || lowerPartial.endsWith(" nova")
                                     val isMultiWordWake = lowerPartial.contains(" ") && isExactWake
+                                    // Require multiple consecutive partial frames so "no" / "know" / "bhai"
+                                    // never false-triggers "nova" on a single 50ms Vosk partial guess.
                                     val requiredHits = when {
                                         cachedExternalMediaPlaying -> 5
-                                        // Both "hello max"/"hello nova" and single "max"/"nova" stay snappy
-                                        voiceAuthActive -> 2
-                                        isExactWake -> 1
-                                        else -> 2
+                                        voiceAuthActive -> 3
+                                        isMultiWordWake -> 2
+                                        isExactWake -> 3
+                                        else -> 3
                                     }
-                                    val isStableWake = (!command.isNullOrBlank()) || (consecutivePartialWakeHits >= requiredHits)
+                                    val isStableWake = consecutivePartialWakeHits >= requiredHits
                                     if (isStableWake && !wakeWordJustDetected) {
                                         Log.i("VoiceSession", "🗣️ [VOSK_PARTIAL_WAKE] text='$text' command='$command' mediaMode=$cachedExternalMediaPlaying")
                                         val audioSnap = VoiceAuthManager.snapshotRecentAudio(2.2f)
@@ -1941,6 +1933,12 @@ class WakeWordService : Service(),
                 }
             } else if (notifSessionActive && notifGeminiSession != null) {
                 notifGeminiSession?.sendRawAudioChunk(bytes, len)
+            }
+        }
+
+        audioCaptureEngine.onAudioLevelChanged = { level ->
+            if (!isMAXSpeakingState.value && overlayView != null) {
+                audioLevelState.value = level
             }
         }
 
@@ -2631,11 +2629,14 @@ class WakeWordService : Service(),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
 
-        val displayMetrics = DisplayMetrics()
+        val dm = DisplayMetrics()
         @Suppress("DEPRECATION")
-        windowManager?.defaultDisplay?.getRealMetrics(displayMetrics)
-        val screenW = displayMetrics.widthPixels
-        val screenH = displayMetrics.heightPixels
+        windowManager?.defaultDisplay?.getRealMetrics(dm)
+        val screenW = dm.widthPixels
+        val screenH = dm.heightPixels
+        val fallbackCutoutPx = (24f * dm.density).toInt()
+        val cutoutTopPx = LiquidGlassSampler.resolveTopCutoutBottomPx(windowManager, fallbackCutoutPx)
+        topCutoutPxState.value = cutoutTopPx
 
         @Suppress("DEPRECATION")
         val params = WindowManager.LayoutParams(
@@ -2650,6 +2651,9 @@ class WakeWordService : Service(),
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = 0; y = 0
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
         }
 
         lifecycleRegistry.currentState = Lifecycle.State.STARTED
@@ -2661,14 +2665,6 @@ class WakeWordService : Service(),
             setViewTreeSavedStateRegistryOwner(this@WakeWordService)
             setContent {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    EdgeGlowOverlay(
-                        isUserSpeaking = isUserSpeakingState.value,
-                        isMJSpeaking   = isMAXSpeakingState.value,
-                        isConnected    = isConnectedState.value,
-                        shouldDismiss  = shouldDismissState.value,
-                        isNovaActive   = isNovaActiveState.value
-                    )
-
                     val coords = ghostPointerCoordinates.value
                     if (coords != null) {
                         GhostPointerRipple(coords) {
@@ -2679,20 +2675,167 @@ class WakeWordService : Service(),
             }
         }
 
+        val barParams = DraggableBar.layoutParams(this, cutoutTopPx)
+        val barView = ComposeView(this).apply {
+            setViewTreeLifecycleOwner(this@WakeWordService)
+            setViewTreeViewModelStoreOwner(this@WakeWordService)
+            setViewTreeSavedStateRegistryOwner(this@WakeWordService)
+            setContent {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    EdgeGlowOverlay(
+                        isUserSpeaking  = isUserSpeakingState.value,
+                        isMJSpeaking    = isMAXSpeakingState.value,
+                        isConnected     = isConnectedState.value,
+                        shouldDismiss   = shouldDismissState.value,
+                        isNovaActive    = isNovaActiveState.value,
+                        audioLevel      = audioLevelState.value,
+                        ambientTopStrip = adaptiveBackdropState.value,
+                        adaptiveColors  = adaptivePaletteState.value,
+                        topCutoutPx     = topCutoutPxState.value
+                    )
+                }
+            }
+        }
+        windowManager?.let { DraggableBar.attach(barView, it, barParams) }
+
         overlayView = view
-        try {
-            windowManager?.addView(view, params)
-            Log.d(TAG, "✅ Overlay shown")
-        } catch (e: Exception) {
-            Log.e(TAG, "showOverlay failed: ${e.message}")
-            endConversation(caller = "showOverlay", reason = "WindowManager addView error")
+        barOverlayView = barView
+        attachOverlayWithAdaptiveGlass(view, params, barView, barParams, screenW, screenH, cutoutTopPx, dm.density)
+    }
+
+    /**
+     * Captures an in-memory full-screen snapshot BEFORE attaching the draggable bar
+     * (so the overlay never captures itself and live glass refraction matches wherever
+     * the user drags it), then gently refreshes ambient palette while visible.
+     */
+    private fun attachOverlayWithAdaptiveGlass(
+        view: View,
+        params: WindowManager.LayoutParams,
+        barView: View,
+        barParams: WindowManager.LayoutParams,
+        screenW: Int,
+        screenH: Int,
+        cutoutTopPx: Int,
+        density: Float
+    ) {
+        adaptiveBackdropJob?.cancel()
+        adaptiveBackdropJob = mainScope.launch {
+            var attached = false
+            fun attachNow() {
+                if (attached || overlayView !== view) return
+                attached = true
+                try {
+                    windowManager?.addView(view, params)
+                    windowManager?.addView(barView, barParams)
+                    Log.d(TAG, "✅ Liquid Glass Notch overlay shown")
+                } catch (e: Exception) {
+                    Log.e(TAG, "showOverlay failed: ${e.message}")
+                    endConversation(caller = "showOverlay", reason = "WindowManager addView error")
+                }
+            }
+
+            // 1. Pre-capture untouched full screen BEFORE attaching the overlay
+            val accessService = MJAccessibilityService.instance
+            if (accessService != null && screenW > 0 && screenH > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val fullRect = LiquidGlassSampler.captureRectNormalized(screenW, screenH, density, cutoutTopPx)
+                val initialBitmap = withTimeoutOrNull(140L) {
+                    suspendCancellableCoroutine<Bitmap?> { cont ->
+                        accessService.captureScreen { bmp ->
+                            if (cont.isActive) cont.resume(bmp, onCancellation = null)
+                            else bmp?.recycle()
+                        }
+                    }
+                }
+                if (initialBitmap != null) {
+                    val sample = withContext(Dispatchers.Default) {
+                        try {
+                            LiquidGlassSampler.extractSample(
+                                initialBitmap,
+                                fullRect,
+                                outWidth = 360,
+                                outHeight = (360f * screenH / screenW.coerceAtLeast(1)).toInt().coerceIn(480, 900),
+                                includeBlurredStrip = true
+                            )
+                        } finally {
+                            initialBitmap.recycle()
+                        }
+                    }
+                    if (sample != null && overlayView === view) {
+                        replaceBackdropBitmap(sample.blurredStrip)
+                        adaptivePaletteState.value = sample.palette
+                    } else {
+                        sample?.blurredStrip?.recycle()
+                    }
+                }
+            }
+
+            // 2. Attach overlay immediately so Liquid Spill animation plays over exact refracted glass
+            attachNow()
+
+            // 3. Gently refresh ambient palette from just BELOW the pill while overlay remains open
+            if (accessService != null && screenW > 0 && screenH > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                while (isActive && overlayView === view && !shouldDismissState.value) {
+                    delay(1800L)
+                    if (!isActive || overlayView !== view || shouldDismissState.value) break
+                    if (MJAccessibilityService.isPhoneLocked(applicationContext)) continue
+
+                    val belowTopFrac = ((cutoutTopPx + 68f * density) / screenH).coerceIn(0.06f, 0.35f)
+                    val belowBotFrac = ((cutoutTopPx + 116f * density) / screenH).coerceIn(belowTopFrac + 0.03f, 0.45f)
+                    val belowRect = android.graphics.RectF(0.18f, belowTopFrac, 0.82f, belowBotFrac)
+
+                    val bmp = withTimeoutOrNull(350L) {
+                        suspendCancellableCoroutine<Bitmap?> { cont ->
+                            MJAccessibilityService.instance?.captureScreen { b ->
+                                if (cont.isActive) cont.resume(b, onCancellation = null)
+                                else b?.recycle()
+                            } ?: cont.resume(null, onCancellation = null)
+                        }
+                    }
+                    if (bmp != null) {
+                        val sample = withContext(Dispatchers.Default) {
+                            try {
+                                LiquidGlassSampler.extractSample(bmp, belowRect, outWidth = 120, outHeight = 32, includeBlurredStrip = false)
+                            } finally {
+                                bmp.recycle()
+                            }
+                        }
+                        if (sample != null) {
+                            if (overlayView === view && !shouldDismissState.value) {
+                                adaptivePaletteState.value = sample.palette
+                            }
+                            sample.blurredStrip.recycle()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun replaceBackdropBitmap(newBmp: Bitmap?) {
+        val oldActive = adaptiveBackdropState.value
+        val toRecycleNow = pendingRecycleBackdrop
+        pendingRecycleBackdrop = oldActive
+        adaptiveBackdropState.value = newBmp
+        if (toRecycleNow != null && toRecycleNow !== newBmp && toRecycleNow !== oldActive) {
+            runCatching { if (!toRecycleNow.isRecycled) toRecycleNow.recycle() }
         }
     }
 
     private fun dismissOverlayUI() {
         Log.d(TAG, "📺 UI: dismissOverlayUI called")
         shouldDismissState.value = false
+        audioLevelState.value = 0f
+        adaptiveBackdropJob?.cancel()
+        adaptiveBackdropJob = null
+        try { barOverlayView?.let { windowManager?.removeView(it) }; barOverlayView = null } catch (e: Exception) {}
         try { overlayView?.let { windowManager?.removeView(it) }; overlayView = null } catch (e: Exception) {}
+        val oldActive = adaptiveBackdropState.value
+        val oldPending = pendingRecycleBackdrop
+        adaptiveBackdropState.value = null
+        adaptivePaletteState.value = null
+        pendingRecycleBackdrop = null
+        runCatching { if (oldActive != null && !oldActive.isRecycled) oldActive.recycle() }
+        runCatching { if (oldPending != null && !oldPending.isRecycled && oldPending !== oldActive) oldPending.recycle() }
     }
 
     private fun dismissOverlay(caller: String = "Unknown", reason: String = "Dismiss overlay", force: Boolean = false) {
@@ -2864,6 +3007,11 @@ class WakeWordService : Service(),
     private fun ensureAudioPlayerInitialized() {
         if (audioPlayer == null) {
             audioPlayer = AudioPlayerManager().also { it.initialize() }
+            audioPlayer?.onAudioLevelChanged = { level ->
+                if (isMAXSpeakingState.value && overlayView != null) {
+                    audioLevelState.value = level
+                }
+            }
             audioPlayer?.onPlaybackStateChanged = { isPlaying ->
                 isMAXSpeakingState.value = isPlaying
                 isMAXCurrentlySpeaking = isPlaying
