@@ -238,17 +238,14 @@ fun LiquidGlassBackground(
             .fillMaxSize()
             .background(if (colors.isDark) Color(0xFF000000) else colors.bgDeep)
     ) {
-        if (homeFade > 0.01f) {
-            Image(
-                painter = painterResource(
-                    id = if (colors.isDark) R.drawable.home_gold_bg else R.drawable.bg_light_glass
-                ),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                alpha = homeFade.coerceIn(0f, 1f),
-                modifier = Modifier.fillMaxSize()
-            )
-        }
+        Image(
+            painter = painterResource(
+                id = if (colors.isDark) R.drawable.home_gold_bg else R.drawable.bg_light_glass
+            ),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
 
         content()
     }
