@@ -1265,18 +1265,29 @@ fun VoiceInteractionButton(
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
 
+    // 3D Push Button Press Animation: Scale + Elevation + Push-in Y + Inset shading
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.965f else 1f,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = 500f),
-        label = "neu_scale"
+        targetValue = if (pressed) 0.93f else 1f,
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = 520f),
+        label = "push_btn_scale"
+    )
+    val elevation by animateDpAsState(
+        targetValue = if (pressed) 1.dp else 9.dp,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = 520f),
+        label = "push_btn_elevation"
+    )
+    val pushOffsetY by animateDpAsState(
+        targetValue = if (pressed) 2.5.dp else 0.dp,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = 520f),
+        label = "push_btn_offset"
     )
     val pressProgress by animateFloatAsState(
         targetValue = if (pressed) 1f else 0f,
-        animationSpec = tween(durationMillis = 120),
-        label = "neu_press"
+        animationSpec = tween(durationMillis = 100),
+        label = "push_btn_progress"
     )
 
-    val infiniteTransition = rememberInfiniteTransition(label = "neu_eq")
+    val infiniteTransition = rememberInfiniteTransition(label = "push_btn_eq")
     val wavePhase by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
@@ -1284,62 +1295,75 @@ fun VoiceInteractionButton(
             animation = tween(durationMillis = 1400, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "neu_eq_phase"
+        label = "push_btn_eq_phase"
     )
 
     val pillShape = RoundedCornerShape(NovaTokens.Radius.Pill)
-    val baseColor = if (colors.isDark) Color(0xFF171B24) else Color(0xFFE8ECF2)
-    val lightHighlight = if (colors.isDark) Color(0xFF282F3E) else Color(0xFFFFFFFF)
-    val darkShadow = if (colors.isDark) Color(0xFF0A0D12) else Color(0xFFC2C9D6)
-    val accent = if (isListening) goldAccent else if (colors.isDark) Color(0xFFDDE3EE) else Color(0xFF334155)
+    val surfaceTop = if (colors.isDark) {
+        if (pressed) Color(0xFF10141C) else Color(0xFF1F2533)
+    } else {
+        if (pressed) Color(0xFFDDE3EC) else Color(0xFFF6F8FB)
+    }
+    val surfaceBottom = if (colors.isDark) {
+        if (pressed) Color(0xFF1A202D) else Color(0xFF12161F)
+    } else {
+        if (pressed) Color(0xFFF2F5F9) else Color(0xFFDCE2EC)
+    }
+    val goldBorderBrush = Brush.horizontalGradient(
+        if (isListening) {
+            listOf(Color(0xFFC89426), goldAccent, Color(0xFFFFF3B8), goldAccent, Color(0xFFC89426))
+        } else {
+            listOf(Color(0xFFB58624), goldAccent, Color(0xFFFDE68A), goldAccent, Color(0xFFB58624))
+        }
+    )
+    val textColor = if (isListening) goldAccent else if (colors.isDark) Color(0xFFF1F5F9) else Color(0xFF1E293B)
 
-    // Single-surface neumorphic pill — NO outer glow, NO stacked extra layers, stays strictly inside its bounds
+    // Single-surface 3D Push Button (Scale + Elevation + Inset Press) with clean golden boundary — NO glow
     Box(
         modifier = Modifier
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
+                translationY = pushOffsetY.toPx()
+                shadowElevation = elevation.toPx()
+                shape = pillShape
+                clip = false
             }
             .clip(pillShape)
-            .background(baseColor, pillShape)
+            .background(
+                Brush.verticalGradient(listOf(surfaceTop, surfaceBottom)),
+                pillShape
+            )
             .drawBehind {
                 val r = size.height / 2f
                 val corner = CornerRadius(r, r)
 
-                // Soft neumorphic concave/convex inner shading strictly inside pill bounds
-                val topColor = if (pressProgress > 0.5f) {
-                    darkShadow.copy(alpha = 0.72f)
+                // Inset/depressed inner shadow when pressed; subtle raised bevel when idle
+                val topBevel = if (pressProgress > 0.5f) {
+                    Color.Black.copy(alpha = 0.45f)
                 } else {
-                    lightHighlight.copy(alpha = if (colors.isDark) 0.50f else 0.90f)
+                    Color.White.copy(alpha = if (colors.isDark) 0.14f else 0.72f)
                 }
-                val bottomColor = if (pressProgress > 0.5f) {
-                    lightHighlight.copy(alpha = 0.35f)
+                val bottomBevel = if (pressProgress > 0.5f) {
+                    Color.White.copy(alpha = if (colors.isDark) 0.08f else 0.45f)
                 } else {
-                    darkShadow.copy(alpha = if (colors.isDark) 0.85f else 0.65f)
+                    Color.Black.copy(alpha = if (colors.isDark) 0.42f else 0.18f)
                 }
-
-                // Soft internal bevel gradient (raised when idle, pressed-in when tapped)
                 drawRoundRect(
                     brush = Brush.verticalGradient(
-                        0.0f to topColor.copy(alpha = topColor.alpha * 0.45f),
-                        0.32f to Color.Transparent,
-                        0.68f to Color.Transparent,
-                        1.0f to bottomColor.copy(alpha = bottomColor.alpha * 0.45f)
+                        0.0f to topBevel,
+                        0.30f to Color.Transparent,
+                        0.72f to Color.Transparent,
+                        1.0f to bottomBevel
                     ),
                     cornerRadius = corner
                 )
-
-                // Single subtle inner edge stroke (top-left light, bottom-right dark; flips on press)
-                drawRoundRect(
-                    brush = Brush.linearGradient(
-                        colors = listOf(topColor, Color.Transparent, bottomColor),
-                        start = Offset(0f, 0f),
-                        end = Offset(size.width, size.height)
-                    ),
-                    cornerRadius = corner,
-                    style = Stroke(width = 1.6.dp.toPx())
-                )
             }
+            .border(
+                width = if (isListening) 1.6.dp else 1.3.dp,
+                brush = goldBorderBrush,
+                shape = pillShape
+            )
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -1384,7 +1408,7 @@ fun VoiceInteractionButton(
                 text = if (isListening) "Listening..." else "Tap to Talk",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = accent,
+                color = textColor,
                 letterSpacing = 0.35.sp
             )
         }
