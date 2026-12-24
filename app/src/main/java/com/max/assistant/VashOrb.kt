@@ -124,7 +124,7 @@ fun VashReactorHero(energy: Float, onClick: () -> Unit) {
             // Low fade when idle (0.48f) so active power-up glow pops dramatically (1.0f)
             alpha = 0.48f + 0.52f * power
         )
-        VashLiveOrb(energy, Modifier.size(139.dp).offset(y = 2.dp))
+        VashLiveOrb(energy, Modifier.size(139.dp).offset(y = 4.dp))
     }
 }
 
