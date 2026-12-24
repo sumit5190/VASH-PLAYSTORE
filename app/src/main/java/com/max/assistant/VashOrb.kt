@@ -28,10 +28,22 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import kotlin.math.sin
 
-/** Ring + live orb. energy: 0 = idle (slightly softer glow, calm motion), 1 = full active (golden ring glow). */
+/** Ring + live orb. energy: 0 = idle (dim steel ring), 1 = active (illuminated outer & inner coil glow). */
 @Composable
 fun VashReactorHero(energy: Float, onClick: () -> Unit) {
-    val power by animateFloatAsState(energy.coerceIn(0f, 1f), tween(650), label = "ring_power")
+    val power by animateFloatAsState(energy.coerceIn(0f, 1f), tween(700), label = "ring_power")
+    var coilPhase by remember { mutableFloatStateOf(0f) }
+    val latestPower by rememberUpdatedState(power)
+
+    LaunchedEffect(Unit) {
+        var last = withFrameNanos { it }
+        while (true) {
+            withFrameNanos { now ->
+                coilPhase += (now - last) / 1e9f * (0.25f + 1.15f * latestPower)
+                last = now
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -39,19 +51,66 @@ fun VashReactorHero(energy: Float, onClick: () -> Unit) {
             .drawBehind {
                 if (power > 0.02f) {
                     val maxR = size.minDimension * 0.495f
+                    val outerRingR = size.minDimension * 0.372f
+                    val coilRingR = size.minDimension * 0.270f
+
+                    // 1. Wide soft golden ambient glow behind the whole Arc Reactor
                     drawCircle(
                         brush = Brush.radialGradient(
                             0.0f to Color.Transparent,
-                            0.42f to Color.Transparent,
-                            0.62f to Color(0xFFFFE599).copy(alpha = 0.24f * power),
-                            0.74f to Color(0xFFF3C64F).copy(alpha = 0.28f * power),
-                            0.86f to Color(0xFFD4AF37).copy(alpha = 0.12f * power),
+                            0.44f to Color(0xFFFFE599).copy(alpha = 0.22f * power),
+                            0.62f to Color(0xFFF3C64F).copy(alpha = 0.28f * power),
+                            0.80f to Color(0xFFD4AF37).copy(alpha = 0.14f * power),
                             1.0f to Color.Transparent,
                             center = center,
                             radius = maxR
                         ),
                         radius = maxR,
                         center = center
+                    )
+
+                    // 2. Crisp glowing golden ring right behind the outer bezel edge
+                    drawCircle(
+                        color = Color(0xFFF3C64F).copy(alpha = 0.36f * power),
+                        radius = outerRingR,
+                        center = center,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 7.dp.toPx())
+                    )
+
+                    // 3. Inner segmented coil glow ring (lights up the small golden coils inside the reactor!)
+                    drawCircle(
+                        color = Color(0xFFFFF3B8).copy(alpha = 0.58f * power),
+                        radius = coilRingR,
+                        center = center,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 11.dp.toPx())
+                    )
+                    drawCircle(
+                        color = Color(0xFFFFD866).copy(alpha = 0.85f * power),
+                        radius = coilRingR,
+                        center = center,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.5.dp.toPx())
+                    )
+
+                    // 4. Slow luminous energy arc rotating around the inner reactor coils (no zoom!)
+                    val startDeg = (coilPhase * 57.2958f) % 360f
+                    drawArc(
+                        brush = Brush.sweepGradient(
+                            0.0f to Color.Transparent,
+                            0.25f to Color(0xFFFFF8D6).copy(alpha = 0.70f * power),
+                            0.45f to Color.Transparent,
+                            0.75f to Color(0xFFFFE599).copy(alpha = 0.55f * power),
+                            1.0f to Color.Transparent,
+                            center = center
+                        ),
+                        startAngle = startDeg,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        topLeft = androidx.compose.ui.geometry.Offset(center.x - coilRingR, center.y - coilRingR),
+                        size = androidx.compose.ui.geometry.Size(coilRingR * 2f, coilRingR * 2f),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(
+                            width = 6.dp.toPx(),
+                            cap = androidx.compose.ui.graphics.StrokeCap.Round
+                        )
                     )
                 }
             }
@@ -62,7 +121,8 @@ fun VashReactorHero(energy: Float, onClick: () -> Unit) {
             painterResource(R.drawable.vash_ring_glow),
             "Vash AI Reactor",
             Modifier.fillMaxSize(),
-            alpha = 0.85f + 0.15f * power
+            // Low fade when idle (0.48f) so active power-up glow pops dramatically (1.0f)
+            alpha = 0.48f + 0.52f * power
         )
         VashLiveOrb(energy, Modifier.size(139.dp))
     }
