@@ -1585,7 +1585,6 @@ fun BottomNav(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
             .height(98.dp),
         contentAlignment = Alignment.BottomCenter
     ) {
@@ -1751,6 +1750,7 @@ fun BottomNav(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
+                    .navigationBarsPadding()
                     .padding(top = 24.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
