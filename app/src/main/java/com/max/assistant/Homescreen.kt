@@ -260,6 +260,7 @@ fun HomeContent(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(if (isDark) Color(0xFF050609) else Color.Transparent)
             .verticalScroll(rememberScrollState())
             .statusBarsPadding()
             .padding(horizontal = NovaTokens.Spacing.ScreenHorizontal)
@@ -388,43 +389,14 @@ fun HomeContent(
                 .padding(top = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(
-                modifier = Modifier
-                    .size(292.dp)
-                    .drawBehind {
-                        if (reactorPower > 0.02f) {
-                            val r = size.minDimension * 0.495f
-                            val glowA = reactorPower * reactorPulse
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    0.0f to Color.Transparent,
-                                    0.46f to Color(0xFFFFE599).copy(alpha = 0.12f * glowA),
-                                    0.68f to Color(0xFFF3C64F).copy(alpha = 0.16f * glowA),
-                                    0.86f to Color(0xFFD4AF37).copy(alpha = 0.06f * glowA),
-                                    1.0f to Color.Transparent,
-                                    center = center,
-                                    radius = r
-                                ),
-                                radius = r,
-                                center = center
-                            )
-                        }
-                    }
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = handleOrbOrTalkTap
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.bg_dark_glass),
-                    contentDescription = "Vash AI Arc Reactor",
-                    contentScale = ContentScale.Fit,
-                    alpha = 0.62f + 0.38f * reactorPower,
-                    modifier = Modifier.size(264.dp)
-                )
-            }
+            VashReactorHero(
+                energy = when (orbState) {
+                    NovaOrbState.IDLE -> 0f
+                    NovaOrbState.LISTENING -> 0.6f
+                    else -> 1f
+                },
+                onClick = handleOrbOrTalkTap
+            )
 
             // Minimal subtle assistant identity text right below the reactor
             Text(
