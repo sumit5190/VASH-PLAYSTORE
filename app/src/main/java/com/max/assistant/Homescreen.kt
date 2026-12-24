@@ -395,17 +395,18 @@ fun HomeContent(
                         if (reactorPower > 0.02f) {
                             val r = size.minDimension * 0.50f
                             val glowA = reactorPower * reactorPulse
+                            // Wide warm gold reactor bloom
                             drawCircle(
                                 brush = Brush.radialGradient(
                                     0.0f to Color.Transparent,
-                                    0.56f to Color.Transparent,
-                                    0.78f to Color(0xFFFFE599).copy(alpha = 0.20f * glowA),
-                                    0.92f to Color(0xFFF3C64F).copy(alpha = 0.12f * glowA),
+                                    0.42f to Color(0xFFFFE599).copy(alpha = 0.28f * glowA),
+                                    0.68f to Color(0xFFF3C64F).copy(alpha = 0.34f * glowA),
+                                    0.86f to Color(0xFFD4AF37).copy(alpha = 0.16f * glowA),
                                     1.0f to Color.Transparent,
                                     center = center,
-                                    radius = r * 1.12f
+                                    radius = r * 1.32f
                                 ),
-                                radius = r * 1.12f,
+                                radius = r * 1.32f,
                                 center = center
                             )
                         }
@@ -422,6 +423,7 @@ fun HomeContent(
                     painter = painterResource(id = R.drawable.bg_dark_glass),
                     contentDescription = "Vash AI Arc Reactor",
                     contentScale = ContentScale.Crop,
+                    alpha = 0.56f + 0.44f * reactorPower,
                     modifier = Modifier
                         .requiredSize(520.dp)
                         .graphicsLayer {
