@@ -159,13 +159,12 @@ fun LoginScreen(
             .build()
 
         val client = GoogleSignIn.getClient(context, gso)
-        client.signOut().addOnCompleteListener {
-            runCatching {
-                googleSignInLauncher.launch(client.signInIntent)
-            }.onFailure { err ->
-                isLoading = false
-                errorMsg = err.localizedMessage ?: "Unable to open Google Sign-In."
-            }
+        // Launch Sign-In intent immediately (blocking on signOut() can hang and leave the button stuck loading)
+        runCatching {
+            googleSignInLauncher.launch(client.signInIntent)
+        }.onFailure { err ->
+            isLoading = false
+            errorMsg = err.localizedMessage ?: "Unable to open Google Sign-In."
         }
     }
 
@@ -181,7 +180,7 @@ fun LoginScreen(
                 .fillMaxSize()
                 .statusBarsPadding(),
             verticalArrangement = Arrangement.SpaceBetween
-        ) {1
+        ) {
             // ── TOP OPEN EDITORIAL HERO ──────────────────────────────
             Column(
                 modifier = Modifier

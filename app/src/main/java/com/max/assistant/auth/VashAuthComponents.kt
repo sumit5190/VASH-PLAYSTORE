@@ -11,6 +11,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -375,8 +378,17 @@ fun VashGoogleHeroButton(
 ) {
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    var pressed by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
     val flashAnim = remember { Animatable(0f) }
+
+    LaunchedEffect(pressed) {
+        if (pressed) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            flashAnim.snapTo(1f)
+            flashAnim.animateTo(0f, tween(340, easing = FastOutSlowInEasing))
+        }
+    }
 
     val inf = rememberInfiniteTransition(label = "vash_google_hero_btn")
     val sheen by inf.animateFloat(
@@ -411,22 +423,13 @@ fun VashGoogleHeroButton(
             .fillMaxWidth()
             .height(66.dp)
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .pointerInput(enabled, isLoading, onClick) {
-                if (!enabled || isLoading) return@pointerInput
-                detectTapGestures(
-                    onPress = {
-                        pressed = true
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        scope.launch {
-                            flashAnim.snapTo(1f)
-                            flashAnim.animateTo(0f, tween(340, easing = FastOutSlowInEasing))
-                        }
-                        tryAwaitRelease()
-                        pressed = false
-                    },
-                    onTap = { onClick() }
-                )
-            },
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled && !isLoading,
+                role = Role.Button,
+                onClick = onClick
+            ),
         contentAlignment = Alignment.Center
     ) {
         // Outer Champagne Gold halo
