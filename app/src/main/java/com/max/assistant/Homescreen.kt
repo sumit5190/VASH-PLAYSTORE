@@ -366,20 +366,70 @@ fun HomeContent(
             }
         }
 
-        // ── 2. TAPPABLE AREA OVER THE BAKED ARC REACTOR + V-ORB BACKGROUND ──
+        // ── 2. SCROLLABLE FLOATING ARC REACTOR + V-ORB HERO ────
+        val reactorPower by animateFloatAsState(
+            targetValue = if (isRunning) 1f else 0f,
+            animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
+            label = "home_reactor_power"
+        )
+        val reactorPulseInf = rememberInfiniteTransition(label = "home_reactor_pulse")
+        val reactorPulse by reactorPulseInf.animateFloat(
+            initialValue = 0.86f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "home_reactor_breath"
+        )
         Column(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
                 modifier = Modifier
-                    .size(280.dp)
+                    .size(240.dp)
+                    .drawBehind {
+                        if (reactorPower > 0.02f) {
+                            val r = size.minDimension * 0.50f
+                            val glowA = reactorPower * reactorPulse
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    0.0f to Color.Transparent,
+                                    0.56f to Color.Transparent,
+                                    0.78f to Color(0xFFFFE599).copy(alpha = 0.20f * glowA),
+                                    0.92f to Color(0xFFF3C64F).copy(alpha = 0.12f * glowA),
+                                    1.0f to Color.Transparent,
+                                    center = center,
+                                    radius = r * 1.12f
+                                ),
+                                radius = r * 1.12f,
+                                center = center
+                            )
+                        }
+                    }
+                    .clip(CircleShape)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = handleOrbOrTalkTap
-                    )
-            )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.bg_dark_glass),
+                    contentDescription = "Vash AI Arc Reactor",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .requiredSize(520.dp)
+                        .graphicsLayer {
+                            // Scale & center the compact reactor directly inside the 240dp floating circle
+                            translationY = 44.dp.toPx()
+                        }
+                )
+            }
 
             // Minimal subtle assistant identity text right below the reactor
             Text(
@@ -387,7 +437,8 @@ fun HomeContent(
                 fontSize = 10.sp,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = 4.sp,
-                color = if (isRunning) goldAccent else colors.textMuted
+                color = if (isRunning) goldAccent else colors.textMuted,
+                modifier = Modifier.padding(top = 6.dp)
             )
         }
 

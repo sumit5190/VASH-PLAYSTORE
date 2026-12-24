@@ -233,71 +233,19 @@ fun LiquidGlassBackground(
     content: @Composable BoxScope.() -> Unit
 ) {
     val colors = LocalAppColors.current
-    val reactorPower by animateFloatAsState(
-        targetValue = if (reactorActive) 1f else 0f,
-        animationSpec = tween(durationMillis = 550, easing = FastOutSlowInEasing),
-        label = "reactor_power"
-    )
-    val inf = rememberInfiniteTransition(label = "reactor_pulse")
-    val pulse by inf.animateFloat(
-        initialValue = 0.85f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "reactor_breath"
-    )
-    val clampedHome = homeFade.coerceIn(0f, 1f)
-
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(if (colors.isDark) Color(0xFF000000) else colors.bgDeep)
     ) {
-        if (clampedHome > 0.01f) {
+        if (!colors.isDark && homeFade > 0.01f) {
             Image(
-                painter = painterResource(
-                    id = if (colors.isDark) R.drawable.bg_dark_glass else R.drawable.bg_light_glass
-                ),
+                painter = painterResource(id = R.drawable.bg_light_glass),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                alignment = androidx.compose.ui.Alignment.TopCenter,
-                alpha = clampedHome,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        // Shift image upward so the compact Arc Reactor + V-orb sits cleanly at top-center
-                        if (colors.isDark) translationY = -132.dp.toPx()
-                    }
+                alpha = homeFade.coerceIn(0f, 1f),
+                modifier = Modifier.fillMaxSize()
             )
-
-            // Active-only subtle breathing power halo over the Arc Reactor ring when ON
-            if (colors.isDark && reactorPower > 0.02f) {
-                val powerAlpha = clampedHome * reactorPower * pulse
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .drawBehind {
-                            val cx = size.width * 0.5f
-                            val cy = size.height * 0.25f
-                            val ringR = size.width * 0.28f
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    0.0f to Color.Transparent,
-                                    0.55f to Color.Transparent,
-                                    0.74f to Color(0xFFFFE599).copy(alpha = 0.16f * powerAlpha),
-                                    0.86f to Color(0xFFF3C64F).copy(alpha = 0.10f * powerAlpha),
-                                    1.0f to Color.Transparent,
-                                    center = Offset(cx, cy),
-                                    radius = ringR * 1.25f
-                                ),
-                                radius = ringR * 1.25f,
-                                center = Offset(cx, cy)
-                            )
-                        }
-                )
-            }
         }
 
         content()
