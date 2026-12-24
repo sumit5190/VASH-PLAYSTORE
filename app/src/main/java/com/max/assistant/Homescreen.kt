@@ -1269,204 +1269,224 @@ fun VoiceInteractionButton(
     val interactionSource = remember { MutableInteractionSource() }
     val fingerDown by interactionSource.collectIsPressedAsState()
 
-    val isDepressed = isListening || fingerDown
-
-    val depthAnim by animateFloatAsState(
-        targetValue = when {
-            fingerDown -> 1.0f
-            isListening -> 0.92f
-            else -> 0.0f
-        },
-        animationSpec = spring(dampingRatio = 0.56f, stiffness = 380f),
-        label = "cap_depth"
+    // Calm & static when OFF; smooth liquid-glass bubble & wobble when ON (matches the notch bar!)
+    val activeMix by animateFloatAsState(
+        targetValue = if (isListening) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 260f),
+        label = "liquid_active_mix"
     )
-    val capScale by animateFloatAsState(
-        targetValue = when {
-            fingerDown -> 0.91f
-            isListening -> 0.94f
-            else -> 1.0f
-        },
-        animationSpec = spring(dampingRatio = 0.56f, stiffness = 380f),
-        label = "cap_scale"
-    )
-    val capOffsetY by animateDpAsState(
-        targetValue = when {
-            fingerDown -> 3.5.dp
-            isListening -> 2.5.dp
-            else -> 0.dp
-        },
-        animationSpec = spring(dampingRatio = 0.56f, stiffness = 380f),
-        label = "cap_offset_y"
+    val tapScale by animateFloatAsState(
+        targetValue = if (fingerDown) 0.94f else 1.0f,
+        animationSpec = spring(dampingRatio = 0.52f, stiffness = 420f),
+        label = "liquid_tap_scale"
     )
 
-    val infiniteTransition = rememberInfiniteTransition(label = "cap_eq")
-    val wavePhase by infiniteTransition.animateFloat(
+    val infiniteTransition = rememberInfiniteTransition(label = "liquid_btn_loop")
+    val phase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * Math.PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 4200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "liquid_phase"
+    )
+    val glintPhase by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1400, easing = LinearEasing),
+            animation = tween(durationMillis = 2800, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "cap_eq_phase"
+        label = "liquid_glint"
     )
-
-    val innerShadowPaint = remember { AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply { style = AndroidPaint.Style.STROKE } }
-    val dropShadowPaint = remember { AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply { style = AndroidPaint.Style.FILL } }
 
     val pillShape = RoundedCornerShape(NovaTokens.Radius.Pill)
     val isDark = colors.isDark
-    val cavityBg = if (isDark) Color(0xFF05070B) else Color(0xFFB4BDCB)
-    val goldBorderBrush = Brush.horizontalGradient(
-        listOf(Color(0xFFC89426), goldAccent, Color(0xFFFFF3B8), goldAccent, Color(0xFFC89426))
-    )
-    // High-contrast metallic cap colors so the UP vs PRESSED-IN 3D effect pops clearly:
-    // - UP (OFF): bright satin titanium-slate cap with luminous top highlight (clearly pops forward)
-    // - DOWN (ON): rich recessed dark-bronze cap with deep top inner shadow (clearly sunk inside)
-    val capTop = if (isDark) {
-        if (isDepressed) Color(0xFF1A1409) else Color(0xFF434E66)
-    } else {
-        if (isDepressed) Color(0xFFC2CAD6) else Color(0xFFFFFFFF)
-    }
-    val capBottom = if (isDark) {
-        if (isDepressed) Color(0xFF2D2310) else Color(0xFF222836)
-    } else {
-        if (isDepressed) Color(0xFFE7ECF3) else Color(0xFFD0D8E4)
-    }
-    val textColor = if (isListening) Color(0xFFFFD86B) else if (isDark) Color(0xFFFFFFFF) else Color(0xFF0F172A)
+    val textColor = if (isListening) Color(0xFFFFE599) else if (isDark) Color(0xFFF1F5F9) else Color(0xFF0F172A)
 
-    // OUTER FRAME — Fixed stationary golden border (NEVER moves, NEVER scales!)
+    // Subtle organic water-droplet squash & stretch only when listening (0 when static!)
+    val wobbleX = 1f + activeMix * (0.022f * kotlin.math.sin(phase.toDouble()).toFloat())
+    val wobbleY = 1f + activeMix * (-0.026f * kotlin.math.sin(phase.toDouble()).toFloat())
+
     Box(
         modifier = Modifier
+            .graphicsLayer {
+                scaleX = tapScale * wobbleX
+                scaleY = tapScale * wobbleY
+            }
             .clip(pillShape)
-            .background(cavityBg, pillShape)
-            .border(width = 1.6.dp, brush = goldBorderBrush, shape = pillShape)
+            .drawBehind {
+                val r = size.height / 2f
+                val corner = CornerRadius(r, r)
+
+                // 1. Clear translucent liquid glass body (same aesthetic as the notch bar)
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        if (isDark) {
+                            listOf(
+                                Color(0xCC1E2430),
+                                Color(0xD90E121A),
+                                Color(0xCC1A1710)
+                            )
+                        } else {
+                            listOf(
+                                Color(0xE8FFFFFF),
+                                Color(0xDCEAF0F7),
+                                Color(0xE8F6EEDD)
+                            )
+                        }
+                    ),
+                    cornerRadius = corner
+                )
+
+                // 2. Active-only floating liquid glass bubbles drifting inside the pill
+                if (activeMix > 0.02f) {
+                    val bubbleSpecs = listOf(
+                        Triple(0.16f, 0.28f, 10f),
+                        Triple(0.36f, 0.72f, 14f),
+                        Triple(0.60f, 0.35f, 11f),
+                        Triple(0.80f, 0.65f, 13f),
+                        Triple(0.48f, 0.55f, 8f)
+                    )
+                    bubbleSpecs.forEachIndexed { idx, (baseX, baseY, radDp) ->
+                        val t = phase + idx * 1.25f
+                        val cx = size.width * (baseX + 0.055f * kotlin.math.cos(t.toDouble()).toFloat())
+                        val cy = size.height * (baseY + 0.16f * kotlin.math.sin((t * 1.3f).toDouble()).toFloat())
+                        val rad = radDp.dp.toPx() * (0.85f + 0.18f * kotlin.math.sin((t * 1.7f).toDouble()).toFloat())
+                        // Soft translucent bubble body
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    Color(0xFFFFF3C4).copy(alpha = 0.24f * activeMix),
+                                    goldAccent.copy(alpha = 0.12f * activeMix),
+                                    Color.Transparent
+                                ),
+                                center = Offset(cx - rad * 0.25f, cy - rad * 0.25f),
+                                radius = rad
+                            ),
+                            radius = rad,
+                            center = Offset(cx, cy)
+                        )
+                        // Tiny crisp bubble specular dot
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.42f * activeMix),
+                            radius = (rad * 0.20f).coerceAtLeast(1.2f),
+                            center = Offset(cx - rad * 0.32f, cy - rad * 0.32f)
+                        )
+                    }
+                }
+
+                // 3. Curved meniscus inner dark ring just inside the water edge
+                drawRoundRect(
+                    color = Color.Black.copy(alpha = if (isDark) 0.26f else 0.08f),
+                    topLeft = Offset(2.dp.toPx(), 2.dp.toPx()),
+                    size = Size(size.width - 4.dp.toPx(), size.height - 4.dp.toPx()),
+                    cornerRadius = CornerRadius(r - 2.dp.toPx(), r - 2.dp.toPx()),
+                    style = Stroke(width = 2.6.dp.toPx())
+                )
+
+                // 4. Bottom water-drop light pool (droplet refraction)
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        0.0f to Color.Transparent,
+                        0.58f to Color.Transparent,
+                        1.0f to goldAccent.copy(alpha = 0.16f + 0.18f * activeMix)
+                    ),
+                    cornerRadius = corner
+                )
+
+                // 5. Glossy curved top specular glaze (glass crescent)
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        0.0f to Color.White.copy(alpha = if (isDark) 0.30f else 0.85f),
+                        0.38f to Color.White.copy(alpha = 0.05f),
+                        1.0f to Color.Transparent
+                    ),
+                    topLeft = Offset(4.dp.toPx(), 1.5.dp.toPx()),
+                    size = Size(size.width - 8.dp.toPx(), size.height * 0.46f),
+                    cornerRadius = CornerRadius(r, r)
+                )
+
+                // 6. Refined glass rim (static when OFF, traveling liquid specular glint when ON)
+                if (activeMix > 0.02f) {
+                    val gx = size.width * (glintPhase * 1.6f - 0.3f)
+                    drawRoundRect(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                goldAccent.copy(alpha = 0.42f),
+                                Color(0xFFFFF8D6).copy(alpha = 0.96f),
+                                goldAccent.copy(alpha = 0.85f),
+                                Color.White.copy(alpha = 0.55f),
+                                goldAccent.copy(alpha = 0.42f)
+                            ),
+                            start = Offset(gx - size.width * 0.45f, 0f),
+                            end = Offset(gx + size.width * 0.45f, size.height)
+                        ),
+                        cornerRadius = corner,
+                        style = Stroke(width = 1.6.dp.toPx())
+                    )
+                } else {
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = if (isDark) 0.45f else 0.95f),
+                                goldAccent.copy(alpha = 0.55f),
+                                Color.White.copy(alpha = if (isDark) 0.18f else 0.65f)
+                            )
+                        ),
+                        cornerRadius = corner,
+                        style = Stroke(width = 1.2.dp.toPx())
+                    )
+                }
+            }
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick
             )
-            .padding(4.dp),
+            .padding(horizontal = 32.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center
     ) {
-        // INNER PRESSABLE CAP — moves physically DOWN/IN when pressed, pops UP when tapped again
-        Box(
-            modifier = Modifier
-                .drawBehind {
-                    val r = size.height / 2f
-                    val raisedStrength = (1f - depthAnim).coerceIn(0f, 1f)
-                    if (raisedStrength > 0.02f) {
-                        drawIntoCanvas { canvas ->
-                            // Soft bottom cast shadow inside the fixed golden frame when cap is UP
-                            dropShadowPaint.color = android.graphics.Color.argb(
-                                (185 * raisedStrength).toInt(), 0, 0, 0
-                            )
-                            dropShadowPaint.maskFilter = BlurMaskFilter(
-                                (5.dp.toPx() * raisedStrength).coerceAtLeast(1f),
-                                BlurMaskFilter.Blur.NORMAL
-                            )
-                            canvas.nativeCanvas.drawRoundRect(
-                                1.dp.toPx(), 3.dp.toPx() * raisedStrength,
-                                size.width - 1.dp.toPx(), size.height + 3.dp.toPx() * raisedStrength,
-                                r, r, dropShadowPaint
-                            )
-                        }
-                    }
-                }
-                .graphicsLayer {
-                    scaleX = capScale
-                    scaleY = capScale
-                    translationY = capOffsetY.toPx()
-                }
-                .clip(pillShape)
-                .background(Brush.verticalGradient(listOf(capTop, capBottom)), pillShape)
-                .drawBehind {
-                    val r = size.height / 2f
-                    val corner = CornerRadius(r, r)
-
-                    if (depthAnim > 0.02f) {
-                        // Pressed IN: deep dark inner cavity shadow at top + soft light rim at bottom
-                        val insetBlur = (6.dp.toPx() * depthAnim).coerceAtLeast(1f)
-                        drawIntoCanvas { canvas ->
-                            innerShadowPaint.strokeWidth = 5.5.dp.toPx() * depthAnim
-                            innerShadowPaint.color = android.graphics.Color.argb(
-                                (225 * depthAnim).toInt(), 0, 0, 0
-                            )
-                            innerShadowPaint.maskFilter = BlurMaskFilter(insetBlur, BlurMaskFilter.Blur.NORMAL)
-                            canvas.nativeCanvas.drawRoundRect(
-                                -1.dp.toPx(), -2.dp.toPx(),
-                                size.width + 1.dp.toPx(), size.height + 2.dp.toPx(),
-                                r, r, innerShadowPaint
-                            )
-
-                            innerShadowPaint.strokeWidth = 2.5.dp.toPx() * depthAnim
-                            innerShadowPaint.color = if (isDark) {
-                                android.graphics.Color.argb((75 * depthAnim).toInt(), 130, 150, 185)
-                            } else {
-                                android.graphics.Color.argb((190 * depthAnim).toInt(), 255, 255, 255)
-                            }
-                            canvas.nativeCanvas.drawRoundRect(
-                                1.dp.toPx(), 1.dp.toPx(),
-                                size.width - 1.dp.toPx(), size.height - 1.dp.toPx(),
-                                r, r, innerShadowPaint
-                            )
-                        }
-                    } else {
-                        // Raised UP: glossy molded dome highlight along upper half of the cap
-                        drawRoundRect(
-                            brush = Brush.verticalGradient(
-                                0.0f to Color.White.copy(alpha = if (isDark) 0.22f else 0.85f),
-                                0.45f to Color.White.copy(alpha = 0.03f),
-                                1.0f to Color.Transparent
-                            ),
-                            topLeft = Offset(3.dp.toPx(), 1.5.dp.toPx()),
-                            size = Size(size.width - 6.dp.toPx(), size.height * 0.50f),
-                            cornerRadius = corner
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (isListening) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.height(16.dp)
+                ) {
+                    val phases = listOf(0.0, 0.35, 0.7, 0.25)
+                    phases.forEach { offset ->
+                        val hFraction = (0.35f + 0.65f * kotlin.math.abs(
+                            kotlin.math.sin((glintPhase + offset) * Math.PI * 2.0)
+                        ).toFloat())
+                        Box(
+                            modifier = Modifier
+                                .width(2.6.dp)
+                                .fillMaxHeight(hFraction)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(Color(0xFFFFE599))
                         )
                     }
                 }
-                .padding(horizontal = 30.dp, vertical = 12.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (isListening) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.height(16.dp)
-                    ) {
-                        val phases = listOf(0.0, 0.35, 0.7, 0.25)
-                        phases.forEach { offset ->
-                            val hFraction = (0.35f + 0.65f * kotlin.math.abs(
-                                kotlin.math.sin((wavePhase + offset) * Math.PI * 2.0)
-                            ).toFloat())
-                            Box(
-                                modifier = Modifier
-                                    .width(2.6.dp)
-                                    .fillMaxHeight(hFraction)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(goldAccent)
-                            )
-                        }
-                    }
-                } else {
-                    Icon(
-                        imageVector = Icons.Outlined.Mic,
-                        contentDescription = "Tap to Talk",
-                        tint = goldAccent,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                Text(
-                    text = if (isListening) "Listening..." else "Tap to Talk",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = textColor,
-                    letterSpacing = 0.35.sp
+            } else {
+                Icon(
+                    imageVector = Icons.Outlined.Mic,
+                    contentDescription = "Tap to Talk",
+                    tint = goldAccent,
+                    modifier = Modifier.size(18.dp)
                 )
             }
+            Text(
+                text = if (isListening) "Listening..." else "Tap to Talk",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = textColor,
+                letterSpacing = 0.35.sp
+            )
         }
     }
 }
