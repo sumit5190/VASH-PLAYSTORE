@@ -45,16 +45,16 @@ class AudioRecorderManager {
         const val CHUNK_SIZE = 1600 // 50ms at 16kHz 16-bit Mono
 
         private const val CALIBRATION_FRAMES = 4
-        private const val MIN_SPEECH_FRAMES = 3
+        private const val MIN_SPEECH_FRAMES = 2
         private const val SILENCE_HANGOVER_FRAMES = 6
-        private const val ABSOLUTE_MIN_RMS = 180.0f
+        private const val ABSOLUTE_MIN_RMS = 90.0f
         private const val MAX_LOOKBACK_CHUNKS = 10 // 500ms lookback so word right after "Max" is never clipped
         private const val CONVERSATION_PRE_ROLL_CHUNKS = 6 // 300ms lookback buffer prior to speech onset
         private const val CONVERSATION_SILENCE_HANGOVER_FRAMES = 14 // ~700ms silence hangover delivered to Gemini server VAD
         private const val WAKE_TARGET_RMS = 2800.0f
-        private const val MAX_WAKE_GAIN = 6.0f
-        private const val CONV_TARGET_RMS = 1600.0f
-        private const val MAX_CONV_GAIN = 3.5f
+        private const val MAX_WAKE_GAIN = 10.0f
+        private const val CONV_TARGET_RMS = 2400.0f
+        private const val MAX_CONV_GAIN = 4.5f
     }
 
     private var audioRecord: AudioRecord? = null
@@ -250,10 +250,10 @@ class AudioRecorderManager {
                                 bargeSumSq += (sample * sample).toDouble()
                             }
                             val bargeRms = if (sampleCount > 0) sqrt(bargeSumSq / sampleCount).toFloat() else 0f
-                            val bargeThreshold = maxOf(adaptiveNoiseFloor * 3.8f, 2200.0f)
+                            val bargeThreshold = maxOf(adaptiveNoiseFloor * 2.8f, 1400.0f)
                             if (bargeRms >= bargeThreshold) {
                                 consecutiveBargeInFrames++
-                                if (consecutiveBargeInFrames >= 4) {
+                                if (consecutiveBargeInFrames >= 3) {
                                     consecutiveBargeInFrames = 0
                                     isAssistantSpeaking = false
                                     lastAssistantSpeakingEndTime = 0L
@@ -298,13 +298,13 @@ class AudioRecorderManager {
                         } else if (rms < adaptiveNoiseFloor * 1.5f) {
                             adaptiveNoiseFloor = (adaptiveNoiseFloor * 0.97f) + (rms * 0.03f)
                         }
-                        val currentFloor = adaptiveNoiseFloor.coerceIn(ABSOLUTE_MIN_RMS, 1800f)
+                        val currentFloor = adaptiveNoiseFloor.coerceIn(ABSOLUTE_MIN_RMS, 650f)
 
                         val currentMode = captureMode
 
                         if (currentMode == AudioCaptureMode.WAKE_WORD) {
-                            val convPreBuffer = if (rms >= maxOf(currentFloor * 1.8f, 320f)) {
-                                applyFarFieldGain(buffer, bytesRead, rms, maxGain = 2.8f, targetRms = 1800.0f)
+                            val convPreBuffer = if (rms >= maxOf(currentFloor * 1.4f, 160f)) {
+                                applyFarFieldGain(buffer, bytesRead, rms, maxGain = 4.0f, targetRms = 2200.0f)
                             } else {
                                 buffer
                             }
@@ -319,12 +319,11 @@ class AudioRecorderManager {
                                 onVoskAudioChunkAvailable?.invoke(boostedForVosk, bytesRead)
                             }
                         } else {
-                            // ── CONVERSATION MODE: Noise-gated continuous audio stream to Gemini Server VAD ──
-                            // Never amplify quiet room hiss/fan noise — only boost actual speech above noise floor.
+                            // ── CONVERSATION MODE: High-sensitivity speech stream to Gemini Server VAD ──
                             isStreamingGated = false
 
-                            val baseStartThreshold = maxOf(currentFloor * 2.2f, 380f)
-                            val baseHoldThreshold = maxOf(currentFloor * 1.5f, 240f)
+                            val baseStartThreshold = maxOf(currentFloor * 1.45f, 180f)
+                            val baseHoldThreshold = maxOf(currentFloor * 1.15f, 120f)
 
                             val isFrameActive = if (!isUserSpeaking) {
                                 rms >= baseStartThreshold
@@ -359,15 +358,15 @@ class AudioRecorderManager {
 
                             if (!isMuted) {
                                 val outForGemini = when {
-                                    // Real speech: apply gentle far-field gain so quiet real words stay crisp
-                                    isUserSpeaking || rms >= baseStartThreshold ->
-                                        applyFarFieldGain(buffer, bytesRead, rms, maxGain = 2.6f, targetRms = 1800.0f)
-                                    // Deep idle silence/room hiss: send true silence so Gemini never hallucinates noise as speech
-                                    consecutiveSilenceFrames > 4 ->
+                                    // Real or soft speech: boost cleanly so normal/distant voice is crystal clear to Gemini
+                                    isUserSpeaking || rms >= baseStartThreshold || rms >= baseHoldThreshold ->
+                                        applyFarFieldGain(buffer, bytesRead, rms, maxGain = MAX_CONV_GAIN, targetRms = CONV_TARGET_RMS)
+                                    // Only mute deep idle silence after 500ms+ with zero speech activity
+                                    consecutiveSilenceFrames > 10 && rms < currentFloor * 0.9f ->
                                         ByteArray(bytesRead)
-                                    // Brief edge/pre-onset frames: pass raw unboosted audio
+                                    // Pre-onset / trailing soft syllables: pass boosted gently so words never clip
                                     else ->
-                                        buffer
+                                        applyFarFieldGain(buffer, bytesRead, rms, maxGain = 2.0f, targetRms = 1600.0f)
                                 }
                                 onRawAudioChunkAvailable?.invoke(outForGemini, bytesRead)
                                 if (onAudioChunkAvailable != null) {

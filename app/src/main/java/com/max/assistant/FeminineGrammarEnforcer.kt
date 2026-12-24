@@ -138,17 +138,30 @@ object FeminineGrammarEnforcer {
         ReplacementRule(Pattern.compile("(?i)\\blagungi\\b"), "lagunga"),
         ReplacementRule(Pattern.compile("(?i)\\bsunungi\\b"), "sununga"),
         ReplacementRule(Pattern.compile("(?i)\\bjaungi\\b"), "jaunga"),
+        ReplacementRule(Pattern.compile("(?i)\\baungi\\b"), "aunga"),
+        ReplacementRule(Pattern.compile("(?i)\\brahungi\\b"), "rahunga"),
+        ReplacementRule(Pattern.compile("(?i)\\bhungi\\b"), "hunga"),
         ReplacementRule(Pattern.compile("(?i)\\bdungi\\b"), "dunga"),
         ReplacementRule(Pattern.compile("(?i)\\bdoongi\\b"), "doonga"),
         ReplacementRule(Pattern.compile("(?i)\\bdugi\\b"), "duga"),
         ReplacementRule(Pattern.compile("(?i)\\bsamajh\\s+gayi\\b"), "samajh gaya"),
         ReplacementRule(Pattern.compile("(?i)\\bbhool\\s+gayi\\b"), "bhool gaya"),
+        ReplacementRule(Pattern.compile("(?i)\\baa\\s+gayi\\b"), "aa gaya"),
         ReplacementRule(Pattern.compile("(?i)\\bgayi\\s+thi\\b"), "gaya tha"),
         ReplacementRule(Pattern.compile("(?i)\\brahi\\s+thi\\b"), "raha tha"),
         ReplacementRule(Pattern.compile("(?i)\\bnahi\\s+kar\\s+sakti\\b"), "nahi kar sakta"),
+        ReplacementRule(Pattern.compile("(?i)\\bkar\\s+sakti\\b"), "kar sakta"),
+        ReplacementRule(Pattern.compile("(?i)\\bdekh\\s+sakti\\b"), "dekh sakta"),
+        ReplacementRule(Pattern.compile("(?i)\\bbata\\s+sakti\\b"), "bata sakta"),
+        ReplacementRule(Pattern.compile("(?i)\\bbhej\\s+sakti\\b"), "bhej sakta"),
         ReplacementRule(Pattern.compile("(?i)\\bbolti\\s+(hoon|hu|hun)\\b"), "bolta hoon"),
         ReplacementRule(Pattern.compile("(?i)\\bdeti\\s+(hoon|hu|hun)\\b"), "deta hoon"),
-        ReplacementRule(Pattern.compile("(?i)\\bleti\\s+(hoon|hu|hun)\\b"), "leta hoon")
+        ReplacementRule(Pattern.compile("(?i)\\bleti\\s+(hoon|hu|hun)\\b"), "leta hoon"),
+        ReplacementRule(Pattern.compile("(?i)\\bbhejti\\s+(hoon|hu|hun)\\b"), "bhejta hoon"),
+        ReplacementRule(Pattern.compile("(?i)\\bsunti\\s+(hoon|hu|hun)\\b"), "sunta hoon"),
+        ReplacementRule(Pattern.compile("(?i)\\bdekh(?:ti)\\s+(hoon|hu|hun)\\b"), "dekhta hoon"),
+        ReplacementRule(Pattern.compile("(?i)\\bkar\\s+payegi\\b"), "kar payega"),
+        ReplacementRule(Pattern.compile("(?i)\\bbolti\\s+hai\\b"), "bolta hai")
     )
 
     /**
@@ -156,11 +169,13 @@ object FeminineGrammarEnforcer {
      * - MAX (female) -> strictly feminine Hindi/Hinglish
      * - NOVA (male) -> strictly masculine Hindi/Hinglish
      */
-    fun enforceFemininePersona(text: String): String {
+    fun enforceFemininePersona(text: String, context: android.content.Context? = null): String {
         if (text.isBlank()) return text
         val isNova = runCatching {
             val svc = WakeWordService.activeInstance
-            svc != null && (svc.isNovaActiveNow() || AppPreferences.getInstance(svc).isNovaActive)
+            val ctx = context ?: svc ?: MainActivity.activeInstance
+            (svc != null && svc.isNovaActiveNow()) ||
+                (ctx != null && AppPreferences.getInstance(ctx).isNovaActive)
         }.getOrDefault(false)
 
         val rules = if (isNova) MASCULINE_RULES else RULES
