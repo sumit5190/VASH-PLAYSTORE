@@ -292,14 +292,15 @@ fun NovaCentralOrb(
     audioAmplitude: Float = 0f,
     onClick: () -> Unit
 ) {
-    AudioAura(
-        orbState = orbState,
-        goldColor = goldColor,
-        audioAmplitude = audioAmplitude,
-        modifier = Modifier.clickable(
-            interactionSource = remember { MutableInteractionSource() },
-            indication = null
-        ) { onClick() }
+    // Clean transparent logo inside the background Arc Reactor (yellow aura removed)
+    Box(
+        modifier = Modifier
+            .size(258.dp)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { onClick() },
+        contentAlignment = Alignment.Center
     ) {
         VLogo(
             size = 132.dp,

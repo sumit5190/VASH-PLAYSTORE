@@ -1085,7 +1085,12 @@ fun MainShell(
         (planExpiredNotice != null) ||
         askNicknameAfterLogin
 
-    LiquidGlassBackground {
+    val livePagePos = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceAtLeast(0f)
+    val homeBgFade = (1f - livePagePos).coerceIn(0f, 1f)
+    LiquidGlassBackground(
+        homeFade = homeBgFade,
+        reactorActive = isRunning
+    ) {
         CompositionLocalProvider(LocalNovaShimmerState provides sharedShimmerState) {
         Column(
             Modifier

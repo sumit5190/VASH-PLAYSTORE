@@ -228,47 +228,91 @@ fun Modifier.iosBubblePress(
 @Composable
 fun LiquidGlassBackground(
     modifier: Modifier = Modifier,
+    homeFade: Float = 1f,
+    reactorActive: Boolean = false,
     content: @Composable BoxScope.() -> Unit
 ) {
     val colors = LocalAppColors.current
-    val inf = rememberInfiniteTransition(label = "bubbles")
-    val phase by inf.animateFloat(
-        initialValue = 0f,
-        targetValue = (Math.PI * 2).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 16000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "bubble_phase"
+    val reactorPower by animateFloatAsState(
+        targetValue = if (reactorActive) 1f else 0f,
+        animationSpec = tween(durationMillis = 550, easing = FastOutSlowInEasing),
+        label = "reactor_power"
     )
+    val inf = rememberInfiniteTransition(label = "reactor_pulse")
+    val pulse by inf.animateFloat(
+        initialValue = 0.85f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "reactor_breath"
+    )
+    val clampedHome = homeFade.coerceIn(0f, 1f)
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.bgDeep)
+            .background(if (colors.isDark) Color(0xFF050609) else colors.bgDeep)
     ) {
-        Image(
-            painter = painterResource(
-                id = if (colors.isDark) R.drawable.bg_dark_glass else R.drawable.bg_light_glass
-            ),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-        )
-
-        // Subtle dark readability scrim only where needed so exact background lighting is preserved
-        if (colors.isDark) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Color(0x26000000),
-                            0.45f to Color(0x14000000),
-                            1f to Color(0x4D000000)
-                        )
-                    )
+        if (clampedHome > 0.01f) {
+            Image(
+                painter = painterResource(
+                    id = if (colors.isDark) R.drawable.bg_dark_glass else R.drawable.bg_light_glass
+                ),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = if (colors.isDark) {
+                    // Dim steel Arc Reactor when OFF; full bright illumination when Tap to Talk is ON
+                    clampedHome * (0.42f + 0.58f * reactorPower)
+                } else {
+                    clampedHome
+                },
+                modifier = Modifier.fillMaxSize()
             )
+
+            // Active-only Arc Reactor champagne-gold / white power-up halo around the top-center ring
+            if (colors.isDark && reactorPower > 0.02f) {
+                val powerAlpha = clampedHome * reactorPower * pulse
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawBehind {
+                            val cx = size.width * 0.5f
+                            val cy = size.height * 0.26f
+                            val ringR = size.width * 0.29f
+                            // Soft radial glow radiating from the Arc Reactor coils ONLY when active
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    0.0f to Color.Transparent,
+                                    0.42f to Color.Transparent,
+                                    0.64f to Color(0xFFFFE599).copy(alpha = 0.22f * powerAlpha),
+                                    0.78f to Color(0xFFF3C64F).copy(alpha = 0.16f * powerAlpha),
+                                    1.0f to Color.Transparent,
+                                    center = Offset(cx, cy),
+                                    radius = ringR * 1.45f
+                                ),
+                                radius = ringR * 1.45f,
+                                center = Offset(cx, cy)
+                            )
+                        }
+                )
+            }
+
+            // Subtle dark readability scrim so cards & text remain crisp
+            if (colors.isDark) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color(0x26000000),
+                                0.45f to Color(0x14000000),
+                                1f to Color(0x4D000000)
+                            )
+                        )
+                )
+            }
         }
 
         content()
