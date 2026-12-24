@@ -209,6 +209,7 @@ fun ChoosePlanScreen(
 
                         VashPlanCard(
                             plan = plan,
+                            effectiveAmount = effectiveAmount,
                             icon = icon,
                             ctaLabel = ctaLabel,
                             isBusy = buttonBusy,
@@ -547,6 +548,7 @@ fun PlanPopupAlertDialog(
 @Composable
 private fun VashPlanCard(
     plan: PlanTier,
+    effectiveAmount: Int,
     icon: ImageVector,
     ctaLabel: String,
     isBusy: Boolean,
@@ -669,7 +671,7 @@ private fun VashPlanCard(
 
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = "₹${plan.priceDisplay}",
+                    text = if (plan == PlanTier.FREE) "₹0" else "₹$effectiveAmount",
                     fontFamily = AppFontFamily,
                     fontSize = 21.sp,
                     fontWeight = FontWeight.ExtraBold,
@@ -722,6 +724,51 @@ private fun VashPlanCard(
                         color = VashAuthColors.Ivory.copy(alpha = 0.90f)
                     )
                 }
+            }
+        }
+
+        // Clear per-card billing & auto-renewal schedule (Google Play Subscriptions Policy)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0xFF0E131D))
+                .border(0.7.dp, VashAuthColors.Hairline.copy(alpha = 0.75f), RoundedCornerShape(14.dp))
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            if (plan == PlanTier.FREE) {
+                Text(
+                    text = "₹0 • Forever Free • No Card Required",
+                    fontFamily = AppFontFamily,
+                    fontSize = 10.8.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = VashAuthColors.Champagne
+                )
+                Text(
+                    text = "No subscription required to use Vash AI. Credits reset daily at 12:00 AM IST. Upgrade only if you want more tools.",
+                    fontFamily = AppFontFamily,
+                    fontSize = 10.sp,
+                    lineHeight = 14.sp,
+                    color = VashAuthColors.SoftGrey
+                )
+            } else {
+                Text(
+                    text = "Auto-Billing Schedule • Monthly in INR (₹)",
+                    fontFamily = AppFontFamily,
+                    fontSize = 10.8.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = accentTint
+                )
+                Text(
+                    text = "• Charged today: ₹$effectiveAmount, then ₹$effectiveAmount every month on the same date.\n" +
+                        "• Duration: Ongoing monthly subscription until you cancel (no lock-in, no fixed years).\n" +
+                        "• Cancel anytime before the next billing date — access stays active until period ends.",
+                    fontFamily = AppFontFamily,
+                    fontSize = 10.sp,
+                    lineHeight = 14.sp,
+                    color = VashAuthColors.SoftGrey
+                )
             }
         }
 

@@ -45,8 +45,10 @@ fun SubscriptionPaywallDialog(
     val statusMsg by SubscriptionManager.statusMessage.collectAsState()
     val isLoading by SubscriptionManager.isLoading.collectAsState()
     val loadingPlanId by SubscriptionManager.loadingPlanId.collectAsState()
+    val remotePlanPrices by SubscriptionManager.remotePlanPrices.collectAsState()
     val unlockedCelebration by SubscriptionManager.unlockedCelebration.collectAsState()
     val popupAlert by SubscriptionManager.popupAlert.collectAsState()
+    val browserCheckoutState by SubscriptionManager.browserCheckoutState.collectAsState()
 
     LaunchedEffect(Unit) {
         OnboardingSyncManager.fetchLiveAppConfig(context)
@@ -181,9 +183,12 @@ fun SubscriptionPaywallDialog(
                         PlanTier.MAX -> Icons.Outlined.Stars
                     }
                     val isCurrent = activePlan == plan
+                    val effectiveAmount = (remotePlanPrices[plan.id] ?: remotePlanPrices[plan.name.lowercase()])
+                        ?.takeIf { it > 0 } ?: plan.amountInr
 
                     PaywallPlanCard(
                         plan = plan,
+                        effectiveAmount = effectiveAmount,
                         accent = accent,
                         proGreen = proGreen,
                         icon = icon,
@@ -279,11 +284,21 @@ fun SubscriptionPaywallDialog(
             onDismiss = { SubscriptionManager.clearPopupAlert() }
         )
     }
+
+    if (browserCheckoutState.phase != BrowserCheckoutPhase.IDLE) {
+        BrowserCheckoutOverlayDialog(
+            state = browserCheckoutState,
+            onOpenBrowser = { activity?.let { SubscriptionManager.reopenBrowserCheckout(it) } },
+            onRetry = { activity?.let { SubscriptionManager.retryBrowserCheckout(it) } },
+            onCancel = { SubscriptionManager.cancelBrowserCheckout() }
+        )
+    }
 }
 
 @Composable
 private fun PaywallPlanCard(
     plan: PlanTier,
+    effectiveAmount: Int,
     accent: Color,
     proGreen: Color,
     icon: ImageVector,
@@ -333,7 +348,48 @@ private fun PaywallPlanCard(
                         )
                     }
                 }
-                if (isCurrent) {
+                // Clear per-card billing & auto-renewal schedule (Google Play Subscriptions Policy)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (isDark) Color(0xFF0E131D) else Color(0xFFF6F2E8))
+                .border(0.7.dp, colors.lineCol, RoundedCornerShape(12.dp))
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            if (plan == PlanTier.FREE) {
+                Text(
+                    text = "₹0 • Forever Free • No Card Required",
+                    fontSize = 10.2.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = accent
+                )
+                Text(
+                    text = "No subscription required to use Vash AI. Credits reset daily at 12:00 AM IST.",
+                    fontSize = 9.5.sp,
+                    lineHeight = 13.5.sp,
+                    color = colors.textMuted
+                )
+            } else {
+                Text(
+                    text = "Auto-Billing Schedule • Monthly in INR (₹)",
+                    fontSize = 10.2.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = accent
+                )
+                Text(
+                    text = "• Charged today: ₹$effectiveAmount, then ₹$effectiveAmount every month on the same date.\n" +
+                        "• Ongoing monthly plan until you cancel (no lock-in, no fixed years).\n" +
+                        "• Cancel anytime before renewal date — keep access until period ends.",
+                    fontSize = 9.5.sp,
+                    lineHeight = 13.5.sp,
+                    color = colors.textMuted
+                )
+            }
+        }
+
+        if (isCurrent) {
                     Box(
                         modifier = Modifier
                             .background(proGreen.copy(alpha = 0.18f), RoundedCornerShape(8.dp))
@@ -394,7 +450,7 @@ private fun PaywallPlanCard(
             Spacer(Modifier.width(8.dp))
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = "₹${plan.priceDisplay}",
+                    text = if (plan == PlanTier.FREE) "₹0" else "₹$effectiveAmount",
                     fontSize = 18.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = accent
@@ -432,6 +488,47 @@ private fun PaywallPlanCard(
                         color = colors.textDark.copy(alpha = 0.90f)
                     )
                 }
+            }
+        }
+
+        // Clear per-card billing & auto-renewal schedule (Google Play Subscriptions Policy)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (isDark) Color(0xFF0E131D) else Color(0xFFF6F2E8))
+                .border(0.7.dp, colors.lineCol, RoundedCornerShape(12.dp))
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            if (plan == PlanTier.FREE) {
+                Text(
+                    text = "₹0 • Forever Free • No Card Required",
+                    fontSize = 10.2.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = accent
+                )
+                Text(
+                    text = "No subscription required to use Vash AI. Credits reset daily at 12:00 AM IST.",
+                    fontSize = 9.5.sp,
+                    lineHeight = 13.5.sp,
+                    color = colors.textMuted
+                )
+            } else {
+                Text(
+                    text = "Auto-Billing Schedule • Monthly in INR (₹)",
+                    fontSize = 10.2.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = accent
+                )
+                Text(
+                    text = "• Charged today: ₹$effectiveAmount, then ₹$effectiveAmount every month on the same date.\n" +
+                        "• Ongoing monthly plan until you cancel (no lock-in, no fixed years).\n" +
+                        "• Cancel anytime before renewal date — keep access until period ends.",
+                    fontSize = 9.5.sp,
+                    lineHeight = 13.5.sp,
+                    color = colors.textMuted
+                )
             }
         }
 
@@ -479,7 +576,7 @@ private fun PaywallPlanCard(
                     ) {
                         Text(
                             text = if (plan == PlanTier.FREE) "Continue with Free Plan (₹0)"
-                            else "Subscribe • ₹${plan.priceDisplay}${plan.period}",
+                            else "Subscribe • ₹$effectiveAmount${plan.period}",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = if (plan == PlanTier.FREE) Color.White else Color(0xFF0A0B10)
