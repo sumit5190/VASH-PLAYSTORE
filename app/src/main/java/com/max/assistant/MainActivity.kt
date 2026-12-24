@@ -1092,73 +1092,73 @@ fun MainShell(
         reactorActive = isRunning
     ) {
         CompositionLocalProvider(LocalNovaShimmerState provides sharedShimmerState) {
-        Column(
+        Box(
             Modifier
                 .fillMaxSize()
                 .then(if (anyModalVisible) Modifier.blur(14.dp) else Modifier)
         ) {
-            Box(Modifier.weight(1f)) {
-                // Smooth horizontal swipe & tab-click slide transition
-                HorizontalPager(
-                    state = pagerState,
-                    modifier = Modifier.fillMaxSize(),
-                    beyondViewportPageCount = 1,
-                    userScrollEnabled = !anyModalVisible
-                ) { tab ->
-                    when (tab) {
-                        0    -> HomeScreen(
-                            isRunning = isRunning,
-                            onStartStop = handleHomeStartStop,
-                            onToggleDarkMode = onToggleDarkMode,
-                            onNavigateTab = navigateToTab,
-                            onRequireApiKey = handleRequireApiKey,
-                            onOpenSubscription = { showSubscriptionDialog = true }
-                        )
-                        1    -> HistoryScreen(
-                            messages = messages,
-                            onClearHistory = onClearHistory,
-                            onSendMessage = onSendMessage,
-                            isProcessing = isProcessing
-                        )
-                        2    -> SettingsScreen(
-                            prefs = prefs,
-                            onLanguageChanged = onLanguageChanged,
-                            onOpenSubscription = { showSubscriptionDialog = true },
-                            onLoggedOut = onLoggedOut,
-                            onOnboardingCleared = onOnboardingCleared,
-                            highlightGeminiSetup = highlightGeminiGuide,
-                            onGeminiKeySaved = { highlightGeminiGuide = false }
-                        )
-                        3    -> ProfileScreen(
-                            prefs = prefs,
-                            highlightGeminiSetup = highlightGeminiGuide,
-                            onOpenSubscription = { showSubscriptionDialog = true },
-                            onLoggedOut = onLoggedOut,
-                            onGeminiKeySaved = { highlightGeminiGuide = false }
-                        )
-                        else -> HomeScreen(
-                            isRunning = isRunning,
-                            onStartStop = handleHomeStartStop,
-                            onToggleDarkMode = onToggleDarkMode,
-                            onNavigateTab = navigateToTab,
-                            onRequireApiKey = handleRequireApiKey,
-                            onOpenSubscription = { showSubscriptionDialog = true }
-                        )
-                    }
+            // Smooth horizontal swipe & tab-click slide transition behind the curved liquid BottomNav
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize(),
+                beyondViewportPageCount = 1,
+                userScrollEnabled = !anyModalVisible
+            ) { tab ->
+                when (tab) {
+                    0    -> HomeScreen(
+                        isRunning = isRunning,
+                        onStartStop = handleHomeStartStop,
+                        onToggleDarkMode = onToggleDarkMode,
+                        onNavigateTab = navigateToTab,
+                        onRequireApiKey = handleRequireApiKey,
+                        onOpenSubscription = { showSubscriptionDialog = true }
+                    )
+                    1    -> HistoryScreen(
+                        messages = messages,
+                        onClearHistory = onClearHistory,
+                        onSendMessage = onSendMessage,
+                        isProcessing = isProcessing
+                    )
+                    2    -> SettingsScreen(
+                        prefs = prefs,
+                        onLanguageChanged = onLanguageChanged,
+                        onOpenSubscription = { showSubscriptionDialog = true },
+                        onLoggedOut = onLoggedOut,
+                        onOnboardingCleared = onOnboardingCleared,
+                        highlightGeminiSetup = highlightGeminiGuide,
+                        onGeminiKeySaved = { highlightGeminiGuide = false }
+                    )
+                    3    -> ProfileScreen(
+                        prefs = prefs,
+                        highlightGeminiSetup = highlightGeminiGuide,
+                        onOpenSubscription = { showSubscriptionDialog = true },
+                        onLoggedOut = onLoggedOut,
+                        onGeminiKeySaved = { highlightGeminiGuide = false }
+                    )
+                    else -> HomeScreen(
+                        isRunning = isRunning,
+                        onStartStop = handleHomeStartStop,
+                        onToggleDarkMode = onToggleDarkMode,
+                        onNavigateTab = navigateToTab,
+                        onRequireApiKey = handleRequireApiKey,
+                        onOpenSubscription = { showSubscriptionDialog = true }
+                    )
                 }
             }
 
             val livePagePos = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 3f)
-            BottomNav(
-                selectedTab = selectedTab,
-                livePagePosition = livePagePos,
-                isRunning = isRunning,
-                onTabSelected = {
-                    if (it != 2) highlightGeminiGuide = false
-                    navigateToTab(it)
-                },
-                onCenterOrbClick = handleHomeStartStop
-            )
+            Box(modifier = Modifier.align(Alignment.BottomCenter)) {
+                BottomNav(
+                    selectedTab = selectedTab,
+                    livePagePosition = livePagePos,
+                    isRunning = isRunning,
+                    onTabSelected = {
+                        if (it != 2) highlightGeminiGuide = false
+                        navigateToTab(it)
+                    },
+                    onCenterOrbClick = handleHomeStartStop
+                )
+            }
         }
         }
 
