@@ -1050,7 +1050,7 @@ fun MainShell(
     }
 
     val handleHomeStartStop: () -> Unit = {
-        if (!isRunning && activePlan == PlanTier.MAX && isSubscribed) {
+        if (!isRunning && activePlan == PlanTier.MAX && isSubscribed && !prefs.hideNovaMaxActivatedPopup) {
             onStartStop()
             showNovaMaxPickerDialog = true
         } else {
@@ -1179,7 +1179,12 @@ fun MainShell(
 
         if (showNovaMaxPickerDialog) {
             NovaMaxActivatedModal(
-                onDismiss = { showNovaMaxPickerDialog = false }
+                onDismiss = { dontAskAgain ->
+                    if (dontAskAgain) {
+                        prefs.hideNovaMaxActivatedPopup = true
+                    }
+                    showNovaMaxPickerDialog = false
+                }
             )
         }
 
@@ -1338,16 +1343,14 @@ fun MainShell(
 
 @Composable
 private fun NovaMaxActivatedModal(
-    onDismiss: () -> Unit
+    onDismiss: (Boolean) -> Unit
 ) {
     val colors = LocalAppColors.current
     val goldAccent = if (colors.isDark) Color(0xFFF3C64F) else colors.glowColor
     val champagneAccent = Color(0xFFFDE68A)
-    LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(4000)
-        onDismiss()
-    }
-    DynamicGlassModal(accent = goldAccent, onDismiss = onDismiss) {
+    var dontAskAgain by remember { mutableStateOf(false) }
+
+    DynamicGlassModal(accent = goldAccent, onDismiss = { onDismiss(dontAskAgain) }) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 text = "MAX × NOVA ACTIVATED",
@@ -1449,12 +1452,38 @@ private fun NovaMaxActivatedModal(
                 )
             }
         }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .clickable { dontAskAgain = !dontAskAgain }
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Checkbox(
+                checked = dontAskAgain,
+                onCheckedChange = { dontAskAgain = it },
+                colors = CheckboxDefaults.colors(
+                    checkedColor = goldAccent,
+                    uncheckedColor = colors.textMuted,
+                    checkmarkColor = Color(0xFF0A0B10)
+                ),
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = "Do not ask again",
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = colors.textMuted
+            )
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(42.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .clickable { onDismiss() }
+                .clickable { onDismiss(dontAskAgain) }
                 .background(
                     Brush.horizontalGradient(listOf(goldAccent.copy(alpha = 0.24f), champagneAccent.copy(alpha = 0.16f))),
                     RoundedCornerShape(14.dp)

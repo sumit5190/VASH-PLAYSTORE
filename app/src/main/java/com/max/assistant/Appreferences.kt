@@ -724,6 +724,10 @@ class AppPreferences(context: Context) {
         get() = prefs.getLong("sub_last_shown_expired_at", 0L)
         set(value) = prefs.edit().putLong("sub_last_shown_expired_at", value).apply()
 
+    var hideNovaMaxActivatedPopup: Boolean
+        get() = prefs.getBoolean("hide_nova_max_activated_popup", false)
+        set(value) = prefs.edit().putBoolean("hide_nova_max_activated_popup", value).apply()
+
     fun hasActiveSubscription(): Boolean {
         if (!isSubscribed) return false
         val expiry = subscriptionExpiryMs
