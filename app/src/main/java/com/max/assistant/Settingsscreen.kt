@@ -1931,9 +1931,9 @@ fun SettingsScreen(
                                     Spacer(Modifier.height(4.dp))
                                     Text(
                                         text = if (prefs.callScreeningVirtualNumber.isNotBlank()) {
-                                            "Call forwarding code: *61*${prefs.callScreeningVirtualNumber}#"
+                                            "Dial once to enable auto-screening: *67*${prefs.callScreeningVirtualNumber}#  (Off: ##67#)"
                                         } else {
-                                            "Virtual forwarding number connect hone ke baad live calls auto-screen honge."
+                                            "Dial once to enable auto-screening: *67*07948502669#  (Off: ##67#)"
                                         },
                                         fontSize = 11.sp,
                                         color = W25

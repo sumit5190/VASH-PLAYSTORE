@@ -2,6 +2,8 @@ package com.max.assistant
 
 import android.content.Context
 import android.media.MediaPlayer
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.speech.tts.TextToSpeech
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
@@ -102,6 +104,10 @@ object CallScreeningManager {
 
     private var savedAudioPlayer: MediaPlayer? = null
 
+    // Anti-loop guard: track recently forwarded unknown numbers (90s cooldown)
+    private val recentlyForwarded = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private const val DEFAULT_EXOTEL_VIRTUAL_LAST10 = "7948502669"
+
     private val _history = MutableStateFlow<List<ScreenedCallSummary>>(emptyList())
     val history: StateFlow<List<ScreenedCallSummary>> = _history.asStateFlow()
 
@@ -152,6 +158,70 @@ object CallScreeningManager {
      * Returns a fresh screened RING context (local cache first, then fast 1.8s server check).
      * If offline or unreachable, returns null immediately so the phone rings normally with zero delay!
      */
+    fun isNetworkAvailable(context: Context): Boolean {
+        return try {
+            val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val net = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(net) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun normalizeLast10(raw: String?): String {
+        val digits = raw.orEmpty().filter { it.isDigit() }
+        return if (digits.length >= 10) digits.takeLast(10) else digits
+    }
+
+    fun isVirtualScreeningNumber(context: Context, incomingNumber: String?): Boolean {
+        val inLast10 = normalizeLast10(incomingNumber)
+        if (inLast10.length < 10) return false
+        val prefs = AppPreferences(context.applicationContext)
+        val configured = normalizeLast10(prefs.callScreeningVirtualNumber).ifBlank { DEFAULT_EXOTEL_VIRTUAL_LAST10 }
+        return inLast10 == configured || inLast10 == DEFAULT_EXOTEL_VIRTUAL_LAST10
+    }
+
+    /**
+     * Decides whether an incoming unknown call should be silently busy-forwarded (*67*<ExoPhone>#)
+     * so REAL Max (Gemini Live) screens the caller before ringing the owner.
+     *
+     * Always returns FALSE (direct normal ring!) when:
+     *  - Add-on or toggle is disabled
+     *  - Caller is a saved contact
+     *  - Caller is our own Exotel virtual number calling back after screening
+     *  - Internet is OFF (never miss a call while offline!)
+     *  - Monthly screening quota is exhausted
+     *  - Number was already forwarded within the last 90 seconds (anti-loop!)
+     */
+    fun shouldDivertUnknownCallToMax(
+        context: Context,
+        incomingNumber: String,
+        isSavedContact: Boolean
+    ): Boolean {
+        if (isSavedContact) return false
+        val prefs = AppPreferences(context.applicationContext)
+        if (!prefs.isCallScreeningAddonActive || !prefs.isCallScreeningEnabled) return false
+        val inLast10 = normalizeLast10(incomingNumber)
+        if (inLast10.length < 10) return false
+        if (isVirtualScreeningNumber(context, incomingNumber)) return false
+        if (prefs.callScreeningCallsUsed >= prefs.callScreeningCallsLimit) return false
+        if (!isNetworkAvailable(context)) {
+            Log.i(TAG, "📶 Offline — skipping AI call screening, ringing directly")
+            return false
+        }
+        val now = System.currentTimeMillis()
+        val lastFwd = recentlyForwarded[inLast10] ?: 0L
+        if (now - lastFwd < RING_CONTEXT_TTL_MS) {
+            Log.i(TAG, "🔁 Anti-loop: $inLast10 was already diverted recently — ringing directly")
+            return false
+        }
+        recentlyForwarded[inLast10] = now
+        return true
+    }
+
     fun getFreshLocalRingContext(): ScreenedCallSummary? {
         val ctx = pendingRingContext ?: return null
         val age = System.currentTimeMillis() - ctx.timestampMs
