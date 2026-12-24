@@ -16,8 +16,8 @@ import kotlin.math.roundToInt
  */
 object DraggableBar {
 
-    private const val WIDTH_DP = 248
-    private const val HEIGHT_DP = 72
+    private const val WIDTH_DP = 196
+    private const val HEIGHT_DP = 92
     private const val PREFS_NAME = "liquid_bar_prefs"
     private const val KEY_POS_X = "bar_pos_x"
     private const val KEY_POS_Y = "bar_pos_y"
