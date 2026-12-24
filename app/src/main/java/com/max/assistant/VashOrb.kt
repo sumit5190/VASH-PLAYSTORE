@@ -28,61 +28,22 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import kotlin.math.sin
 
-/** Ring + live orb. energy: 0 = idle (dim, slow), 1 = full active (bright glow + lively motion). */
+/** Ring + live orb. energy: 0 = idle (slightly softer glow, calm motion), 1 = full active. */
 @Composable
 fun VashReactorHero(energy: Float, onClick: () -> Unit) {
-    val power by animateFloatAsState(energy.coerceIn(0f, 1f), tween(700), label = "ring_power")
-    var pulsePhase by remember { mutableFloatStateOf(0f) }
-    val latestPower by rememberUpdatedState(power)
-
-    LaunchedEffect(Unit) {
-        var last = withFrameNanos { it }
-        while (true) {
-            withFrameNanos { now ->
-                pulsePhase += (now - last) / 1e9f * (0.9f + 2.2f * latestPower)
-                last = now
-            }
-        }
-    }
-
-    val breath = 0.90f + 0.10f * sin(pulsePhase * 1.4f)
+    val power by animateFloatAsState(energy.coerceIn(0f, 1f), tween(650), label = "ring_power")
 
     Box(
         modifier = Modifier
             .size(320.dp)
-            .drawBehind {
-                if (power > 0.02f) {
-                    val r = size.minDimension * 0.495f
-                    val glowA = power * breath
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            0.0f to Color.Transparent,
-                            0.38f to Color(0xFFFFE599).copy(alpha = 0.16f * glowA),
-                            0.62f to Color(0xFFF3C64F).copy(alpha = 0.22f * glowA),
-                            0.84f to Color(0xFFD4AF37).copy(alpha = 0.09f * glowA),
-                            1.0f to Color.Transparent,
-                            center = center,
-                            radius = r
-                        ),
-                        radius = r,
-                        center = center
-                    )
-                }
-            }
             .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Image(
             painterResource(R.drawable.vash_ring_glow),
             "Vash AI Reactor",
-            Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    val s = 1f + 0.018f * power * sin(pulsePhase * 1.4f)
-                    scaleX = s
-                    scaleY = s
-                },
-            alpha = 0.36f + 0.64f * power
+            Modifier.fillMaxSize(),
+            alpha = 0.85f + 0.15f * power
         )
         VashLiveOrb(energy, Modifier.size(139.dp))
     }
@@ -95,12 +56,11 @@ fun VashLiveOrb(energy: Float, modifier: Modifier = Modifier) {
     var time by remember { mutableFloatStateOf(0f) }
 
     // Phase is accumulated, so speed changes never make the orb jump.
-    // Idle (e=0): calm slow drift (0.22x). Active (e=1): fast lively motion (2.5x).
     LaunchedEffect(Unit) {
         var last = withFrameNanos { it }
         while (true) {
             withFrameNanos { now ->
-                time += (now - last) / 1e9f * (0.22f + 2.28f * latestEnergy)
+                time += (now - last) / 1e9f * (0.55f + 1.95f * latestEnergy)
                 last = now
             }
         }
@@ -109,20 +69,14 @@ fun VashLiveOrb(energy: Float, modifier: Modifier = Modifier) {
     val res = LocalContext.current.resources
     val bitmap = remember { BitmapFactory.decodeResource(res, R.drawable.vash_orb_live) }
 
-    val motionModifier = modifier.graphicsLayer {
-        val breathScale = 1f + (0.008f + 0.032f * e) * sin(time * 1.6f)
-        scaleX = breathScale
-        scaleY = breathScale
-        alpha = 0.62f + 0.38f * e
-    }
-
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        ShaderOrb(bitmap, motionModifier, { time }, { e })
+        ShaderOrb(bitmap, modifier, { time }, { e })
     } else {
-        // Android 12 and older: orb stays still and breathes gently with energy
+        // Android 12 and older: steady orb with gentle glow change (no zoom in/out)
         Image(
             bitmap.asImageBitmap(), null,
-            motionModifier
+            modifier,
+            alpha = 0.84f + 0.16f * e
         )
     }
 }
@@ -195,10 +149,10 @@ half4 main(float2 xy) {
         * smoothstep(0.08, 0.24, vDist(b * 0.93));   // never copy the V elsewhere
     float3 c = float3(A.rgb) + float3(B.rgb) * m * (1.0 - float3(A.rgb));
 
-    // light running around the rim + energy-driven glow intensity (dim on stop, radiant on active)
+    // light running around the rim + gentle glow difference between idle and active
     float band = exp(-pow(abs(d - 0.95) / 0.09, 2.0));
-    c *= 1.0 + band * (0.06 + 0.38 * e) * sin(atan(p.y, p.x) - t * 2.2);
-    float brightness = 0.58 + 0.62 * e;
+    c *= 1.0 + band * (0.14 + 0.28 * e) * sin(atan(p.y, p.x) - t * 2.2);
+    float brightness = 0.84 + 0.28 * e;
     c *= brightness;
     return half4(half3(min(c, float3(A.a))), A.a);
 }
