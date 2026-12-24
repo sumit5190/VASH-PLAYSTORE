@@ -129,61 +129,15 @@ fun VLogo(
 
     Box(
         modifier = modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(Color(0xFF07080C), CircleShape)
-            .border(
-                width = 1.4.dp,
-                brush = Brush.linearGradient(
-                    listOf(
-                        Color.White.copy(alpha = 0.80f),
-                        champagneLight.copy(alpha = 0.72f),
-                        goldColor.copy(alpha = glowAlpha),
-                        deepGold.copy(alpha = 0.30f),
-                        Color(0xFFCBD5E1).copy(alpha = 0.50f)
-                    )
-                ),
-                shape = CircleShape
-            ),
+            .size(size),
         contentAlignment = Alignment.Center
     ) {
         Image(
             painter = painterResource(id = R.drawable.orb_logo),
             contentDescription = "Vash AI Logo",
             contentScale = ContentScale.Fit,
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(CircleShape)
+            modifier = Modifier.fillMaxSize()
         )
-
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = this.size.width
-            val h = this.size.height
-            drawCircle(
-                brush = Brush.radialGradient(
-                    0.58f to Color.Transparent,
-                    0.88f to Color(0x55050609),
-                    1.0f to Color(0x99050609),
-                    center = Offset(w / 2f, h / 2f),
-                    radius = w * 0.5f
-                ),
-                radius = w * 0.5f,
-                center = Offset(w / 2f, h / 2f)
-            )
-            drawArc(
-                brush = Brush.linearGradient(
-                    listOf(Color.White.copy(alpha = 0.52f), Color.Transparent),
-                    start = Offset(w * 0.15f, h * 0.08f),
-                    end = Offset(w * 0.65f, h * 0.45f)
-                ),
-                startAngle = 205f,
-                sweepAngle = 92f,
-                useCenter = false,
-                topLeft = Offset(w * 0.07f, h * 0.07f),
-                size = Size(w * 0.86f, h * 0.86f),
-                style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
-            )
-        }
     }
 }
 
