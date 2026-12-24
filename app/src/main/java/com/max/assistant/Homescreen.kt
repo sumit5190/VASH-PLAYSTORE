@@ -422,7 +422,9 @@ fun HomeContent(
                     contentDescription = "Vash AI Arc Reactor",
                     contentScale = ContentScale.Fit,
                     alpha = 0.58f + 0.42f * reactorPower,
-                    modifier = Modifier.size(236.dp)
+                    modifier = Modifier
+                        .size(236.dp)
+                        .clip(CircleShape)
                 )
             }
 
