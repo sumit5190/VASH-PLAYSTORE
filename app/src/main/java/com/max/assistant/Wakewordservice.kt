@@ -873,19 +873,38 @@ class WakeWordService : Service(),
         duckRingVolume()
         boostAnnouncementVolume()
 
-        // 2. Prepare announcement text
+        // 2. Prepare announcement text (enriched with AI Call Screening name + reason if available!)
         val callName = prefs.callName
-        val displayName = if (name.isBlank() || name == "Unknown Caller") {
-            "anjaan number"
-        } else {
-            name
+        val screenedRing = CallScreeningManager.getFreshLocalRingContext()
+            ?: runCatching {
+                runBlocking {
+                    withTimeoutOrNull(1800L) {
+                        CallScreeningManager.fetchLatestRingContext(applicationContext)
+                    }
+                }
+            }.getOrNull()
+        if (screenedRing != null) {
+            CallScreeningManager.consumeRingContext()
         }
 
+        val displayName = when {
+            screenedRing != null && screenedRing.callerName.isNotBlank() && screenedRing.callerName != "Unknown" ->
+                screenedRing.callerName
+            name.isBlank() || name == "Unknown Caller" -> "anjaan number"
+            else -> name
+        }
+        val screenedReason = screenedRing?.reason?.takeIf { it.isNotBlank() }
+
         val userLang = prefs.language.ifBlank { "Hinglish" }
-        val hinglishAnnouncement = if (callControl) {
-            "$callName, $displayName ka call aa raha hai — uthana hai ya cut karein?"
-        } else {
-            "$callName, $displayName ka call aa raha hai"
+        val hinglishAnnouncement = when {
+            screenedReason != null && callControl ->
+                "$callName, $displayName call kar raha hai — $screenedReason. Kya call uthaoon ya reject karoon?"
+            screenedReason != null ->
+                "$callName, $displayName call kar raha hai — $screenedReason."
+            callControl ->
+                "$callName, $displayName ka call aa raha hai — uthana hai ya cut karein?"
+            else ->
+                "$callName, $displayName ka call aa raha hai"
         }
 
         val translatedAnnouncement = when (userLang.lowercase().trim()) {

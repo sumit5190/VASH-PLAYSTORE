@@ -549,6 +549,34 @@ class AppPreferences(context: Context) {
         get() = prefs.getInt("voice_auth_sample_count", 0)
         set(value) = prefs.edit().putInt("voice_auth_sample_count", value).apply()
 
+    // ══════════════════════════════════════════════════════
+    // AI CALL SCREENING ADD-ON (30 unknown calls/mo, 45s cap)
+    // ══════════════════════════════════════════════════════
+
+    var isCallScreeningAddonActive: Boolean
+        get() = prefs.getBoolean("call_screening_addon_active", false)
+        set(value) = prefs.edit().putBoolean("call_screening_addon_active", value).apply()
+
+    var isCallScreeningEnabled: Boolean
+        get() = prefs.getBoolean("call_screening_enabled", false)
+        set(value) = prefs.edit().putBoolean("call_screening_enabled", value).apply()
+
+    var callScreeningCallsLimit: Int
+        get() = prefs.getInt("call_screening_calls_limit", 30)
+        set(value) = prefs.edit().putInt("call_screening_calls_limit", value).apply()
+
+    var callScreeningCallsUsed: Int
+        get() = prefs.getInt("call_screening_calls_used", 0)
+        set(value) = prefs.edit().putInt("call_screening_calls_used", value).apply()
+
+    var callScreeningVirtualNumber: String
+        get() = prefs.getString("call_screening_virtual_number", "") ?: ""
+        set(value) = prefs.edit().putString("call_screening_virtual_number", value).apply()
+
+    var callScreeningHistoryJson: String
+        get() = prefs.getString("call_screening_history_json", "[]") ?: "[]"
+        set(value) = prefs.edit().putString("call_screening_history_json", value).apply()
+
     fun getCustomWakeWords(): List<String> {
         val json = prefs.getString("custom_wake_words", "[\"max\"]") ?: "[\"max\"]"
         val list = mutableListOf<String>()

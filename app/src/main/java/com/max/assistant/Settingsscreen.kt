@@ -971,6 +971,18 @@ fun SettingsScreen(
     var showVoiceAuthEnrollDialog by remember { mutableStateOf(false) }
     var showVoiceAuthTestDialog by remember { mutableStateOf(false) }
 
+    // AI Call Screening Add-on states
+    var isCallScreeningAddonActive by remember { mutableStateOf(prefs.isCallScreeningAddonActive) }
+    var isCallScreeningEnabled by remember { mutableStateOf(prefs.isCallScreeningEnabled) }
+    var showCallScreeningTestDialog by remember { mutableStateOf(false) }
+    var showCallScreeningAddonPrompt by remember { mutableStateOf(false) }
+    var screenedCalls by remember { mutableStateOf(CallScreeningManager.getHistory(context)) }
+    var callScreeningOwnerPhone by remember { mutableStateOf("") }
+    var callScreeningLinkStatus by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        CallScreeningManager.syncServerConfig(context)
+    }
+
     // Emergency Contact picker launcher
     val emergencyContactPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -1099,6 +1111,33 @@ fun SettingsScreen(
             VoiceAuthSetupDialog(
                 mode = VoiceAuthDialogMode.VERIFY_TEST,
                 onDismiss = { showVoiceAuthTestDialog = false }
+            )
+        }
+
+        if (showCallScreeningTestDialog) {
+            CallScreeningTestDialog(
+                onDismiss = { showCallScreeningTestDialog = false },
+                onResultSaved = {
+                    screenedCalls = CallScreeningManager.getHistory(context)
+                }
+            )
+        }
+
+        if (showCallScreeningAddonPrompt) {
+            CallScreeningAddonDialog(
+                plan = activePlan,
+                onAddAndContinue = {
+                    prefs.isCallScreeningAddonActive = true
+                    prefs.isCallScreeningEnabled = true
+                    prefs.callScreeningCallsLimit = CallScreeningManager.ADDON_MONTHLY_CALLS
+                    isCallScreeningAddonActive = true
+                    isCallScreeningEnabled = true
+                    showCallScreeningAddonPrompt = false
+                },
+                onContinueWithout = {
+                    showCallScreeningAddonPrompt = false
+                },
+                onDismiss = { showCallScreeningAddonPrompt = false }
             )
         }
 
@@ -1807,6 +1846,234 @@ fun SettingsScreen(
                                                 }
                                                 .padding(vertical = 4.dp)
                                         )
+                                    }
+                                }
+                            }
+
+                            // AI Call Screening Add-on Card (30 Unknown Calls/mo • 45s cap)
+                            SettingsCard(accentColor = HeroCyan) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                        Text(
+                                            text = "AI Call Screening (Add-on)",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = W100
+                                        )
+                                        Spacer(Modifier.height(3.dp))
+                                        Text(
+                                            text = "Unknown callers se Max naam & kaam poochegi (max 45s). Spam silently reject, real caller ring!",
+                                            fontSize = 12.sp,
+                                            color = W25,
+                                            lineHeight = 16.sp
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .background(
+                                                if (isCallScreeningAddonActive) SavedGreen.copy(alpha = 0.14f) else HeroYellow.copy(alpha = 0.12f),
+                                                RoundedCornerShape(99.dp)
+                                            )
+                                            .border(
+                                                0.7.dp,
+                                                if (isCallScreeningAddonActive) SavedGreen.copy(alpha = 0.45f) else HeroYellow.copy(alpha = 0.35f),
+                                                RoundedCornerShape(99.dp)
+                                            )
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isCallScreeningAddonActive) {
+                                                "${CallScreeningManager.remainingCalls(context)}/${prefs.callScreeningCallsLimit} LEFT"
+                                            } else {
+                                                "+₹${CallScreeningManager.ADDON_PRICE_INR}/MO"
+                                            },
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isCallScreeningAddonActive) SavedGreen else HeroYellow
+                                        )
+                                    }
+                                }
+
+                                if (isCallScreeningAddonActive) {
+                                    Spacer(Modifier.height(10.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Screen Unknown Calls",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = W100
+                                        )
+                                        NeumorphicSwitch(
+                                            checked = isCallScreeningEnabled,
+                                            onCheckedChange = { checked ->
+                                                isCallScreeningEnabled = checked
+                                                prefs.isCallScreeningEnabled = checked
+                                            }
+                                        )
+                                    }
+                                    val usedCalls = prefs.callScreeningCallsUsed
+                                    val limitCalls = prefs.callScreeningCallsLimit.coerceAtLeast(1)
+                                    Spacer(Modifier.height(8.dp))
+                                    LinearProgressIndicator(
+                                        progress = { (usedCalls.toFloat() / limitCalls.toFloat()).coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(99.dp)),
+                                        color = HeroCyan,
+                                        trackColor = Color.White.copy(alpha = 0.1f)
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = if (prefs.callScreeningVirtualNumber.isNotBlank()) {
+                                            "Call forwarding code: *61*${prefs.callScreeningVirtualNumber}#"
+                                        } else {
+                                            "Virtual forwarding number connect hone ke baad live calls auto-screen honge."
+                                        },
+                                        fontSize = 11.sp,
+                                        color = W25
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        OutlinedTextField(
+                                            value = callScreeningOwnerPhone,
+                                            onValueChange = { callScreeningOwnerPhone = it.filter { ch -> ch.isDigit() || ch == '+' }.take(13) },
+                                            placeholder = { Text("Your 10-digit mobile no.", fontSize = 11.5.sp, color = W25) },
+                                            singleLine = true,
+                                            modifier = Modifier.weight(1f),
+                                            colors = OutlinedTextFieldDefaults.colors(
+                                                focusedBorderColor = HeroCyan,
+                                                unfocusedBorderColor = Color(0x33FFFFFF),
+                                                focusedTextColor = W100,
+                                                unfocusedTextColor = W100
+                                            )
+                                        )
+                                        Button(
+                                            onClick = {
+                                                scope.launch {
+                                                    callScreeningLinkStatus = "Linking…"
+                                                    val ok = CallScreeningManager.registerOwnerPhone(
+                                                        context = context,
+                                                        phone = callScreeningOwnerPhone,
+                                                        enabled = isCallScreeningEnabled
+                                                    )
+                                                    callScreeningLinkStatus = if (ok) "Linked ✓" else "Failed — check number"
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = SavedGreen, contentColor = Color(0xFF0A0E17))
+                                        ) {
+                                            Text("Link", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    if (callScreeningLinkStatus.isNotBlank()) {
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = callScreeningLinkStatus,
+                                            fontSize = 11.sp,
+                                            color = if (callScreeningLinkStatus.contains("✓")) SavedGreen else HeroYellow
+                                        )
+                                    }
+                                }
+
+                                Spacer(Modifier.height(12.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = { showCallScreeningTestDialog = true },
+                                        modifier = Modifier.weight(1f).height(42.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = HeroCyan, contentColor = Color(0xFF0A0E17))
+                                    ) {
+                                        Text("Test Simulator", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    if (!isCallScreeningAddonActive) {
+                                        OutlinedButton(
+                                            onClick = { showCallScreeningAddonPrompt = true },
+                                            modifier = Modifier.weight(1f).height(42.dp),
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = androidx.compose.foundation.BorderStroke(1.dp, HeroYellow.copy(alpha = 0.5f))
+                                        ) {
+                                            Text("Enable Add-on", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = HeroYellow)
+                                        }
+                                    }
+                                }
+
+                                if (screenedCalls.isNotEmpty()) {
+                                    Spacer(Modifier.height(12.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "RECENT SCREENED CALLS (${screenedCalls.size})",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 1.sp,
+                                            color = W25
+                                        )
+                                        Text(
+                                            text = "Clear",
+                                            fontSize = 11.sp,
+                                            color = Color(0xFFF87171),
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.clickable {
+                                                CallScreeningManager.clearHistory(context)
+                                                screenedCalls = emptyList()
+                                            }
+                                        )
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        screenedCalls.take(5).forEach { call ->
+                                            val badgeColor = if (call.isRing) SavedGreen else Color(0xFFF87171)
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .background(W04, RoundedCornerShape(10.dp))
+                                                    .border(0.6.dp, badgeColor.copy(alpha = 0.30f), RoundedCornerShape(10.dp))
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = "${call.callerName} • ${call.callerNumber}",
+                                                        fontSize = 11.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = W100,
+                                                        maxLines = 1
+                                                    )
+                                                    Text(
+                                                        text = if (call.isRing) "RING" else "REJECT",
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = badgeColor
+                                                    )
+                                                }
+                                                Text(
+                                                    text = call.summary,
+                                                    fontSize = 11.sp,
+                                                    color = W25,
+                                                    lineHeight = 15.sp
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }

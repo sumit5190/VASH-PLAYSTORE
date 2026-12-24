@@ -66,6 +66,7 @@ fun ChoosePlanScreen(
     val popupAlert by SubscriptionManager.popupAlert.collectAsState()
     val browserCheckoutState by SubscriptionManager.browserCheckoutState.collectAsState()
     var activatingFree by remember { mutableStateOf(false) }
+    var pendingAddonPlan by remember { mutableStateOf<PlanTier?>(null) }
 
     var entered by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
@@ -221,7 +222,8 @@ fun ChoosePlanScreen(
                                         onPlanSelectedAndReady()
                                     }
                                 } else {
-                                    activity?.let { SubscriptionManager.startPaidPlanPurchase(it, plan) }
+                                    // Show optional AI Call Screening add-on upsell popup before checkout
+                                    pendingAddonPlan = plan
                                 }
                             }
                         )
@@ -254,6 +256,27 @@ fun ChoosePlanScreen(
                 }
             }
         }
+    }
+
+    pendingAddonPlan?.let { selectedPlan ->
+        CallScreeningAddonDialog(
+            plan = selectedPlan,
+            onAddAndContinue = {
+                val prefs = AppPreferences(context)
+                prefs.isCallScreeningAddonActive = true
+                prefs.isCallScreeningEnabled = true
+                prefs.callScreeningCallsLimit = CallScreeningManager.ADDON_MONTHLY_CALLS
+                pendingAddonPlan = null
+                activity?.let { SubscriptionManager.startPaidPlanPurchase(it, selectedPlan) }
+            },
+            onContinueWithout = {
+                val prefs = AppPreferences(context)
+                prefs.isCallScreeningAddonActive = false
+                pendingAddonPlan = null
+                activity?.let { SubscriptionManager.startPaidPlanPurchase(it, selectedPlan) }
+            },
+            onDismiss = { pendingAddonPlan = null }
+        )
     }
 
     unlockedCelebration?.let { celebration ->
