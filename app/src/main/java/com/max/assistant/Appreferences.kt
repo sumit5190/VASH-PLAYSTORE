@@ -553,8 +553,9 @@ class AppPreferences(context: Context) {
     // AI CALL SCREENING ADD-ON (30 unknown calls/mo, 45s cap)
     // ══════════════════════════════════════════════════════
 
+    // Temporarily unlocked (default true) for live testing without ₹199 payment
     var isCallScreeningAddonActive: Boolean
-        get() = prefs.getBoolean("call_screening_addon_active", false)
+        get() = prefs.getBoolean("call_screening_addon_active", true)
         set(value) = prefs.edit().putBoolean("call_screening_addon_active", value).apply()
 
     var isCallScreeningEnabled: Boolean
