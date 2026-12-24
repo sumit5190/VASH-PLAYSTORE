@@ -263,12 +263,7 @@ fun LiquidGlassBackground(
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 alignment = androidx.compose.ui.Alignment.TopCenter,
-                alpha = if (colors.isDark) {
-                    // Dim steel Arc Reactor when OFF; full bright illumination when Tap to Talk is ON
-                    clampedHome * (0.45f + 0.55f * reactorPower)
-                } else {
-                    clampedHome
-                },
+                alpha = clampedHome,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
