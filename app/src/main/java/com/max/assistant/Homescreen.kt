@@ -1263,28 +1263,45 @@ fun VoiceInteractionButton(
 ) {
     val colors = LocalAppColors.current
     val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
+    val fingerDown by interactionSource.collectIsPressedAsState()
 
-    // 3D Push Button Press Animation: Scale + Elevation + Push-in Y + Inset shading
+    // Latched mechanical toggle feel:
+    // - OFF (!isListening): visibly RAISED / popped UP
+    // - ON (isListening): stays visibly PRESSED DOWN / recessed inward
+    // - Finger down: extra instant push-in bounce
+    val isDepressed = isListening || fingerDown
+
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.93f else 1f,
-        animationSpec = spring(dampingRatio = 0.62f, stiffness = 520f),
-        label = "push_btn_scale"
+        targetValue = when {
+            fingerDown -> 0.91f
+            isListening -> 0.945f
+            else -> 1.0f
+        },
+        animationSpec = spring(dampingRatio = 0.56f, stiffness = 420f),
+        label = "toggle_btn_scale"
     )
     val elevation by animateDpAsState(
-        targetValue = if (pressed) 1.dp else 9.dp,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = 520f),
-        label = "push_btn_elevation"
+        targetValue = when {
+            fingerDown -> 0.dp
+            isListening -> 0.dp
+            else -> 12.dp
+        },
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = 420f),
+        label = "toggle_btn_elevation"
     )
     val pushOffsetY by animateDpAsState(
-        targetValue = if (pressed) 2.5.dp else 0.dp,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = 520f),
-        label = "push_btn_offset"
+        targetValue = when {
+            fingerDown -> 3.5.dp
+            isListening -> 2.5.dp
+            else -> 0.dp
+        },
+        animationSpec = spring(dampingRatio = 0.60f, stiffness = 420f),
+        label = "toggle_btn_y"
     )
-    val pressProgress by animateFloatAsState(
-        targetValue = if (pressed) 1f else 0f,
-        animationSpec = tween(durationMillis = 100),
-        label = "push_btn_progress"
+    val depressedProgress by animateFloatAsState(
+        targetValue = if (isDepressed) 1f else 0f,
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "toggle_btn_progress"
     )
 
     val infiniteTransition = rememberInfiniteTransition(label = "push_btn_eq")
@@ -1299,118 +1316,145 @@ fun VoiceInteractionButton(
     )
 
     val pillShape = RoundedCornerShape(NovaTokens.Radius.Pill)
+    val wellColor = if (colors.isDark) Color(0xFF06080D) else Color(0xFFC5CCD8)
+
     val surfaceTop = if (colors.isDark) {
-        if (pressed) Color(0xFF10141C) else Color(0xFF1F2533)
+        if (isDepressed) Color(0xFF0A0D13) else Color(0xFF283042)
     } else {
-        if (pressed) Color(0xFFDDE3EC) else Color(0xFFF6F8FB)
+        if (isDepressed) Color(0xFFD0D7E2) else Color(0xFFFFFFFF)
     }
     val surfaceBottom = if (colors.isDark) {
-        if (pressed) Color(0xFF1A202D) else Color(0xFF12161F)
+        if (isDepressed) Color(0xFF171C28) else Color(0xFF151A25)
     } else {
-        if (pressed) Color(0xFFF2F5F9) else Color(0xFFDCE2EC)
+        if (isDepressed) Color(0xFFEDF1F7) else Color(0xFFDCE3EE)
     }
+
     val goldBorderBrush = Brush.horizontalGradient(
-        if (isListening) {
-            listOf(Color(0xFFC89426), goldAccent, Color(0xFFFFF3B8), goldAccent, Color(0xFFC89426))
+        if (isDepressed) {
+            listOf(Color(0xFF9A711B), goldAccent.copy(alpha = 0.85f), Color(0xFFE5C15E), goldAccent.copy(alpha = 0.85f), Color(0xFF9A711B))
         } else {
-            listOf(Color(0xFFB58624), goldAccent, Color(0xFFFDE68A), goldAccent, Color(0xFFB58624))
+            listOf(Color(0xFFB88621), goldAccent, Color(0xFFFFF3B8), goldAccent, Color(0xFFB88621))
         }
     )
-    val textColor = if (isListening) goldAccent else if (colors.isDark) Color(0xFFF1F5F9) else Color(0xFF1E293B)
+    val textColor = if (isListening) goldAccent else if (colors.isDark) Color(0xFFF8FAFC) else Color(0xFF0F172A)
 
-    // Single-surface 3D Push Button (Scale + Elevation + Inset Press) with clean golden boundary — NO glow
+    // Single recessed socket area — button visibly pops UP when OFF and stays pressed IN when ON
     Box(
         modifier = Modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                translationY = pushOffsetY.toPx()
-                shadowElevation = elevation.toPx()
-                shape = pillShape
-                clip = false
-            }
             .clip(pillShape)
-            .background(
-                Brush.verticalGradient(listOf(surfaceTop, surfaceBottom)),
-                pillShape
-            )
-            .drawBehind {
-                val r = size.height / 2f
-                val corner = CornerRadius(r, r)
-
-                // Inset/depressed inner shadow when pressed; subtle raised bevel when idle
-                val topBevel = if (pressProgress > 0.5f) {
-                    Color.Black.copy(alpha = 0.45f)
-                } else {
-                    Color.White.copy(alpha = if (colors.isDark) 0.14f else 0.72f)
-                }
-                val bottomBevel = if (pressProgress > 0.5f) {
-                    Color.White.copy(alpha = if (colors.isDark) 0.08f else 0.45f)
-                } else {
-                    Color.Black.copy(alpha = if (colors.isDark) 0.42f else 0.18f)
-                }
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        0.0f to topBevel,
-                        0.30f to Color.Transparent,
-                        0.72f to Color.Transparent,
-                        1.0f to bottomBevel
-                    ),
-                    cornerRadius = corner
-                )
-            }
-            .border(
-                width = if (isListening) 1.6.dp else 1.3.dp,
-                brush = goldBorderBrush,
-                shape = pillShape
-            )
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            )
-            .padding(horizontal = 30.dp, vertical = 14.dp),
+            .background(wellColor, pillShape)
+            .padding(2.dp),
         contentAlignment = Alignment.Center
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            if (isListening) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(2.5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.height(16.dp)
-                ) {
-                    val phases = listOf(0.0, 0.35, 0.7, 0.25)
-                    phases.forEach { offset ->
-                        val hFraction = (0.35f + 0.65f * kotlin.math.abs(
-                            kotlin.math.sin((wavePhase + offset) * Math.PI * 2.0)
-                        ).toFloat())
-                        Box(
-                            modifier = Modifier
-                                .width(2.6.dp)
-                                .fillMaxHeight(hFraction)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(goldAccent)
-                        )
-                    }
+        Box(
+            modifier = Modifier
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    translationY = pushOffsetY.toPx()
+                    shadowElevation = elevation.toPx()
+                    shape = pillShape
+                    clip = false
                 }
-            } else {
-                Icon(
-                    imageVector = Icons.Outlined.Mic,
-                    contentDescription = "Tap to Talk",
-                    tint = goldAccent,
-                    modifier = Modifier.size(18.dp)
+                .clip(pillShape)
+                .background(
+                    Brush.verticalGradient(listOf(surfaceTop, surfaceBottom)),
+                    pillShape
+                )
+                .drawBehind {
+                    val r = size.height / 2f
+                    val corner = CornerRadius(r, r)
+
+                    // Strong visual contrast between RAISED (bright top highlight / dark bottom)
+                    // and DEPRESSED/INSET (deep dark top inner shadow / subtle light bottom lip)
+                    val topColor = if (depressedProgress > 0.5f) {
+                        Color.Black.copy(alpha = if (colors.isDark) 0.72f else 0.34f)
+                    } else {
+                        Color.White.copy(alpha = if (colors.isDark) 0.24f else 0.85f)
+                    }
+                    val bottomColor = if (depressedProgress > 0.5f) {
+                        Color.White.copy(alpha = if (colors.isDark) 0.14f else 0.60f)
+                    } else {
+                        Color.Black.copy(alpha = if (colors.isDark) 0.55f else 0.22f)
+                    }
+
+                    // Top inner shadow/highlight band
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            0.0f to topColor,
+                            0.38f to Color.Transparent,
+                            0.66f to Color.Transparent,
+                            1.0f to bottomColor
+                        ),
+                        cornerRadius = corner
+                    )
+
+                    // Crisp top inner bevel line when raised (pops forward) or dark recess line when pushed in
+                    drawRoundRect(
+                        color = if (depressedProgress > 0.5f) {
+                            Color.Black.copy(alpha = 0.55f)
+                        } else {
+                            Color.White.copy(alpha = if (colors.isDark) 0.20f else 0.80f)
+                        },
+                        topLeft = Offset(3.dp.toPx(), 1.5.dp.toPx()),
+                        size = Size(size.width - 6.dp.toPx(), size.height - 3.dp.toPx()),
+                        cornerRadius = corner,
+                        style = Stroke(width = 1.2.dp.toPx())
+                    )
+                }
+                .border(
+                    width = if (isDepressed) 1.3.dp else 1.6.dp,
+                    brush = goldBorderBrush,
+                    shape = pillShape
+                )
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = onClick
+                )
+                .padding(horizontal = 32.dp, vertical = 14.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (isListening) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.height(16.dp)
+                    ) {
+                        val phases = listOf(0.0, 0.35, 0.7, 0.25)
+                        phases.forEach { offset ->
+                            val hFraction = (0.35f + 0.65f * kotlin.math.abs(
+                                kotlin.math.sin((wavePhase + offset) * Math.PI * 2.0)
+                            ).toFloat())
+                            Box(
+                                modifier = Modifier
+                                    .width(2.6.dp)
+                                    .fillMaxHeight(hFraction)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(goldAccent)
+                            )
+                        }
+                    }
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.Mic,
+                        contentDescription = "Tap to Talk",
+                        tint = goldAccent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Text(
+                    text = if (isListening) "Listening..." else "Tap to Talk",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = textColor,
+                    letterSpacing = 0.35.sp
                 )
             }
-            Text(
-                text = if (isListening) "Listening..." else "Tap to Talk",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = textColor,
-                letterSpacing = 0.35.sp
-            )
         }
     }
 }
