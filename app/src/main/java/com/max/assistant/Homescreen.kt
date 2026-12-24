@@ -1292,15 +1292,6 @@ fun VoiceInteractionButton(
         ),
         label = "water_time"
     )
-    val glintPhase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * Math.PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2600, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "water_glint"
-    )
 
     val isDark = colors.isDark
     val textColor = if (isListening) Color(0xFFFFE599) else if (isDark) Color(0xFFF1F5F9) else Color(0xFF0F172A)
@@ -1435,40 +1426,6 @@ fun VoiceInteractionButton(
                     ),
                     style = Stroke(width = 1.6.dp.toPx())
                 )
-
-                // 6. Active-only traveling specular glint dot orbiting the water rim (like notch bar dot1)
-                if (energy > 0.05f) {
-                    val g1x = cx + kotlin.math.cos(glintPhase.toDouble()).toFloat() * (w * 0.48f)
-                    val g1y = cy + kotlin.math.sin(glintPhase.toDouble()).toFloat() * (h * 0.48f)
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.90f * energy),
-                                Color(0xFFFFF3B8).copy(alpha = 0.38f * energy),
-                                Color.Transparent
-                            ),
-                            center = Offset(g1x, g1y),
-                            radius = 12.dp.toPx()
-                        ),
-                        radius = 12.dp.toPx(),
-                        center = Offset(g1x, g1y)
-                    )
-                    val g2x = cx + kotlin.math.cos((glintPhase + Math.PI).toDouble()).toFloat() * (w * 0.48f)
-                    val g2y = cy + kotlin.math.sin((glintPhase + Math.PI).toDouble()).toFloat() * (h * 0.48f)
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                Color(0xFFFFF3B8).copy(alpha = 0.72f * energy),
-                                goldAccent.copy(alpha = 0.25f * energy),
-                                Color.Transparent
-                            ),
-                            center = Offset(g2x, g2y),
-                            radius = 9.dp.toPx()
-                        ),
-                        radius = 9.dp.toPx(),
-                        center = Offset(g2x, g2y)
-                    )
-                }
             }
             .clickable(
                 interactionSource = interactionSource,
