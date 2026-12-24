@@ -17,7 +17,7 @@ import kotlin.math.roundToInt
 object DraggableBar {
 
     private const val WIDTH_DP = 196
-    private const val HEIGHT_DP = 92
+    private const val HEIGHT_DP = 104
     private const val PREFS_NAME = "liquid_bar_prefs"
     private const val KEY_POS_X = "bar_pos_x"
     private const val KEY_POS_Y = "bar_pos_y"
@@ -26,7 +26,7 @@ object DraggableBar {
     fun layoutParams(
         context: Context,
         topCutoutPx: Int,
-        restoreSavedPosition: Boolean = true
+        restoreSavedPosition: Boolean = false
     ): WindowManager.LayoutParams {
         val metrics = context.resources.displayMetrics
         val width = (WIDTH_DP * metrics.density).roundToInt()
@@ -39,8 +39,9 @@ object DraggableBar {
         }
 
         val defaultX = ((metrics.widthPixels - width) / 2).coerceAtLeast(0)
+        // Center the visible bar right beneath the display cutout / status notch
         val defaultY = (LiquidGlassSampler.barTopPx(metrics.density, topCutoutPx) -
-            16f * metrics.density).roundToInt().coerceAtLeast(0)
+            ((HEIGHT_DP - 58f) * 0.5f) * metrics.density).roundToInt().coerceAtLeast(0)
 
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val hasCustom = restoreSavedPosition && prefs.getBoolean(KEY_HAS_CUSTOM, false)

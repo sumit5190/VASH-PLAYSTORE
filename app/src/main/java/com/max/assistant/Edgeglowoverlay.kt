@@ -305,9 +305,9 @@ fun EdgeGlowOverlay(
         label = "masterAlpha"
     )
 
-    // Fixed size: compact horizontal width, taller vertical height
+    // Fixed size: compact horizontal width, taller water-drop height
     val barWidth = 156.dp
-    val barHeight = 48.dp
+    val barHeight = 58.dp
 
     val targetEnergy = when {
         isMJSpeaking   -> (0.62f + audioLevel.coerceIn(0f, 1f) * 0.38f)
@@ -598,8 +598,8 @@ private fun DrawScope.drawLiquidEqualizerWaveform(
     val eqWidth = pillSize.width * 0.48f
     val step = eqWidth / (EQ_BAR_COUNT - 1)
     val startX = center.x - eqWidth * 0.5f
-    val maxBarH = pillSize.height * 0.46f
-    val barThickness = pillSize.height * 0.056f
+    val maxBarH = pillSize.height * 0.42f
+    val barThickness = pillSize.height * 0.052f
     val centerIdx = (EQ_BAR_COUNT - 1) * 0.5f
 
     for (i in 0 until EQ_BAR_COUNT) {
