@@ -35,12 +35,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -1258,48 +1260,193 @@ fun VoiceInteractionButton(
     val colors = LocalAppColors.current
     val silverIdle = if (colors.isDark) Color(0xFFE2E8F0) else Color(0xFF64748B)
     val accent = if (isListening) goldAccent else silverIdle
-    val bgAlpha = if (colors.isDark) 0.85f else 0.92f
+
+    val infiniteTransition = rememberInfiniteTransition(label = "voice_btn_wave")
+    val wavePhase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (isListening) 2100 else 3600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "wave_phase"
+    )
+    val pulseA by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (isListening) 1600 else 2800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "pulse_a"
+    )
+    val pulseB by infiniteTransition.animateFloat(
+        initialValue = 0.5f,
+        targetValue = 1.5f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (isListening) 1600 else 2800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "pulse_b"
+    )
+    val breath by infiniteTransition.animateFloat(
+        initialValue = 0.72f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "breath"
+    )
+
+    val pillShape = RoundedCornerShape(NovaTokens.Radius.Pill)
+    val innerBg = if (colors.isDark) {
+        if (isListening) Color(0xFF17130A).copy(alpha = 0.92f)
+        else Color(0xFF0E121B).copy(alpha = 0.90f)
+    } else {
+        Color.White.copy(alpha = 0.95f)
+    }
 
     Box(
         modifier = Modifier
-            .novaInteractiveTouch { onClick() }
-            .clip(RoundedCornerShape(NovaTokens.Radius.Pill))
-            .background(
-                if (colors.isDark) Color(0xFF10131B).copy(alpha = bgAlpha)
-                else Color.White.copy(alpha = bgAlpha),
-                RoundedCornerShape(NovaTokens.Radius.Pill)
-            )
-            .border(
-                width = if (isListening) 1.2.dp else 0.85.dp,
-                brush = Brush.horizontalGradient(
-                    listOf(
-                        accent.copy(alpha = if (isListening) 0.92f else 0.50f),
-                        Color.White.copy(alpha = if (colors.isDark) 0.45f else 0.85f),
-                        accent.copy(alpha = if (isListening) 0.92f else 0.50f)
-                    )
-                ),
-                shape = RoundedCornerShape(NovaTokens.Radius.Pill)
-            )
-            .padding(horizontal = 24.dp, vertical = 10.dp),
+            .wrapContentSize()
+            .novaInteractiveTouch { onClick() },
         contentAlignment = Alignment.Center
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp)
+        // Animated expanding boundary wave rings + flowing gradient rim
+        Canvas(
+            modifier = Modifier
+                .matchParentSize()
+                .padding(0.dp)
         ) {
-            Icon(
-                imageVector = if (isListening) Icons.Outlined.StopCircle else Icons.Outlined.Mic,
-                contentDescription = null,
-                tint = accent,
-                modifier = Modifier.size(17.dp)
+            val radius = size.height / 2f
+            val corner = CornerRadius(radius, radius)
+
+            // Outer ripple wave A
+            val expandA = pulseA * (if (isListening) 16.dp.toPx() else 10.dp.toPx())
+            val alphaA = ((1f - pulseA) * if (isListening) 0.52f else 0.28f).coerceIn(0f, 1f)
+            drawRoundRect(
+                color = accent.copy(alpha = alphaA),
+                topLeft = Offset(-expandA, -expandA * 0.55f),
+                size = Size(size.width + expandA * 2f, size.height + expandA * 1.1f),
+                cornerRadius = CornerRadius(radius + expandA * 0.55f, radius + expandA * 0.55f),
+                style = Stroke(width = if (isListening) 1.6.dp.toPx() else 1.1.dp.toPx())
             )
-            Text(
-                text = if (isListening) "Listening..." else "Tap to Talk",
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (isListening) goldAccent else colors.textDark,
-                letterSpacing = 0.2.sp
+
+            // Outer ripple wave B (phase-offset for continuous fluid wave)
+            val pb = pulseB % 1f
+            val expandB = pb * (if (isListening) 16.dp.toPx() else 10.dp.toPx())
+            val alphaB = ((1f - pb) * if (isListening) 0.45f else 0.22f).coerceIn(0f, 1f)
+            drawRoundRect(
+                color = (if (isListening) Color(0xFFFFF3B8) else goldAccent).copy(alpha = alphaB),
+                topLeft = Offset(-expandB, -expandB * 0.55f),
+                size = Size(size.width + expandB * 2f, size.height + expandB * 1.1f),
+                cornerRadius = CornerRadius(radius + expandB * 0.55f, radius + expandB * 0.55f),
+                style = Stroke(width = if (isListening) 1.3.dp.toPx() else 0.9.dp.toPx())
             )
+
+            // Soft breathing ambient glow right along the boundary
+            drawRoundRect(
+                color = accent.copy(alpha = (if (isListening) 0.24f else 0.12f) * breath),
+                topLeft = Offset(-3.dp.toPx(), -2.dp.toPx()),
+                size = Size(size.width + 6.dp.toPx(), size.height + 4.dp.toPx()),
+                cornerRadius = CornerRadius(radius + 3.dp.toPx(), radius + 3.dp.toPx()),
+                style = Stroke(width = 4.dp.toPx())
+            )
+
+            // Flowing sweep-wave gradient border around the pill
+            val sweepColors = if (isListening) {
+                listOf(
+                    goldAccent.copy(alpha = 0.22f),
+                    goldAccent,
+                    Color(0xFFFFF6C7),
+                    goldAccent,
+                    Color(0xFFE5A93C).copy(alpha = 0.35f),
+                    goldAccent.copy(alpha = 0.22f)
+                )
+            } else {
+                listOf(
+                    silverIdle.copy(alpha = 0.18f),
+                    goldAccent.copy(alpha = 0.72f),
+                    Color.White.copy(alpha = 0.92f),
+                    silverIdle.copy(alpha = 0.65f),
+                    silverIdle.copy(alpha = 0.18f)
+                )
+            }
+            val shiftX = size.width * (wavePhase * 2f - 0.5f)
+            val waveBrush = Brush.linearGradient(
+                colors = sweepColors,
+                start = Offset(shiftX - size.width * 0.6f, 0f),
+                end = Offset(shiftX + size.width * 0.6f, size.height)
+            )
+            drawRoundRect(
+                brush = waveBrush,
+                topLeft = Offset.Zero,
+                size = size,
+                cornerRadius = corner,
+                style = Stroke(width = if (isListening) 2.0.dp.toPx() else 1.4.dp.toPx())
+            )
+        }
+
+        // Inner frosted pill body
+        Box(
+            modifier = Modifier
+                .padding(1.5.dp)
+                .clip(pillShape)
+                .background(innerBg, pillShape)
+                .padding(horizontal = 26.dp, vertical = 12.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (isListening) {
+                    // Mini live equalizer wave bars while listening
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.height(16.dp)
+                    ) {
+                        val phases = listOf(0.0, 0.35, 0.7, 0.25)
+                        phases.forEach { offset ->
+                            val hFraction = (0.35f + 0.65f * kotlin.math.abs(
+                                kotlin.math.sin((wavePhase + offset) * Math.PI * 2.0)
+                            ).toFloat())
+                            Box(
+                                modifier = Modifier
+                                    .width(2.6.dp)
+                                    .fillMaxHeight(hFraction)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(goldAccent)
+                            )
+                        }
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(goldAccent.copy(alpha = 0.16f))
+                            .border(0.8.dp, goldAccent.copy(alpha = 0.55f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Mic,
+                            contentDescription = "Tap to Talk",
+                            tint = goldAccent,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = if (isListening) "Listening..." else "Tap to Talk",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isListening) goldAccent else colors.textDark,
+                    letterSpacing = 0.35.sp
+                )
+            }
         }
     }
 }
@@ -1365,7 +1512,7 @@ fun QuickActionBar(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            QuickActionGlassTile(Modifier.weight(1f), Icons.Outlined.AccessibilityNew, "Access", silverAccent, onContacts)
+            QuickActionGlassTile(Modifier.weight(1f), Icons.Outlined.Contacts, "Contacts", silverAccent, onContacts)
             QuickActionGlassTile(Modifier.weight(1f), Icons.Outlined.Settings, "Settings", goldAccent, onSettings)
             QuickActionGlassTile(
                 Modifier.weight(1f),
