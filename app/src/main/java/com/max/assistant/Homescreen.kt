@@ -390,28 +390,26 @@ fun HomeContent(
         ) {
             Box(
                 modifier = Modifier
-                    .size(240.dp)
+                    .size(258.dp)
                     .drawBehind {
                         if (reactorPower > 0.02f) {
                             val r = size.minDimension * 0.50f
                             val glowA = reactorPower * reactorPulse
-                            // Wide warm gold reactor bloom
                             drawCircle(
                                 brush = Brush.radialGradient(
                                     0.0f to Color.Transparent,
-                                    0.42f to Color(0xFFFFE599).copy(alpha = 0.28f * glowA),
-                                    0.68f to Color(0xFFF3C64F).copy(alpha = 0.34f * glowA),
-                                    0.86f to Color(0xFFD4AF37).copy(alpha = 0.16f * glowA),
+                                    0.42f to Color(0xFFFFE599).copy(alpha = 0.24f * glowA),
+                                    0.68f to Color(0xFFF3C64F).copy(alpha = 0.30f * glowA),
+                                    0.86f to Color(0xFFD4AF37).copy(alpha = 0.14f * glowA),
                                     1.0f to Color.Transparent,
                                     center = center,
-                                    radius = r * 1.32f
+                                    radius = r * 1.28f
                                 ),
-                                radius = r * 1.32f,
+                                radius = r * 1.28f,
                                 center = center
                             )
                         }
                     }
-                    .clip(CircleShape)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -422,14 +420,9 @@ fun HomeContent(
                 Image(
                     painter = painterResource(id = R.drawable.bg_dark_glass),
                     contentDescription = "Vash AI Arc Reactor",
-                    contentScale = ContentScale.Crop,
-                    alpha = 0.56f + 0.44f * reactorPower,
-                    modifier = Modifier
-                        .requiredSize(520.dp)
-                        .graphicsLayer {
-                            // Scale & center the compact reactor directly inside the 240dp floating circle
-                            translationY = 44.dp.toPx()
-                        }
+                    contentScale = ContentScale.Fit,
+                    alpha = 0.58f + 0.42f * reactorPower,
+                    modifier = Modifier.fillMaxSize()
                 )
             }
 
