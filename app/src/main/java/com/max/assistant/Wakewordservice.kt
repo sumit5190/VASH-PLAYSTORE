@@ -1673,7 +1673,7 @@ class WakeWordService : Service(),
 
     private fun buildVoskVocabularyJson(): String {
         val baseWords = linkedSetOf(
-            "max", "mex", "mac", "marks", "nova", "nava", "noah",
+            "max", "mex", "mac", "marks", "nova",
             "hello", "hey", "hi", "ok", "okay", "namaste",
             "next", "tax", "box", "six", "relax", "match", "much",
             "pack", "back", "open", "launch", "run", "start", "play", "stop", "close",
@@ -2131,8 +2131,8 @@ class WakeWordService : Service(),
             // During Reels/Shorts: exact "nova" only (stops false wakes from fuzzy sounds)
             setOf("nova")
         } else {
-            // Normal / Music mode: rich Indian-accent Vosk variants for fast reliable "Nova" wake-up
-            setOf("nova", "novaa", "nava", "noah", "noa", "noha", "noba", "nowa", "nawa", "nuva", "noova", "naova", "nov")
+            // Strict Nova wake-word matching: only "nova" and ultra-close variants (stops false triggers)
+            setOf("nova", "novaa", "nuva", "noova")
         }
         val allWakeWords = (customWakeWords + phoneticMaxVariants + phoneticNovaVariants).toSet()
 
@@ -2242,7 +2242,7 @@ class WakeWordService : Service(),
             .replace(Regex("[,!?.()]"), " ")
             .split(Regex("\\s+"))
             .filter { it.isNotBlank() && it != "[unk]" }
-        val novaTokens = setOf("nova", "novaa", "nava", "noah", "noa", "noha", "noba", "nowa", "nawa", "nuva", "noova", "naova", "nov")
+        val novaTokens = setOf("nova", "novaa", "nuva", "noova")
         val maxTokens = setOf("max", "mex", "meks", "mac", "macs", "macks", "maks", "maqs", "maxs", "marks")
         val wakeToken = tokens.firstOrNull { novaTokens.contains(it) || maxTokens.contains(it) } ?: return
         val isNovaWake = novaTokens.contains(wakeToken)
