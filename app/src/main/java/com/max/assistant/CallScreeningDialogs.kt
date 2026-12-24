@@ -123,9 +123,11 @@ fun CallScreeningAddonDialog(
                 AddonPoint("Chat History me har screened call ki short summary milegi.")
             }
 
+            val totalWithAddon = plan.amountInr + CallScreeningManager.ADDON_PRICE_INR
             Text(
-                text = "Selected Plan: ${plan.title} (₹${plan.priceDisplay}/mo) + Add-on (₹${CallScreeningManager.ADDON_PRICE_INR}/mo)",
-                fontSize = 11.5.sp,
+                text = "Optional Add-on • ${plan.title} (₹${plan.amountInr}/mo) + AI Call Screening (₹${CallScreeningManager.ADDON_PRICE_INR}/mo) = ₹$totalWithAddon/month.\nBilled monthly, renews automatically until cancelled. You can continue without this add-on anytime.",
+                fontSize = 11.sp,
+                lineHeight = 15.5.sp,
                 color = CsMuted,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth()

@@ -12,6 +12,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import android.provider.ContactsContract
 import android.provider.MediaStore
 import android.view.WindowManager
 import androidx.compose.animation.*
@@ -473,13 +474,17 @@ fun HomeContent(
                 }
             },
             onContacts = {
-                runCatching {
-                    context.startActivity(
-                        Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                    )
+                val contactsIntent = Intent(Intent.ACTION_VIEW, ContactsContract.Contacts.CONTENT_URI).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
+                val fallbackIntent = Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_APP_CONTACTS)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                runCatching { context.startActivity(contactsIntent) }
+                    .onFailure {
+                        runCatching { context.startActivity(fallbackIntent) }
+                    }
             },
             onSettings = { onNavigateTab(2) },
             onTorch = {

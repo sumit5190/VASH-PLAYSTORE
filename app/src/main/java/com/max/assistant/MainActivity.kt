@@ -156,7 +156,7 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.StartActivityForResult()
     ) { nextPermStep() }
 
-    /** Step 7 — SEND_SMS + RECEIVE_SMS + READ_SMS */
+    /** Step 7 — SEND_SMS + RECEIVE_SMS (Emergency SOS & user-requested SMS) */
     private val smsPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { _ -> nextPermStep() }
@@ -166,7 +166,7 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestMultiplePermissions()
     ) { _ -> nextPermStep() }
 
-    /** Step 10 — READ_PHONE_STATE + ANSWER_PHONE_CALLS + READ_CALL_LOG */
+    /** Step 10 — READ_PHONE_STATE + ANSWER_PHONE_CALLS */
     private val phoneStatePermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { _ -> nextPermStep() }
@@ -324,12 +324,11 @@ class MainActivity : ComponentActivity() {
                 } else nextPermStep()
             }
 
-            // 7 — SMS (SEND_SMS, RECEIVE_SMS, READ_SMS)
+            // 7 — SMS (SEND_SMS, RECEIVE_SMS) — READ_SMS removed for Play policy compliance
             7 -> {
                 val needed = listOf(
                     Manifest.permission.SEND_SMS,
-                    Manifest.permission.RECEIVE_SMS,
-                    Manifest.permission.READ_SMS
+                    Manifest.permission.RECEIVE_SMS
                 ).filter {
                     ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
                 }
@@ -354,7 +353,7 @@ class MainActivity : ComponentActivity() {
             // Skip to step 10
             9 -> nextPermStep()
 
-            // 10 — READ_PHONE_STATE + ANSWER_PHONE_CALLS + READ_CALL_LOG
+            // 10 — READ_PHONE_STATE + ANSWER_PHONE_CALLS (READ_CALL_LOG removed for Play policy compliance)
             10 -> {
                 val needed = buildList {
                     if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.READ_PHONE_STATE)
@@ -365,10 +364,6 @@ class MainActivity : ComponentActivity() {
                         ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ANSWER_PHONE_CALLS)
                         != PackageManager.PERMISSION_GRANTED)
                         add(Manifest.permission.ANSWER_PHONE_CALLS)
-
-                    if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.READ_CALL_LOG)
-                        != PackageManager.PERMISSION_GRANTED)
-                        add(Manifest.permission.READ_CALL_LOG)
                 }
                 if (needed.isNotEmpty()) phoneStatePermLauncher.launch(needed.toTypedArray())
                 else nextPermStep()

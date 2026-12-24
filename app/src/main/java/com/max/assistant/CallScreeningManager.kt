@@ -80,6 +80,8 @@ data class ScreenedCallSummary(
  */
 object CallScreeningManager {
     private const val TAG = "CallScreeningManager"
+    // Master kill-switch: keep false while paused/excluded from Google Play review
+    const val FEATURE_ENABLED_FOR_RELEASE = false
     const val ADDON_PRICE_INR = 199
     const val ADDON_MONTHLY_CALLS = 30
     const val MAX_SCREENING_SECONDS = 45
@@ -201,6 +203,7 @@ object CallScreeningManager {
         incomingNumber: String,
         isSavedContact: Boolean
     ): Boolean {
+        if (!FEATURE_ENABLED_FOR_RELEASE) return false
         if (isSavedContact) return false
         val prefs = AppPreferences(context.applicationContext)
         if (!prefs.isCallScreeningAddonActive || !prefs.isCallScreeningEnabled) return false
@@ -232,6 +235,7 @@ object CallScreeningManager {
     }
 
     suspend fun fetchLatestRingContext(context: Context): ScreenedCallSummary? = withContext(Dispatchers.IO) {
+        if (!FEATURE_ENABLED_FOR_RELEASE) return@withContext null
         getFreshLocalRingContext()?.let { return@withContext it }
         val prefs = AppPreferences(context.applicationContext)
         if (!prefs.isCallScreeningAddonActive || !prefs.isCallScreeningEnabled) return@withContext null
@@ -308,6 +312,7 @@ object CallScreeningManager {
     }
 
     suspend fun syncServerConfig(context: Context): String = withContext(Dispatchers.IO) {
+        if (!FEATURE_ENABLED_FOR_RELEASE) return@withContext ""
         val appCtx = context.applicationContext
         val prefs = AppPreferences(appCtx)
         return@withContext try {

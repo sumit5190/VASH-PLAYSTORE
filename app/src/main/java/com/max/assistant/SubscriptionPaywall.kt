@@ -204,26 +204,58 @@ fun SubscriptionPaywallDialog(
                     )
                 }
 
-                // ── Trust Footer ────────────────────────────────
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                // ── Clear Subscription Terms & Disclosure (Google Play Policy) ──
+                val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colors.inputBg)
+                        .border(0.7.dp, colors.lineCol, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Text(
-                        text = "Razorpay Test Mode • Instant Sync",
-                        fontSize = 10.sp,
+                        text = "Subscription Terms: No subscription is required — Free Plan (₹0) stays free forever. Paid plans (Basic ₹59/mo, Standard ₹149/mo, Max ₹239/mo) are billed monthly in INR and renew automatically each month unless cancelled before the renewal date. Cancel or switch anytime. Secured by Razorpay.",
+                        fontSize = 9.8.sp,
+                        lineHeight = 14.sp,
                         color = colors.textMuted
                     )
-                    Text(
-                        text = "Restore Purchase",
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = goldAccent,
-                        modifier = Modifier.clickable {
-                            SubscriptionManager.queryActiveSubscriptions()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                text = "Terms",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = goldAccent,
+                                modifier = Modifier.clickable {
+                                    runCatching { uriHandler.openUri(AppConfig.TERMS_OF_SERVICE_URL) }
+                                }
+                            )
+                            Text(
+                                text = "Privacy Policy",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = goldAccent,
+                                modifier = Modifier.clickable {
+                                    runCatching { uriHandler.openUri(AppConfig.PRIVACY_POLICY_URL) }
+                                }
+                            )
                         }
-                    )
+                        Text(
+                            text = "Restore Purchase",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = goldAccent,
+                            modifier = Modifier.clickable {
+                                SubscriptionManager.queryActiveSubscriptions()
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -362,7 +394,7 @@ private fun PaywallPlanCard(
             Spacer(Modifier.width(8.dp))
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = plan.priceDisplay,
+                    text = "₹${plan.priceDisplay}",
                     fontSize = 18.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = accent
@@ -446,8 +478,8 @@ private fun PaywallPlanCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = if (plan == PlanTier.FREE) "Continue with Free Plan"
-                            else "Continue • ${plan.priceDisplay}${plan.period}",
+                            text = if (plan == PlanTier.FREE) "Continue with Free Plan (₹0)"
+                            else "Subscribe • ₹${plan.priceDisplay}${plan.period}",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = if (plan == PlanTier.FREE) Color.White else Color(0xFF0A0B10)

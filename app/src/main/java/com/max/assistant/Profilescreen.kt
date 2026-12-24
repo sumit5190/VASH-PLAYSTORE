@@ -959,7 +959,13 @@ private fun ProfileBottomSections(
             subtitle = "Vash AI v$appVersion",
             iconTint = silverAccent,
             showArrow = false,
-            onClick = {}
+            onClick = {
+                android.widget.Toast.makeText(
+                    context,
+                    "Vash AI v$appVersion is up to date",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
         )
         ProfileDivider()
         ProfileRowItem(

@@ -980,7 +980,9 @@ fun SettingsScreen(
     var callScreeningOwnerPhone by remember { mutableStateOf("") }
     var callScreeningLinkStatus by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
-        CallScreeningManager.syncServerConfig(context)
+        if (CallScreeningManager.FEATURE_ENABLED_FOR_RELEASE) {
+            CallScreeningManager.syncServerConfig(context)
+        }
     }
 
     // Emergency Contact picker launcher
@@ -1850,7 +1852,8 @@ fun SettingsScreen(
                                 }
                             }
 
-                            // AI Call Screening Add-on Card (30 Unknown Calls/mo • 45s cap)
+                            // AI Call Screening Add-on Card (hidden while paused for Play Store release)
+                            if (CallScreeningManager.FEATURE_ENABLED_FOR_RELEASE) {
                             SettingsCard(accentColor = HeroCyan) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -2076,6 +2079,7 @@ fun SettingsScreen(
                                         }
                                     }
                                 }
+                            }
                             }
 
                             // Proactive Idle Check-in Card (Swiggy-style)
@@ -3496,7 +3500,7 @@ fun SettingsScreen(
                                 // Permission & System Shortcuts
                                 PermissionShortcutRow(
                                     title = "Accessibility Service",
-                                    subtitle = "Required for WhatsApp, Amazon, Rapido & YouTube",
+                                    subtitle = "Optional • Hands-free voice typing, screen reading & UI navigation",
                                     isGranted = isAccessibilityOn,
                                     onClick = {
                                         if (isAccessibilityOn) {
@@ -3683,22 +3687,33 @@ fun SettingsScreen(
             onDismiss = { showAccessibilityDisclosure = false }
         ) {
             Text(
-                text = "ACCESSIBILITY DISCLOSURE",
-                fontSize = 11.sp,
+                text = "PROMINENT DISCLOSURE • ACCESSIBILITYSERVICE API",
+                fontSize = 10.5.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = goldAccent,
-                letterSpacing = 1.2.sp
+                letterSpacing = 1.1.sp
             )
             Text(
-                text = "Accessibility Service Usage",
+                text = "Allow Accessibility Service?",
                 fontSize = 19.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = dialogColors.textDark
             )
             Text(
-                text = "Vash AI uses Android's AccessibilityService API only when you trigger a voice command to:\n• Perform hands-free typing/dictation into messaging apps\n• Read on-screen content aloud when requested\n• Tap or scroll UI elements on your behalf\n\nVash AI does NOT collect, store, or share personal or sensitive screen data through AccessibilityService. You can turn it off anytime in Android Settings.",
-                fontSize = 12.5.sp,
-                lineHeight = 18.sp,
+                text = "Vash AI uses Android's AccessibilityService API solely to power optional, user-initiated hands-free voice assistant actions.\n\n" +
+                    "What data is accessed:\n" +
+                    "• Active window state, visible on-screen text, and UI button/input elements — only when you explicitly give a voice command.\n\n" +
+                    "How it is used:\n" +
+                    "• Hands-free voice typing and dictation into input fields\n" +
+                    "• Reading on-screen content aloud when you ask\n" +
+                    "• Tapping or scrolling UI elements on your behalf\n\n" +
+                    "Privacy & safety commitments:\n" +
+                    "• Vash AI does NOT collect, store, sell, or share personal or sensitive screen data through AccessibilityService.\n" +
+                    "• It does NOT record call audio, change device settings without permission, or bypass Android privacy controls.\n" +
+                    "• This feature is completely optional and off by default. You can disable it anytime in Android Accessibility Settings.\n\n" +
+                    "Tap \"Agree & Open Settings\" to enable it, or \"Decline\" to continue without it.",
+                fontSize = 12.sp,
+                lineHeight = 17.5.sp,
                 color = dialogColors.textMuted
             )
             Box(
@@ -3718,7 +3733,7 @@ fun SettingsScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "Accept & Open Settings",
+                    text = "Agree & Open Settings",
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = Color(0xFF0A0B10)
@@ -3734,7 +3749,7 @@ fun SettingsScreen(
                     .border(0.8.dp, dialogColors.lineCol, RoundedCornerShape(14.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                Text("Not Now", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = dialogColors.textMuted)
+                Text("Decline", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = dialogColors.textMuted)
             }
         }
     }

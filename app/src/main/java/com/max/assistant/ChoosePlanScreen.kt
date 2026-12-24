@@ -202,9 +202,9 @@ fun ChoosePlanScreen(
                         val effectiveAmount = (remotePlanPrices[plan.id] ?: remotePlanPrices[plan.name.lowercase()])
                             ?.takeIf { it > 0 } ?: plan.amountInr
                         val ctaLabel = if (plan == PlanTier.FREE) {
-                            "Continue with Free Plan"
+                            "Continue with Free Plan (₹0)"
                         } else {
-                            "Continue • ${effectiveAmount}${plan.period}"
+                            "Subscribe • ₹${effectiveAmount}${plan.period}"
                         }
 
                         VashPlanCard(
@@ -222,61 +222,110 @@ fun ChoosePlanScreen(
                                         onPlanSelectedAndReady()
                                     }
                                 } else {
-                                    // Show optional AI Call Screening add-on upsell popup before checkout
-                                    pendingAddonPlan = plan
+                                    // AI Call Screening add-on paused for Play Store release; proceed straight to checkout
+                                    if (CallScreeningManager.FEATURE_ENABLED_FOR_RELEASE) {
+                                        pendingAddonPlan = plan
+                                    } else {
+                                        activity?.let { SubscriptionManager.startPaidPlanPurchase(it, plan) }
+                                    }
                                 }
                             }
                         )
                     }
 
-                    // Minimal trust pill matching LoginScreen
-                    Row(
+                    // ── Clear Subscription Terms & Disclosure (Google Play Subscriptions Policy) ──
+                    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+                    Column(
                         modifier = Modifier
-                            .padding(top = 2.dp, bottom = 8.dp)
-                            .clip(RoundedCornerShape(100.dp))
+                            .fillMaxWidth()
+                            .padding(top = 4.dp, bottom = 8.dp)
+                            .clip(RoundedCornerShape(18.dp))
                             .background(Color(0xFF121722))
-                            .border(0.7.dp, VashAuthColors.Hairline, RoundedCornerShape(100.dp))
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            .border(0.8.dp, VashAuthColors.Hairline, RoundedCornerShape(18.dp))
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Lock,
-                            contentDescription = null,
-                            tint = VashAuthColors.Champagne,
-                            modifier = Modifier.size(12.dp)
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Lock,
+                                contentDescription = null,
+                                tint = VashAuthColors.Champagne,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "Subscription Terms & Billing Information",
+                                fontFamily = AppFontFamily,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = VashAuthColors.Ivory
+                            )
+                        }
                         Text(
-                            text = "Secured by Razorpay • Switch or upgrade anytime",
+                            text = "• No subscription required: You can use Vash AI forever on the Free Plan (₹0) with 100 daily voice credits.\n" +
+                                "• Pricing & billing cycle: Basic (₹59/month), Standard (₹149/month), and Max (₹239/month) are billed monthly in INR (₹).\n" +
+                                "• Renewal & cancellation: Paid plans renew automatically each month unless cancelled before the next billing date. You can manage or cancel your subscription anytime before renewal — you will keep access until the end of your current billing period.\n" +
+                                "• Payments are processed securely via Razorpay. No hidden fees.",
                             fontFamily = AppFontFamily,
-                            fontSize = 11.sp,
+                            fontSize = 10.5.sp,
+                            lineHeight = 15.5.sp,
                             color = VashAuthColors.SoftGrey
                         )
+                        Row(
+                            modifier = Modifier.padding(top = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Terms of Service",
+                                fontFamily = AppFontFamily,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = VashAuthColors.Champagne,
+                                modifier = Modifier.clickable {
+                                    runCatching { uriHandler.openUri(AppConfig.TERMS_OF_SERVICE_URL) }
+                                }
+                            )
+                            Text(
+                                text = "Privacy Policy",
+                                fontFamily = AppFontFamily,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = VashAuthColors.Champagne,
+                                modifier = Modifier.clickable {
+                                    runCatching { uriHandler.openUri(AppConfig.PRIVACY_POLICY_URL) }
+                                }
+                            )
+                        }
                     }
                 }
             }
         }
     }
 
-    pendingAddonPlan?.let { selectedPlan ->
-        CallScreeningAddonDialog(
-            plan = selectedPlan,
-            onAddAndContinue = {
-                val prefs = AppPreferences(context)
-                prefs.isCallScreeningAddonActive = true
-                prefs.isCallScreeningEnabled = true
-                prefs.callScreeningCallsLimit = CallScreeningManager.ADDON_MONTHLY_CALLS
-                pendingAddonPlan = null
-                activity?.let { SubscriptionManager.startPaidPlanPurchase(it, selectedPlan) }
-            },
-            onContinueWithout = {
-                val prefs = AppPreferences(context)
-                prefs.isCallScreeningAddonActive = false
-                pendingAddonPlan = null
-                activity?.let { SubscriptionManager.startPaidPlanPurchase(it, selectedPlan) }
-            },
-            onDismiss = { pendingAddonPlan = null }
-        )
+    if (CallScreeningManager.FEATURE_ENABLED_FOR_RELEASE) {
+        pendingAddonPlan?.let { selectedPlan ->
+            CallScreeningAddonDialog(
+                plan = selectedPlan,
+                onAddAndContinue = {
+                    val prefs = AppPreferences(context)
+                    prefs.isCallScreeningAddonActive = true
+                    prefs.isCallScreeningEnabled = true
+                    prefs.callScreeningCallsLimit = CallScreeningManager.ADDON_MONTHLY_CALLS
+                    pendingAddonPlan = null
+                    activity?.let { SubscriptionManager.startPaidPlanPurchase(it, selectedPlan) }
+                },
+                onContinueWithout = {
+                    val prefs = AppPreferences(context)
+                    prefs.isCallScreeningAddonActive = false
+                    pendingAddonPlan = null
+                    activity?.let { SubscriptionManager.startPaidPlanPurchase(it, selectedPlan) }
+                },
+                onDismiss = { pendingAddonPlan = null }
+            )
+        }
     }
 
     unlockedCelebration?.let { celebration ->
@@ -620,7 +669,7 @@ private fun VashPlanCard(
 
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = plan.priceDisplay,
+                    text = "₹${plan.priceDisplay}",
                     fontFamily = AppFontFamily,
                     fontSize = 21.sp,
                     fontWeight = FontWeight.ExtraBold,

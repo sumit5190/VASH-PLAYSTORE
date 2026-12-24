@@ -1,5 +1,5 @@
 <resources>
     <string name="app_name">Vash AI</string>
-    <string name="accessibility_service_description">Vash AI uses Accessibility Service only when you give a voice command to assist with hands-free typing, screen reading, and UI navigation inside apps on your behalf. No personal data is collected, stored, or shared through Accessibility.</string>
+    <string name="accessibility_service_description">Vash AI uses Android\'s AccessibilityService API solely when you explicitly give a voice command to perform hands-free typing/dictation, read visible on-screen content aloud, and tap or scroll UI controls on your behalf. This optional feature is off by default. Vash AI does NOT collect, store, sell, or share personal or sensitive screen data, does NOT record call audio, and does NOT bypass privacy controls. You can turn it off anytime in Android Settings.</string>
 
 </resources>
