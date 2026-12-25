@@ -3334,18 +3334,27 @@ class WakeWordService : Service(),
             return
         }
 
-        // Check if pre-warmed connection is already alive & ready
+        // Check if pre-warmed connection is already alive, ready, AND matches the active persona/voice!
+        val desiredIsNova = AppPreferences.getInstance(this).isNovaActive
         val prewarmed = prewarmedSession
         if (prewarmed?.isConnected == true) {
-            Log.i("VoiceSession", "⚡ [FAST_WAKE] Reusing persistent pre-warmed Gemini connection!")
-            prewarmedSession = null
-            geminiSession = prewarmed
-            prewarmed.resetForNewTurn()
-            val cmd = pendingWakeCommand
-            pendingWakeCommand = null
-            startActiveSessionConversation(cmd, effectiveGenId)
-            return
+            if (prewarmed.boundPersonaIsNova == desiredIsNova) {
+                Log.i("VoiceSession", "⚡ [FAST_WAKE] Reusing pre-warmed ${if (desiredIsNova) "NOVA (Charon)" else "MAX (Aoede)"} connection!")
+                isNovaActiveState.value = desiredIsNova
+                prewarmedSession = null
+                geminiSession = prewarmed
+                prewarmed.resetForNewTurn()
+                val cmd = pendingWakeCommand
+                pendingWakeCommand = null
+                startActiveSessionConversation(cmd, effectiveGenId)
+                return
+            } else {
+                Log.w("VoiceSession", "🔄 [PERSONA_MISMATCH] Discarding stale pre-warmed session (boundIsNova=${prewarmed.boundPersonaIsNova}, desiredIsNova=$desiredIsNova)")
+                prewarmedSession = null
+                try { prewarmed.disconnect(caller = "personaMismatch", reason = "Stale prewarmed persona discarded") } catch (_: Exception) {}
+            }
         }
+        isNovaActiveState.value = desiredIsNova
 
         // Fallback: full connection if not already pre-warmed
         ensureAudioPlayerInitialized()

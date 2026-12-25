@@ -568,7 +568,10 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                             put("thinking_level", "low")
                         }
                     })
-                    val selectedVoice = if (AppPreferences.getInstance(context).isNovaActive) "Charon" else "Aoede"
+                    val isNovaForSession = AppPreferences.getInstance(context).isNovaActive
+                    boundPersonaIsNova = isNovaForSession
+                    val selectedVoice = if (isNovaForSession) "Charon" else "Aoede"
+                    Log.i(TAG, "🎙️ [PERSONA_LOCK] Session bound to ${if (isNovaForSession) "NOVA (Charon/male)" else "MAX (Aoede/female)"}")
                     put("speech_config", JSONObject().apply {
                         put("voice_config", JSONObject().apply {
                             put("prebuilt_voice_config", JSONObject().apply {
@@ -1219,6 +1222,10 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
 
     @Volatile
     private var pendingGreetingTrigger = false
+
+    @Volatile
+    var boundPersonaIsNova: Boolean = false
+        private set
 
     fun hasActiveSpeechOrWork(): Boolean {
         return turnSawUserSpeech ||

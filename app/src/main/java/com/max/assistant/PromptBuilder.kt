@@ -19,10 +19,10 @@ object PromptBuilder {
         val isNovaActive = context?.let { AppPreferences.getInstance(it).isNovaActive } == true
         val assistantLabel = if (isNovaActive) "Nova" else "Max"
 
-        val langInstruction = if (isHinglish) {
-            "Speak strictly in natural Hinglish/Hindi using ONLY English (Latin) alphabets. Never use Devanagari script."
+        val langInstruction = if (isNovaActive) {
+            NovaPrompt.langInstruction(lang, isHinglish)
         } else {
-            "Speak, respond, and interact EXCLUSIVELY in $lang using its natural script. Never switch to Hindi or Hinglish."
+            MaxPrompt.langInstruction(lang, isHinglish)
         }
 
         val greetingLine = if (isHinglish) {
@@ -32,20 +32,16 @@ object PromptBuilder {
         }
 
         val personaDirective = if (isNovaActive) {
-            if (isHinglish) {
-                "PERSONA: Tu NOVA hai — ek sharp, intelligent, composed male AI partner. Apne liye STRICTLY masculine Hindi/Hinglish verbs use kar ('kar raha hoon', 'karta hoon', 'dekh raha hoon', 'kar dunga', 'samajh gaya', 'nahi kar sakta'). Kabhi feminine forms mat bolna. User ko '$callName' bulao."
-            } else {
-                "PERSONA: You are NOVA, a sharp, intelligent, composed male AI partner. Address the user naturally as '$callName'."
-            }
+            NovaPrompt.personaDirective(callName, isHinglish)
         } else {
-            if (isHinglish) {
-                "PERSONA: Tu MAX hai — ek soft-spoken, warm, smart aur helpful female AI companion. Apne liye STRICTLY feminine Hindi/Hinglish verbs use kar ('kar rahi hoon', 'karti hoon', 'dekh rahi hoon', 'kar dungi', 'samajh gayi', 'nahi kar sakti'). Kabhi masculine forms mat bolna. User ko '$callName' bulao."
-            } else {
-                "PERSONA: You are MAX, a warm, soft-spoken, smart, and helpful female AI companion. Address the user naturally as '$callName'."
-            }
+            MaxPrompt.personaDirective(callName, isHinglish)
         }
 
-        val cannotDoPhrase = if (isNovaActive) "nahi kar sakta" else "nahi kar sakti"
+        val cannotDoPhrase = if (isNovaActive) {
+            NovaPrompt.cannotDoPhrase(isHinglish)
+        } else {
+            MaxPrompt.cannotDoPhrase(isHinglish)
+        }
         val coreBehaviorRules = if (isHinglish) {
             """
             OUTPUT MODES (MOST IMPORTANT — FOLLOW EXACTLY):

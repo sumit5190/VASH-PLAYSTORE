@@ -160,6 +160,13 @@ object FeminineGrammarEnforcer {
         ReplacementRule(Pattern.compile("(?i)\\bbhejti\\s+(hoon|hu|hun)\\b"), "bhejta hoon"),
         ReplacementRule(Pattern.compile("(?i)\\bsunti\\s+(hoon|hu|hun)\\b"), "sunta hoon"),
         ReplacementRule(Pattern.compile("(?i)\\bdekh(?:ti)\\s+(hoon|hu|hun)\\b"), "dekhta hoon"),
+        ReplacementRule(Pattern.compile("(?i)\\bhatungi\\b"), "hatunga"),
+        ReplacementRule(Pattern.compile("(?i)\\bmilungi\\b"), "milunga"),
+        ReplacementRule(Pattern.compile("(?i)\\bbaithungi\\b"), "baithunga"),
+        ReplacementRule(Pattern.compile("(?i)\\blikhungi\\b"), "likhunga"),
+        ReplacementRule(Pattern.compile("(?i)\\bpadhungi\\b"), "padhunga"),
+        ReplacementRule(Pattern.compile("(?i)\\bwali\\s+(hoon|hu|hun)\\b"), "wala $1"),
+        ReplacementRule(Pattern.compile("(?i)\\b(hatne|karne|jaane|aane|dene|lene|rehne|bolne|sunne|dekhne|bataane|batane|rakhne|milne|laane|bhejne|nikalne)\\s+wali\\b"), "$1 wala"),
         ReplacementRule(Pattern.compile("(?i)\\bkar\\s+payegi\\b"), "kar payega"),
         ReplacementRule(Pattern.compile("(?i)\\bbolti\\s+hai\\b"), "bolta hai")
     )
