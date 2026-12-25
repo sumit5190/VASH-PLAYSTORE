@@ -1340,6 +1340,58 @@ fun SettingsScreen(
         }
     }
 
+    var screenAwarenessEnabled by remember { mutableStateOf(prefs.screenAwarenessEnabled) }
+    var adaptiveSamplingEnabled by remember { mutableStateOf(prefs.adaptiveSamplingEnabled) }
+    var screenMonitorQuality by remember { mutableStateOf(prefs.screenMonitorQuality) }
+    var selectedDisplayId by remember { mutableStateOf(prefs.selectedDisplayId) }
+    var qualitySaved by remember { mutableStateOf(true) }
+    var displaySaved by remember { mutableStateOf(true) }
+
+
+    // Tool toggles
+    var toolCallAnnounce by remember { mutableStateOf(prefs.toolCallAnnounce) }
+    var toolNotifications by remember { mutableStateOf(prefs.toolNotifications) }
+    var toolCamera by remember { mutableStateOf(prefs.toolCamera) }
+    var toolFlashlight by remember { mutableStateOf(prefs.toolFlashlight) }
+    var toolWhatsApp by remember { mutableStateOf(prefs.toolWhatsApp) }
+    var toolSMS by remember { mutableStateOf(prefs.toolSMS) }
+    var toolMaps by remember { mutableStateOf(prefs.toolMaps) }
+    var toolYouTube by remember { mutableStateOf(prefs.toolYouTube) }
+    var toolVolumeControl by remember { mutableStateOf(prefs.toolVolumeControl) }
+    var toolBrightnessControl by remember { mutableStateOf(prefs.toolBrightnessControl) }
+    var toolNetworkToggles by remember { mutableStateOf(prefs.toolNetworkToggles) }
+    var toolReminders by remember { mutableStateOf(prefs.toolReminders) }
+    var toolSpotify by remember { mutableStateOf(prefs.toolSpotify) }
+    var toolPhoneCalls by remember { mutableStateOf(prefs.toolPhoneCalls) }
+    var toolSystemInfo by remember { mutableStateOf(prefs.toolSystemInfo) }
+    var toolWeather by remember { mutableStateOf(prefs.toolWeather) }
+    var toolLocation by remember { mutableStateOf(prefs.toolLocation) }
+    var toolAppLauncher by remember { mutableStateOf(prefs.toolAppLauncher) }
+    var toolDrivingMode by remember { mutableStateOf(prefs.toolDrivingMode) }
+
+    // Driving Mode states
+    var isDrivingModeActive by remember { mutableStateOf(prefs.isDrivingModeActive) }
+    var drivingModeAutoReply by remember { mutableStateOf(prefs.drivingModeAutoReply) }
+    var drivingModeCustomMsg by remember { mutableStateOf(prefs.drivingModeCustomMessage) }
+    var drivingModeMsgSaved by remember { mutableStateOf(false) }
+    var drivingMissedCallsJson by remember { mutableStateOf(prefs.drivingModeMissedCalls) }
+
+    // WhatsApp Away Auto-Reply states
+    var whatsAppAwayAutoReply by remember { mutableStateOf(prefs.whatsAppAwayAutoReply) }
+    var whatsAppAwayCustomMsg by remember { mutableStateOf(prefs.whatsAppAwayCustomMessage) }
+    var whatsAppAwayMsgSaved by remember { mutableStateOf(false) }
+
+    var toolsExpanded by remember { mutableStateOf(false) }
+
+    // Favorites & Emergency state
+    var favoriteContacts by remember { mutableStateOf(prefs.getFavoriteContacts()) }
+    var emergencyContacts by remember { mutableStateOf(prefs.getEmergencyContacts()) }
+
+    // Find My Device state
+    var findMyDeviceEnabled by remember { mutableStateOf(prefs.findMyDeviceEnabled) }
+    var findMyDeviceCustomPhrase by remember { mutableStateOf(prefs.findMyDeviceCustomPhrase) }
+    var findMyDevicePhraseSaved by remember { mutableStateOf(false) }
+
     val pendingSettingsNav by InAppNavigator.pendingSettingsCommand.collectAsState()
     LaunchedEffect(pendingSettingsNav?.id) {
         val cmd = pendingSettingsNav ?: return@LaunchedEffect
@@ -1398,58 +1450,6 @@ fun SettingsScreen(
         }
         InAppNavigator.consumeSettingsCommand(cmd.id)
     }
-
-    var screenAwarenessEnabled by remember { mutableStateOf(prefs.screenAwarenessEnabled) }
-    var adaptiveSamplingEnabled by remember { mutableStateOf(prefs.adaptiveSamplingEnabled) }
-    var screenMonitorQuality by remember { mutableStateOf(prefs.screenMonitorQuality) }
-    var selectedDisplayId by remember { mutableStateOf(prefs.selectedDisplayId) }
-    var qualitySaved by remember { mutableStateOf(true) }
-    var displaySaved by remember { mutableStateOf(true) }
-
-
-    // Tool toggles
-    var toolCallAnnounce by remember { mutableStateOf(prefs.toolCallAnnounce) }
-    var toolNotifications by remember { mutableStateOf(prefs.toolNotifications) }
-    var toolCamera by remember { mutableStateOf(prefs.toolCamera) }
-    var toolFlashlight by remember { mutableStateOf(prefs.toolFlashlight) }
-    var toolWhatsApp by remember { mutableStateOf(prefs.toolWhatsApp) }
-    var toolSMS by remember { mutableStateOf(prefs.toolSMS) }
-    var toolMaps by remember { mutableStateOf(prefs.toolMaps) }
-    var toolYouTube by remember { mutableStateOf(prefs.toolYouTube) }
-    var toolVolumeControl by remember { mutableStateOf(prefs.toolVolumeControl) }
-    var toolBrightnessControl by remember { mutableStateOf(prefs.toolBrightnessControl) }
-    var toolNetworkToggles by remember { mutableStateOf(prefs.toolNetworkToggles) }
-    var toolReminders by remember { mutableStateOf(prefs.toolReminders) }
-    var toolSpotify by remember { mutableStateOf(prefs.toolSpotify) }
-    var toolPhoneCalls by remember { mutableStateOf(prefs.toolPhoneCalls) }
-    var toolSystemInfo by remember { mutableStateOf(prefs.toolSystemInfo) }
-    var toolWeather by remember { mutableStateOf(prefs.toolWeather) }
-    var toolLocation by remember { mutableStateOf(prefs.toolLocation) }
-    var toolAppLauncher by remember { mutableStateOf(prefs.toolAppLauncher) }
-    var toolDrivingMode by remember { mutableStateOf(prefs.toolDrivingMode) }
-
-    // Driving Mode states
-    var isDrivingModeActive by remember { mutableStateOf(prefs.isDrivingModeActive) }
-    var drivingModeAutoReply by remember { mutableStateOf(prefs.drivingModeAutoReply) }
-    var drivingModeCustomMsg by remember { mutableStateOf(prefs.drivingModeCustomMessage) }
-    var drivingModeMsgSaved by remember { mutableStateOf(false) }
-    var drivingMissedCallsJson by remember { mutableStateOf(prefs.drivingModeMissedCalls) }
-
-    // WhatsApp Away Auto-Reply states
-    var whatsAppAwayAutoReply by remember { mutableStateOf(prefs.whatsAppAwayAutoReply) }
-    var whatsAppAwayCustomMsg by remember { mutableStateOf(prefs.whatsAppAwayCustomMessage) }
-    var whatsAppAwayMsgSaved by remember { mutableStateOf(false) }
-
-    var toolsExpanded by remember { mutableStateOf(false) }
-
-    // Favorites & Emergency state
-    var favoriteContacts by remember { mutableStateOf(prefs.getFavoriteContacts()) }
-    var emergencyContacts by remember { mutableStateOf(prefs.getEmergencyContacts()) }
-
-    // Find My Device state
-    var findMyDeviceEnabled by remember { mutableStateOf(prefs.findMyDeviceEnabled) }
-    var findMyDeviceCustomPhrase by remember { mutableStateOf(prefs.findMyDeviceCustomPhrase) }
-    var findMyDevicePhraseSaved by remember { mutableStateOf(false) }
 
     // Language Dialog state
     var showLanguageDialog by remember { mutableStateOf(false) }
