@@ -1599,7 +1599,11 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                                     toolLower == "read_screen" || toolLower == "screen_read" || toolLower.startsWith("read_app:") ||
                                     toolLower.startsWith("search:") || toolLower.startsWith("google:") ||
                                     toolLower.startsWith("web_search:") || toolLower.startsWith("gemini_search:") ||
-                                    toolLower.startsWith("khojo:") || toolLower.startsWith("amazon")
+                                    toolLower.startsWith("khojo:") || toolLower.startsWith("amazon") ||
+                                    toolLower.startsWith("app_toggle:") || toolLower.startsWith("navigate_app:") ||
+                                    toolLower.startsWith("open_section:") || toolLower.startsWith("goto_app:") ||
+                                    toolLower == "driving_mode_on" || toolLower == "driving_mode_off" ||
+                                    toolLower == "find_my_device_on" || toolLower == "find_my_device_off"
 
                             val isTouchGuardOn = toolLower == "touch_guard_on" || toolLower == "touch_guard:on" || toolLower == "anti_theft_on"
                             if (isTouchGuardOn) {

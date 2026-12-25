@@ -1395,6 +1395,7 @@ fun SettingsScreen(
     val pendingSettingsNav by InAppNavigator.pendingSettingsCommand.collectAsState()
     LaunchedEffect(pendingSettingsNav?.id) {
         val cmd = pendingSettingsNav ?: return@LaunchedEffect
+        val alreadyOnTargetPage = cmd.settingsPageKey != null && activePage?.name == cmd.settingsPageKey
         cmd.settingsPageKey?.let { key ->
             activePage = runCatching { SettingsPage.valueOf(key) }.getOrNull()
         }
@@ -1402,11 +1403,13 @@ fun SettingsScreen(
         if (cmd.openPrivacyShieldTest) showPrivacyShieldTest = true
         if (cmd.openAccessibilityDisclosure) showAccessibilityDisclosure = true
 
-        // Visible toggle: navigate first, pause briefly so user sees the screen, then flip the switch
+        // Visible toggle: flip instantly if already on page; otherwise pause briefly after navigation
         val tKey = cmd.toggleKey
         val tVal = cmd.toggleValue
         if (tKey != null && tVal != null) {
-            kotlinx.coroutines.delay(220L)
+            if (!alreadyOnTargetPage) {
+                kotlinx.coroutines.delay(180L)
+            }
             when (tKey) {
                 "privacy_shield" -> {
                     if (tVal) {
@@ -1433,6 +1436,22 @@ fun SettingsScreen(
                 "adaptive_sampling" -> {
                     adaptiveSamplingEnabled = tVal
                     prefs.adaptiveSamplingEnabled = tVal
+                }
+                "driving_mode" -> {
+                    isDrivingModeActive = tVal
+                    prefs.isDrivingModeActive = tVal
+                    if (tVal) {
+                        prefs.drivingModeMissedCalls = "[]"
+                        drivingMissedCallsJson = "[]"
+                    }
+                }
+                "sms_auto_reply" -> {
+                    drivingModeAutoReply = tVal
+                    prefs.drivingModeAutoReply = tVal
+                }
+                "whatsapp_auto_reply" -> {
+                    whatsAppAwayAutoReply = tVal
+                    prefs.whatsAppAwayAutoReply = tVal
                 }
                 "find_my_device" -> {
                     findMyDeviceEnabled = tVal

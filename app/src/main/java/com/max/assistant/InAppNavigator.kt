@@ -117,7 +117,7 @@ enum class InAppDestination(
         label = "Tools & Behavior Settings",
         tabIndex = 2,
         settingsPageKey = "TOOLS_BEHAVIOR",
-        aliases = listOf("tools_behavior", "tools", "behavior", "timeout", "call_control", "whatsapp_setting", "camera_setting")
+        aliases = listOf("tools_behavior", "tools", "behavior", "timeout", "call_control", "driving", "driving_mode", "sms_auto_reply", "auto_reply", "whatsapp_auto_reply", "whatsapp_away", "whatsapp_setting", "camera_setting")
     ),
     PHONE_CONTROL(
         key = "phone_control",
@@ -232,6 +232,12 @@ object InAppNavigator {
                 "adaptive_sampling" to InAppDestination.SCREEN_AWARENESS
             clean.contains("screen_awareness") || clean.contains("awareness") || clean.contains("vision_monitor") ->
                 "screen_awareness" to InAppDestination.SCREEN_AWARENESS
+            clean.contains("whatsapp_auto") || clean.contains("whatsapp_away") || clean.contains("away_reply") ->
+                "whatsapp_auto_reply" to InAppDestination.TOOLS_BEHAVIOR
+            clean.contains("sms_auto") || clean.contains("auto_reply") || clean.contains("driving_auto") || clean.contains("sms_reply") ->
+                "sms_auto_reply" to InAppDestination.TOOLS_BEHAVIOR
+            clean.contains("driving") ->
+                "driving_mode" to InAppDestination.TOOLS_BEHAVIOR
             clean.contains("find") || clean.contains("lost") ->
                 "find_my_device" to InAppDestination.FIND_MY_DEVICE
             clean.contains("call_announce") || clean.contains("announce") ->
@@ -269,7 +275,7 @@ object InAppNavigator {
         - To navigate directly inside Vash AI, emit: [TOOL:navigate_app:DESTINATION_KEY]
         - To VISIBLY navigate to a Settings page AND flip a toggle right in front of the user (never silently in background), emit:
           [TOOL:app_toggle:TOGGLE_KEY:on] or [TOOL:app_toggle:TOGGLE_KEY:off]
-        - Toggle keys: privacy_shield, screen_awareness, adaptive_sampling, find_my_device, call_control, call_announce
+        - Toggle keys: privacy_shield, screen_awareness, adaptive_sampling, find_my_device, driving_mode, sms_auto_reply, whatsapp_auto_reply, call_control, call_announce
         - Destinations:
           • home: Home screen (Arc Reactor, Tap to Talk, Quick Actions, Weather, Storage, RAM)
           • chat: Chat & History tab (text chat & past conversations)

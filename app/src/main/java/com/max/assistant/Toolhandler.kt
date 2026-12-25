@@ -1270,7 +1270,8 @@ object ToolHandler {
                 } else {
                     prefs.isDrivingModeActive = true
                     prefs.drivingModeMissedCalls = "[]"
-                    "Driving Mode on kar diya hai Boss. Ab main incoming calls ko reject karke auto SMS reply bhej dungi."
+                    InAppNavigator.navigateAndToggle(context, "driving_mode", true)
+                    "Driving Mode on kar diya hai Boss. Ab incoming calls reject karke auto SMS reply bheja jayega."
                 }
             }
 
@@ -1281,21 +1282,25 @@ object ToolHandler {
                     prefs.isDrivingModeActive = false
                     val missedCallsLog = prefs.drivingModeMissedCalls
                     prefs.drivingModeMissedCalls = "[]"
+                    InAppNavigator.navigateAndToggle(context, "driving_mode", false)
                     val summary = buildDrivingModeSummary(context, missedCallsLog)
                     "Driving Mode off kar diya hai Boss. $summary"
                 } else {
+                    InAppNavigator.navigateAndToggle(context, "driving_mode", false)
                     "Driving Mode already off tha Boss!"
                 }
             }
 
             tool == "find_my_device_on" -> {
                 prefs.findMyDeviceEnabled = true
+                InAppNavigator.navigateAndToggle(context, "find_my_device", true)
                 val callName = prefs.callName
                 "Find My Device mode on kar diya hai $callName. Ab emergency messages aane par live location, battery status aur automatic call back activate rahega."
             }
 
             tool == "find_my_device_off" -> {
                 prefs.findMyDeviceEnabled = false
+                InAppNavigator.navigateAndToggle(context, "find_my_device", false)
                 val callName = prefs.callName
                 "Find My Device mode off kar diya hai $callName."
             }
