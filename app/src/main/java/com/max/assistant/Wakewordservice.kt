@@ -2671,6 +2671,14 @@ class WakeWordService : Service(),
             setViewTreeSavedStateRegistryOwner(this@WakeWordService)
             setContent {
                 Box(modifier = Modifier.fillMaxSize()) {
+                    EdgeGlowOverlay(
+                        isUserSpeaking = isUserSpeakingState.value,
+                        isMJSpeaking   = isMAXSpeakingState.value,
+                        isConnected    = isConnectedState.value,
+                        shouldDismiss  = shouldDismissState.value,
+                        isNovaActive   = isNovaActiveState.value
+                    )
+
                     val coords = ghostPointerCoordinates.value
                     if (coords != null) {
                         GhostPointerRipple(coords) {
@@ -2681,32 +2689,15 @@ class WakeWordService : Service(),
             }
         }
 
-        val barParams = DraggableBar.layoutParams(this, cutoutTopPx)
-        val barView = ComposeView(this).apply {
-            setViewTreeLifecycleOwner(this@WakeWordService)
-            setViewTreeViewModelStoreOwner(this@WakeWordService)
-            setViewTreeSavedStateRegistryOwner(this@WakeWordService)
-            setContent {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    EdgeGlowOverlay(
-                        isUserSpeaking  = isUserSpeakingState.value,
-                        isMJSpeaking    = isMAXSpeakingState.value,
-                        isConnected     = isConnectedState.value,
-                        shouldDismiss   = shouldDismissState.value,
-                        isNovaActive    = isNovaActiveState.value,
-                        audioLevel      = audioLevelState.value,
-                        ambientTopStrip = adaptiveBackdropState.value,
-                        adaptiveColors  = adaptivePaletteState.value,
-                        topCutoutPx     = topCutoutPxState.value
-                    )
-                }
-            }
-        }
-        windowManager?.let { DraggableBar.attach(barView, it, barParams) }
-
         overlayView = view
-        barOverlayView = barView
-        attachOverlayWithAdaptiveGlass(view, params, barView, barParams, screenW, screenH, cutoutTopPx, dm.density)
+        barOverlayView = null
+        try {
+            windowManager?.addView(view, params)
+            Log.d(TAG, "✅ EdgeGlow notch overlay shown (isNova=${isNovaActiveState.value})")
+        } catch (e: Exception) {
+            Log.e(TAG, "showOverlay failed: ${e.message}")
+            endConversation(caller = "showOverlay", reason = "WindowManager addView error")
+        }
     }
 
     /**
