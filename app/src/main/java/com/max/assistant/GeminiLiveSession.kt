@@ -1246,7 +1246,6 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
     private var pendingGreetingTrigger = false
 
     @Volatile
-    @Volatile
     var boundPersonaIsNova: Boolean = forcedPersonaIsNova ?: AppPreferences.getInstance(context).isNovaActive
         private set
 
