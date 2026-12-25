@@ -220,6 +220,10 @@ class WakeWordService : Service(),
     private var connectSpeechFrames = 0
     @Volatile
     private var maxConnectRms = 0.0
+    @Volatile
+    private var connectNoiseFloorRms = 0.0
+    @Volatile
+    private var connectFramesSeen = 0
     // ══════════════════════════════════════════════════════
     // SILENCE TIMER (Respects user-configured maxActiveTimeout, min 5s)
     // ══════════════════════════════════════════════════════
@@ -1929,11 +1933,33 @@ class WakeWordService : Service(),
                         sumSq += (s * s).toDouble()
                     }
                     val rms = if (count > 0) kotlin.math.sqrt(sumSq / count) else 0.0
+                    connectFramesSeen++
                     if (rms > maxConnectRms) maxConnectRms = rms
-                    if (rms > 950.0 || isUserSpeakingState.value) {
+
+                    // Adaptive ambient/fan noise floor:
+                    // First 3 frames seed the floor (lets fan/AC hum establish its baseline).
+                    // Afterwards, floor drops quickly in quiet moments and rises slowly on steady noise.
+                    if (connectFramesSeen <= 3) {
+                        connectNoiseFloorRms = if (connectFramesSeen == 1) rms
+                        else (connectNoiseFloorRms * 0.55) + (rms * 0.45)
+                    } else if (rms < connectNoiseFloorRms) {
+                        connectNoiseFloorRms = (connectNoiseFloorRms * 0.70) + (rms * 0.30)
+                    } else if (rms < connectNoiseFloorRms * 1.45) {
+                        connectNoiseFloorRms = (connectNoiseFloorRms * 0.94) + (rms * 0.06)
+                    }
+
+                    // Real speech must rise clearly ABOVE the steady fan/ambient floor (not flat noise)
+                    // AND exceed a safe absolute floor, sustained for 5 consecutive frames.
+                    // Never OR with stale isUserSpeakingState here (wake-word tail / fan can stick it true).
+                    val speechThreshold = kotlin.math.max(1250.0, connectNoiseFloorRms * 1.95)
+                    if (connectFramesSeen > 3 && rms > speechThreshold) {
                         connectSpeechFrames++
-                        if (connectSpeechFrames >= 4 || isUserSpeakingState.value) {
+                        if (connectSpeechFrames >= 5) {
                             speechDetectedDuringConnect = true
+                            Log.d(
+                                TAG,
+                                "🎙️ Real speech during connect (rms=${rms.toInt()}, floor=${connectNoiseFloorRms.toInt()}, thr=${speechThreshold.toInt()})"
+                            )
                         }
                     } else {
                         connectSpeechFrames = 0
@@ -2254,16 +2280,22 @@ class WakeWordService : Service(),
         val isNovaWake = novaTokens.contains(wakeToken)
         val currentIsNova = prefs.activeAssistantPersona.equals("nova", ignoreCase = true)
         if (isNovaWake && !currentIsNova) {
-            prefs.activeAssistantPersona = "nova"
-            isNovaActiveState.value = true
-            try { prewarmedSession?.disconnect(caller = "wakeWord", reason = "Switched to nova via wake word") } catch (_: Exception) {}
-            prewarmedSession = null
-            Log.i(TAG, "🎙️ Wake word 'Nova' detected -> switching active persona to NOVA (Charon)")
+            if (SubscriptionManager.activePlan.value == PlanTier.MAX) {
+                prefs.activeAssistantPersona = "nova"
+                isNovaActiveState.value = true
+                val oldPrewarmed = prewarmedSession
+                prewarmedSession = null
+                try { oldPrewarmed?.disconnect(caller = "wakeWord", reason = "Switched to nova via wake word") } catch (_: Exception) {}
+                Log.i(TAG, "🎙️ Wake word 'Nova' detected -> switching active persona to NOVA (Charon)")
+            } else {
+                Log.i(TAG, "🔒 Wake word 'Nova' ignored — MAX plan required")
+            }
         } else if (!isNovaWake && currentIsNova) {
             prefs.activeAssistantPersona = "max"
             isNovaActiveState.value = false
-            try { prewarmedSession?.disconnect(caller = "wakeWord", reason = "Switched to max via wake word") } catch (_: Exception) {}
+            val oldPrewarmed = prewarmedSession
             prewarmedSession = null
+            try { oldPrewarmed?.disconnect(caller = "wakeWord", reason = "Switched to max via wake word") } catch (_: Exception) {}
             Log.i(TAG, "🎙️ Wake word 'Max' detected -> switching active persona to MAX (Aoede)")
         }
     }
@@ -2515,6 +2547,9 @@ class WakeWordService : Service(),
         speechDetectedDuringConnect = false
         connectSpeechFrames = 0
         maxConnectRms = 0.0
+        connectNoiseFloorRms = 0.0
+        connectFramesSeen = 0
+        isUserSpeakingState.value = false
         val wakeReason = if (command.isNullOrBlank()) "Wake word 'max' detected" else "Wake word 'max' with command: '$command'"
         ConversationalStateManager.transitionTo(ConversationalState.LISTENING, wakeReason, "WakeWordService")
         VoiceSessionController.transitionTo(VoiceSessionState.CONNECTING_GEMINI, caller = "onWakeWordDetected", reason = wakeReason)
@@ -3063,7 +3098,11 @@ class WakeWordService : Service(),
         }
     }
 
-    private fun createGeminiSession(apiKey: String, effectiveGenId: Long): GeminiLiveSession {
+    private fun createGeminiSession(
+        apiKey: String,
+        effectiveGenId: Long,
+        forcedPersonaIsNova: Boolean? = null
+    ): GeminiLiveSession {
         return GeminiLiveSession(
             apiKey = apiKey,
             db = db,
@@ -3123,6 +3162,7 @@ class WakeWordService : Service(),
             },
             skipGreeting = true,
             generationId = effectiveGenId,
+            forcedPersonaIsNova = forcedPersonaIsNova,
             onRawAudioReceived = { rawAudio ->
                 if (VoiceSessionController.currentState.value == VoiceSessionState.CONVERSATION) {
                     Log.i("VoiceSession", "[VOICE] GEMINI_AUDIO_RECEIVED")
@@ -3173,22 +3213,26 @@ class WakeWordService : Service(),
 
         if (!command.isNullOrBlank()) {
             Log.i(TAG, "⚡ Wake command present — skipping greeting and executing directly: '$command'")
-            geminiSession?.injectMessage(
-                "[SYSTEM] User woke you up and directly asked: \"$command\". Do NOT greet or say 'Ji Boss, boliye'. If this is a task/action (or multiple tasks), emit ZERO spoken words and ONLY the separate [TOOL:...] tag(s) in exact order right now. Speak ONLY if it is a question or casual conversation."
-            )
-        } else if (hadSpeechDuringConnect || isUserSpeakingState.value) {
-            // User already started speaking during connect — DO NOT interrupt with a greeting!
-            Log.i(TAG, "🎙️ Speech detected during connect — skipping greeting so user's task runs directly")
+            if (command.trimStart().startsWith("[SYSTEM]")) {
+                // Inject system handoff prompts directly without double-wrapping
+                geminiSession?.injectMessage(command)
+            } else {
+                geminiSession?.injectMessage(
+                    "[SYSTEM] User woke you up and directly asked: \"$command\". Do NOT greet or say 'Ji Boss, boliye'. If this is a task/action (or multiple tasks), emit ZERO spoken words and ONLY the separate [TOOL:...] tag(s) in exact order right now. Speak ONLY if it is a question or casual conversation."
+                )
+            }
+        } else if (hadSpeechDuringConnect) {
+            // Real speech rose clearly above the ambient/fan noise floor during connect — skip greeting!
+            Log.i(TAG, "🎙️ Real speech detected during connect — skipping greeting so user's task runs directly")
         } else {
             // Instant greeting optimization:
             // - Cold connect already waited for WebSocket setup while buffering audio; if user stayed
-            //   silent the entire time, greet IMMEDIATELY (0ms extra wait).
+            //   silent (even with fan/AC noise), greet IMMEDIATELY (0ms extra wait).
             // - Pre-warmed instant wake waits only a crisp 140ms (20ms polling) so speaking a command
             //   right after "Max" still cancels the greeting and executes directly.
             val checkWindowMs = if (wasPrewarmed) 140L else 0L
             if (checkWindowMs == 0L) {
-                if (!isUserSpeakingState.value &&
-                    !isToolExecuting &&
+                if (!isToolExecuting &&
                     !isMAXSpeakingState.value &&
                     geminiSession?.hasActiveSpeechOrWork() != true
                 ) {
@@ -3238,13 +3282,16 @@ class WakeWordService : Service(),
         val normalized = if (targetPersona.equals("nova", ignoreCase = true) &&
             SubscriptionManager.activePlan.value == PlanTier.MAX
         ) "nova" else "max"
+        val isNovaTarget = (normalized == "nova")
         prefs.activeAssistantPersona = normalized
-        isNovaActiveState.value = (normalized == "nova")
+        isNovaActiveState.value = isNovaTarget
 
-        try {
-            prewarmedSession?.disconnect(caller = "switchPersona", reason = "Persona switched to $normalized")
-        } catch (_: Exception) {}
+        // Null references BEFORE disconnect() so stale DISCONNECTED events never kill the switch
+        val oldPrewarmed = prewarmedSession
         prewarmedSession = null
+        try {
+            oldPrewarmed?.disconnect(caller = "switchPersona", reason = "Persona switched to $normalized")
+        } catch (_: Exception) {}
 
         val isCurrentlyLive = geminiSession != null ||
             VoiceSessionController.currentState.value == VoiceSessionState.CONVERSATION ||
@@ -3257,22 +3304,33 @@ class WakeWordService : Service(),
 
         mainScope.launch {
             try {
-                try {
-                    geminiSession?.disconnect(caller = "switchPersona", reason = "Switching live session to $normalized")
-                } catch (_: Exception) {}
+                // Null reference BEFORE disconnect() so the old session's collector ignores DISCONNECTED
+                val oldSession = geminiSession
                 geminiSession = null
+                try {
+                    oldSession?.disconnect(caller = "switchPersona", reason = "Switching live session to $normalized")
+                } catch (_: Exception) {}
                 audioPlayer?.stopAndClear()
-                delay(240)
+                delay(220)
 
                 val nextGen = VoiceSessionController.nextGeneration()
                 val callName = prefs.callName
                 val handoffCmd = if (speakHandoff) {
-                    if (normalized == "nova") {
-                        "[SYSTEM] Max has just been turned off and you (NOVA) are now active. Greet $callName briefly in 1 short sentence as Nova and ask how you can help."
+                    if (isNovaTarget) {
+                        "[SYSTEM] Max has just been turned off and you (NOVA, male assistant) are now active. Greet $callName briefly in 1 short sentence as Nova and ask how you can help."
                     } else {
-                        "[SYSTEM] Nova has just been turned off and you (MAX) are now active. Greet $callName briefly in 1 short sentence as Max and ask how you can help."
+                        "[SYSTEM] Nova has just been turned off and you (MAX, female assistant) are now active. Greet $callName briefly in 1 short sentence as Max and ask how you can help."
                     }
                 } else null
+
+                // Re-assert persona right before reconnecting so notch UI & voice stay 100% locked
+                prefs.activeAssistantPersona = normalized
+                isNovaActiveState.value = isNovaTarget
+                VoiceSessionController.transitionTo(
+                    VoiceSessionState.CONNECTING_GEMINI,
+                    caller = "switchAssistantPersona",
+                    reason = "Reconnecting as $normalized"
+                )
                 connectGemini(initialCommand = handoffCmd, generationId = nextGen)
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to switch assistant persona: ${e.message}", e)
@@ -3404,10 +3462,12 @@ class WakeWordService : Service(),
             return
         }
 
+        val oldSession = geminiSession
+        geminiSession = null
         try {
-            geminiSession?.disconnect(caller = "connectGemini", reason = "New session requested")
+            oldSession?.disconnect(caller = "connectGemini", reason = "New session requested")
         } catch (e: Exception) {}
-        val session = createGeminiSession(apiKey, effectiveGenId)
+        val session = createGeminiSession(apiKey, effectiveGenId, forcedPersonaIsNova = desiredIsNova)
         geminiSession = session
         session.connect()
 

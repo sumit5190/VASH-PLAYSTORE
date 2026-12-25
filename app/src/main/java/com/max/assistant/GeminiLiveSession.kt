@@ -39,7 +39,8 @@ class GeminiLiveSession(
     private val onToolFinished: ((String) -> Unit)? = null,
     private val onInterrupted: (() -> Unit)? = null,
     val generationId: Long = 0L,
-    private val onRawAudioReceived: ((ByteArray) -> Unit)? = null
+    private val onRawAudioReceived: ((ByteArray) -> Unit)? = null,
+    private val forcedPersonaIsNova: Boolean? = null
 ) {
     companion object {
         private const val TAG = "GeminiLiveSession"
@@ -573,10 +574,10 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                             put("thinking_level", "low")
                         }
                     })
-                    val isNovaForSession = AppPreferences.getInstance(context).isNovaActive
+                    val isNovaForSession = forcedPersonaIsNova ?: AppPreferences.getInstance(context).isNovaActive
                     boundPersonaIsNova = isNovaForSession
                     val selectedVoice = if (isNovaForSession) "Charon" else "Aoede"
-                    Log.i(TAG, "🎙️ [PERSONA_LOCK] Session bound to ${if (isNovaForSession) "NOVA (Charon/male)" else "MAX (Aoede/female)"}")
+                    Log.i(TAG, "🎙️ [PERSONA_LOCK] Session bound to ${if (isNovaForSession) "NOVA (Charon/male)" else "MAX (Aoede/female)"} (forced=$forcedPersonaIsNova)")
                     put("speech_config", JSONObject().apply {
                         put("voice_config", JSONObject().apply {
                             put("prebuilt_voice_config", JSONObject().apply {
@@ -1245,7 +1246,8 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
     private var pendingGreetingTrigger = false
 
     @Volatile
-    var boundPersonaIsNova: Boolean = false
+    @Volatile
+    var boundPersonaIsNova: Boolean = forcedPersonaIsNova ?: AppPreferences.getInstance(context).isNovaActive
         private set
 
     fun hasActiveSpeechOrWork(): Boolean {
