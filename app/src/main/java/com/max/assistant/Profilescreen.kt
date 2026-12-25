@@ -193,6 +193,26 @@ private fun ProfileMainContent(
     var showFaqDialog by remember { mutableStateOf(false) }
     var showSecurityInfoDialog by remember { mutableStateOf(false) }
 
+    val pendingProfileNav by InAppNavigator.pendingProfileCommand.collectAsState()
+    LaunchedEffect(pendingProfileNav?.id) {
+        val cmd = pendingProfileNav ?: return@LaunchedEffect
+        when (cmd.profileAction) {
+            "HELP" -> {
+                helpInitialCategory = "Account & Login"
+                showHelpDialog = true
+            }
+            "FAQ" -> showFaqDialog = true
+            "ABOUT" -> showAboutUsDialog = true
+            "SECURITY" -> showSecurityInfoDialog = true
+            "EDIT_NAME" -> showEditNameDialog = true
+            "LOGOUT" -> showLogoutDialog = true
+            "RESTORE" -> SubscriptionManager.queryActiveSubscriptions()
+            "PRIVACY_POLICY" -> runCatching { uriHandler.openUri(AppConfig.PRIVACY_POLICY_URL) }
+            "TERMS" -> runCatching { uriHandler.openUri(AppConfig.TERMS_OF_SERVICE_URL) }
+        }
+        InAppNavigator.consumeProfileCommand(cmd.id)
+    }
+
     val avatarBitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
         initialValue = null,
         userPhotoPath,
@@ -942,7 +962,7 @@ private fun ProfileBottomSections(
             title = "Gemini API Key",
             subtitle = if (hasApiKey) "Connected • Google Gemini" else "Not configured",
             iconTint = if (hasApiKey) proGreen else warnAmber,
-            onClick = onOpenFeatures
+            onClick = { InAppNavigator.navigate(context, "gemini_api") }
         )
         ProfileDivider()
         ProfileRowItem(

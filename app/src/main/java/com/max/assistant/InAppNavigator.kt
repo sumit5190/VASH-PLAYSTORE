@@ -10,6 +10,7 @@ data class InAppNavCommand(
     val id: Long = System.nanoTime(),
     val tabIndex: Int,
     val settingsPageKey: String? = null,
+    val profileAction: String? = null,
     val openSubscription: Boolean = false,
     val openGeminiKeySheet: Boolean = false,
     val openPrivacyShieldTest: Boolean = false,
@@ -24,6 +25,7 @@ enum class InAppDestination(
     val label: String,
     val tabIndex: Int,
     val settingsPageKey: String? = null,
+    val profileAction: String? = null,
     val openSubscription: Boolean = false,
     val openGeminiKeySheet: Boolean = false,
     val openPrivacyShieldTest: Boolean = false,
@@ -52,7 +54,70 @@ enum class InAppDestination(
         key = "profile",
         label = "Profile",
         tabIndex = 3,
-        aliases = listOf("profile", "account", "my_account", "help", "faq", "about", "logout", "privacy_policy", "terms")
+        aliases = listOf("profile", "account", "my_account")
+    ),
+    PROFILE_HELP(
+        key = "help",
+        label = "Help & Support",
+        tabIndex = 3,
+        profileAction = "HELP",
+        aliases = listOf("help", "support", "help_request", "feedback", "app_feedback", "issue", "complaint")
+    ),
+    PROFILE_FAQ(
+        key = "faq",
+        label = "FAQs & Quick Guide",
+        tabIndex = 3,
+        profileAction = "FAQ",
+        aliases = listOf("faq", "faqs", "quick_guide", "guide", "questions")
+    ),
+    PROFILE_ABOUT(
+        key = "about",
+        label = "About Vash AI",
+        tabIndex = 3,
+        profileAction = "ABOUT",
+        aliases = listOf("about", "about_us", "about_vash", "about_max")
+    ),
+    PROFILE_SECURITY(
+        key = "security",
+        label = "Account & Device Protection",
+        tabIndex = 3,
+        profileAction = "SECURITY",
+        aliases = listOf("security", "device_protection", "account_protection", "device_lock")
+    ),
+    PROFILE_EDIT_NAME(
+        key = "edit_name",
+        label = "Edit Profile Name",
+        tabIndex = 3,
+        profileAction = "EDIT_NAME",
+        aliases = listOf("edit_name", "change_name", "rename_profile", "update_name")
+    ),
+    PROFILE_LOGOUT(
+        key = "logout",
+        label = "Sign Out",
+        tabIndex = 3,
+        profileAction = "LOGOUT",
+        aliases = listOf("logout", "sign_out", "signout", "log_out")
+    ),
+    PROFILE_RESTORE(
+        key = "restore_purchase",
+        label = "Restore Purchase",
+        tabIndex = 3,
+        profileAction = "RESTORE",
+        aliases = listOf("restore_purchase", "restore", "sync_plan", "sync_subscription")
+    ),
+    PROFILE_PRIVACY_POLICY(
+        key = "privacy_policy",
+        label = "Privacy Policy",
+        tabIndex = 3,
+        profileAction = "PRIVACY_POLICY",
+        aliases = listOf("privacy_policy", "policy")
+    ),
+    PROFILE_TERMS(
+        key = "terms",
+        label = "Terms of Service",
+        tabIndex = 3,
+        profileAction = "TERMS",
+        aliases = listOf("terms", "terms_of_service", "tos")
     ),
     SUBSCRIPTION(
         key = "subscription",
@@ -180,6 +245,9 @@ object InAppNavigator {
     private val _pendingSettingsCommand = MutableStateFlow<InAppNavCommand?>(null)
     val pendingSettingsCommand: StateFlow<InAppNavCommand?> = _pendingSettingsCommand.asStateFlow()
 
+    private val _pendingProfileCommand = MutableStateFlow<InAppNavCommand?>(null)
+    val pendingProfileCommand: StateFlow<InAppNavCommand?> = _pendingProfileCommand.asStateFlow()
+
     fun consumeTabCommand(id: Long) {
         if (_pendingTabCommand.value?.id == id) {
             _pendingTabCommand.value = null
@@ -192,11 +260,18 @@ object InAppNavigator {
         }
     }
 
+    fun consumeProfileCommand(id: Long) {
+        if (_pendingProfileCommand.value?.id == id) {
+            _pendingProfileCommand.value = null
+        }
+    }
+
     fun navigate(context: Context, rawDestination: String): InAppDestination? {
         val dest = InAppDestination.resolve(rawDestination) ?: return null
         val cmd = InAppNavCommand(
             tabIndex = dest.tabIndex,
             settingsPageKey = dest.settingsPageKey,
+            profileAction = dest.profileAction,
             openSubscription = dest.openSubscription,
             openGeminiKeySheet = dest.openGeminiKeySheet,
             openPrivacyShieldTest = dest.openPrivacyShieldTest,
@@ -208,6 +283,9 @@ object InAppNavigator {
             dest.openPrivacyShieldTest || dest.openAccessibilityDisclosure
         ) {
             _pendingSettingsCommand.value = cmd
+        }
+        if (dest.profileAction != null) {
+            _pendingProfileCommand.value = cmd
         }
 
         // Bring Vash AI MainActivity to front if user invoked navigation from another app
@@ -280,7 +358,16 @@ object InAppNavigator {
           • home: Home screen (Arc Reactor, Tap to Talk, Quick Actions, Weather, Storage, RAM)
           • chat: Chat & History tab (text chat & past conversations)
           • settings: Settings main page (search bar & all categories)
-          • profile: Profile tab (Account, Help Request, FAQs, About Us, Privacy Policy, Terms, Security, Logout)
+          • profile: Profile tab (main account overview)
+          • help: Profile -> Send a Help Request / Feedback dialog
+          • faq: Profile -> FAQs & Quick Guide dialog
+          • about: Profile -> About Vash AI & Max dialog
+          • security: Profile -> Account & Device Protection dialog
+          • edit_name: Profile -> Edit Profile Name dialog
+          • logout: Profile -> Sign Out confirmation dialog
+          • restore_purchase: Profile -> Restore Purchase sync
+          • privacy_policy: Profile -> Privacy Policy webpage
+          • terms: Profile -> Terms of Service webpage
           • subscription: Upgrade / Plans & Subscription modal (Free ₹0, Basic ₹59, Standard ₹149, Max ₹239)
           • gemini_api: Settings -> Gemini API Key (add/update API key sheet)
           • voice: Settings -> Voice (Mic, Wake Word Training, Voice Lock Auth, Max/Nova persona, Proactive nudges)
