@@ -2738,11 +2738,15 @@ class WakeWordService : Service(),
             setContent {
                 Box(modifier = Modifier.fillMaxSize()) {
                     EdgeGlowOverlay(
-                        isUserSpeaking = isUserSpeakingState.value,
-                        isMJSpeaking   = isMAXSpeakingState.value,
-                        isConnected    = isConnectedState.value,
-                        shouldDismiss  = shouldDismissState.value,
-                        isNovaActive   = isNovaActiveState.value
+                        isUserSpeaking  = isUserSpeakingState.value,
+                        isMJSpeaking    = isMAXSpeakingState.value,
+                        isConnected     = isConnectedState.value,
+                        shouldDismiss   = shouldDismissState.value,
+                        isNovaActive    = isNovaActiveState.value,
+                        audioLevel      = audioLevelState.value,
+                        ambientTopStrip = adaptiveBackdropState.value,
+                        adaptiveColors  = adaptivePaletteState.value,
+                        topCutoutPx     = topCutoutPxState.value
                     )
                 }
             }
