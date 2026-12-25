@@ -169,9 +169,9 @@ object HelpMaxEmergencyManager {
                 val areaShort = addressText?.take(30)?.let { " ($it)" } ?: ""
                 val emergencySms = "HELP MAX $ownerName: $locPart$areaShort | Battery: $batteryStatus | $time | Calling you.".take(160)
 
-                Log.i(TAG, "📤 Sending emergency SMS to $cleanNumber (len=${emergencySms.length}):\n$emergencySms")
-                val smsSent = MJSmsManager.sendSmsToNumber(context, cleanNumber, emergencySms)
-                Log.i(TAG, "📤 Emergency SMS send result: $smsSent")
+                Log.i(TAG, "📤 Opening emergency SMS composer for $cleanNumber (len=${emergencySms.length}):\n$emergencySms")
+                val smsSent = MJSmsManager.openSmsComposer(context, cleanNumber, emergencySms)
+                Log.i(TAG, "📤 Emergency SMS composer open result: $smsSent")
 
                 // 3. Give cellular radio time to transmit SMS before opening voice call
                 delay(3500L)

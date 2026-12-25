@@ -2,7 +2,7 @@
 
 Package ID: `com.max.assistant`  
 App Name: `Vash AI`  
-Version: `1.6` (`versionCode = 7`, `targetSdk = 36`)  
+Version: `1.8` (`versionCode = 9`, `targetSdk = 36`)  
 Privacy Policy: `https://novavoiceassistant.com/privacy-policy`  
 Terms of Service: `https://novavoiceassistant.com/terms`
 
@@ -76,8 +76,11 @@ PRIVACY & CONTROL
   - Clickable **Terms of Service** and **Privacy Policy** links
 - **AI Call Screening add-on paused for this release** (`CallScreeningManager.FEATURE_ENABLED_FOR_RELEASE = false`): upsell popup, Settings card, call diversion (`*67*`), and server sync are all stopped so it is not included in Google Play review.
 
-### Fix 4 — SMS / Call Log Permissions Declaration
-- **Removed unused `READ_CALL_LOG` and `READ_SMS`** from `AndroidManifest.xml` and `MainActivity.kt`.
+### Fix 4 — SMS / Call Log Permissions Declaration (Updated for v1.8 / vc9)
+- **Removed `READ_CALL_LOG`, `READ_SMS`, and `RECEIVE_SMS`** from `AndroidManifest.xml` and `MainActivity.kt` (and removed `HelpMaxSmsReceiver` from manifest; `"help max"` continues to work via `MJNotificationListener`).
+- **Restricted `SEND_SMS` strictly to Emergency SOS** (`EmergencySOSManager` & `HelpMaxEmergencyManager`).
+  - General voice SMS (`Toolhandler.kt` / `MJSmsManager.openSmsComposer`) now opens the default SMS app via `Intent.ACTION_SENDTO` (`smsto:`), which requires zero SMS permissions.
+  - Driving Mode auto-reply direct `SEND_SMS` (`Wakewordservice.kt`) is disabled to stay strictly within the emergency-only use case.
 - In **Play Console → App content → SMS and Call Log permissions**, update your **Permissions Declaration Form**:
   - ❌ **UNCHECK** `Default Assistant handler` *(the app does not implement `VoiceInteractionService` / default assistant role)*
   - ❌ **UNCHECK** `Device Automation`

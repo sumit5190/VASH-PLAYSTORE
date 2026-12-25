@@ -156,7 +156,7 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.StartActivityForResult()
     ) { nextPermStep() }
 
-    /** Step 7 — SEND_SMS + RECEIVE_SMS (Emergency SOS & user-requested SMS) */
+    /** Step 7 — SEND_SMS (Emergency SOS only; RECEIVE_SMS removed for Play policy compliance) */
     private val smsPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { _ -> nextPermStep() }
@@ -272,15 +272,11 @@ class MainActivity : ComponentActivity() {
                 else nextPermStep()
             }
 
-            // 3 — READ_CONTACTS + WRITE_CONTACTS
+            // 3 — READ_CONTACTS (WRITE_CONTACTS removed since not declared in manifest)
             3 -> {
-                val needed = listOf(
-                    Manifest.permission.READ_CONTACTS,
-                    Manifest.permission.WRITE_CONTACTS
-                ).filter {
-                    ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
-                }
-                if (needed.isNotEmpty()) contactPermLauncher.launch(needed.toTypedArray())
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS)
+                    != PackageManager.PERMISSION_GRANTED
+                ) contactPermLauncher.launch(arrayOf(Manifest.permission.READ_CONTACTS))
                 else nextPermStep()
             }
 
@@ -324,18 +320,8 @@ class MainActivity : ComponentActivity() {
                 } else nextPermStep()
             }
 
-            // 7 — SMS (SEND_SMS, RECEIVE_SMS) — READ_SMS removed for Play policy compliance
-            7 -> {
-                val needed = listOf(
-                    Manifest.permission.SEND_SMS,
-                    Manifest.permission.RECEIVE_SMS
-                ).filter {
-                    ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
-                }
-                if (needed.isNotEmpty()) {
-                    smsPermLauncher.launch(needed.toTypedArray())
-                } else nextPermStep()
-            }
+            // 7 — SMS REMOVED (SEND_SMS, RECEIVE_SMS, READ_SMS all removed for Play policy compliance)
+            7 -> nextPermStep()
 
             // 8 — LOCATION (weather)
             8 -> {
@@ -395,20 +381,9 @@ class MainActivity : ComponentActivity() {
                 else nextPermStep()
             }
 
-// 13 — STORAGE
+// 13 — STORAGE (Android 12 and below only; Android 13+ needs no READ_MEDIA_* permission for MediaStore saves)
             13 -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    // Android 13+
-                    val needed = listOf(
-                        Manifest.permission.READ_MEDIA_IMAGES,
-                        Manifest.permission.READ_MEDIA_VIDEO
-                    ).filter {
-                        ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
-                    }
-                    if (needed.isNotEmpty()) storagePermLauncher.launch(needed.toTypedArray())
-                    else nextPermStep()
-                } else {
-                    // Android 12 and below
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
                     val needed = listOf(
                         Manifest.permission.WRITE_EXTERNAL_STORAGE,
                         Manifest.permission.READ_EXTERNAL_STORAGE
@@ -417,6 +392,8 @@ class MainActivity : ComponentActivity() {
                     }
                     if (needed.isNotEmpty()) storagePermLauncher.launch(needed.toTypedArray())
                     else nextPermStep()
+                } else {
+                    nextPermStep()
                 }
             }
 
@@ -1585,14 +1562,14 @@ fun BottomNav(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(98.dp),
+            .height(114.dp),
         contentAlignment = Alignment.BottomCenter
     ) {
         // Zero-Allocation Organic Liquid Wave Canvas
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(86.dp)
+                .height(102.dp)
                 .align(Alignment.BottomCenter)
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
@@ -1751,7 +1728,7 @@ fun BottomNav(
                 modifier = Modifier
                     .fillMaxSize()
                     .navigationBarsPadding()
-                    .padding(top = 24.dp, bottom = 4.dp),
+                    .padding(top = 38.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -1810,7 +1787,7 @@ fun BottomNav(
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 10.dp)
+                .padding(bottom = 18.dp)
                 .size(width = 76.dp, height = 64.dp)
                 .graphicsLayer {
                     val breath = 1f + 0.035f * kotlin.math.sin(masterPhase * 4f)

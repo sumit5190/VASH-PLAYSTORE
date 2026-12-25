@@ -2878,8 +2878,8 @@ object ToolHandler {
                 val number = match.number
                 val name = match.name
                 clearPendingState()
-                MJSmsManager.sendSmsToNumber(number, message)
-                return "$name ko SMS bhej diya Boss!"
+                val opened = MJSmsManager.openSmsComposer(context, number, message)
+                return if (opened) "$name ke liye SMS open kar diya Boss!" else "SMS app open nahi ho saka Boss!"
             }
         }
 
@@ -2887,7 +2887,7 @@ object ToolHandler {
         return when (result) {
             is MJSmsManager.SmsResult.Success -> {
                 clearPendingState()
-                "${result.name} ko SMS bhej diya Boss!"
+                "${result.name} ke liye SMS open kar diya Boss!"
             }
             is MJSmsManager.SmsResult.MultipleContacts -> {
                 pendingAction = PendingActionType.SMS
@@ -3156,8 +3156,8 @@ object ToolHandler {
                         }
                         ResolutionIntent.SMS -> {
                             val message = payload ?: return "Message missing hai Boss!"
-                            MJSmsManager.sendSmsToNumber(chosen.primaryValue, message)
-                            "${chosen.rawDisplayName} ko SMS bhej diya Boss!"
+                            val opened = MJSmsManager.openSmsComposer(context, chosen.primaryValue, message)
+                            if (opened) "${chosen.rawDisplayName} ke liye SMS open kar diya Boss!" else "SMS app open nahi ho saka Boss!"
                         }
                         else -> "'${chosen.rawDisplayName}' select ho gaya Boss!"
                     }
@@ -3214,8 +3214,8 @@ object ToolHandler {
             }
             PendingActionType.SMS -> {
                 val message = msg ?: return "Message missing hai Boss!"
-                MJSmsManager.sendSmsToNumber(match.number, message)
-                "${match.name} ko SMS bhej diya Boss!"
+                val opened = MJSmsManager.openSmsComposer(context, match.number, message)
+                if (opened) "${match.name} ke liye SMS open kar diya Boss!" else "SMS app open nahi ho saka Boss!"
             }
             else -> "Koi pending action nahi mila Boss!"
         }

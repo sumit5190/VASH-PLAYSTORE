@@ -1,9 +1,8 @@
-﻿package com.max.assistant
+package com.max.assistant
 
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.util.Log
 
 class BootReceiver : BroadcastReceiver() {
@@ -35,21 +34,11 @@ class BootReceiver : BroadcastReceiver() {
                 Log.e(TAG, "❌ Error restoring reminders on boot: ${e.message}")
             }
 
-            // 2. Start WakeWordService if wake word is enabled
-            try {
-                val prefs = AppPreferences(context)
-                if (prefs.isServiceEnabled) {
-                    val serviceIntent = Intent(context, WakeWordService::class.java)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        context.startForegroundService(serviceIntent)
-                    } else {
-                        context.startService(serviceIntent)
-                    }
-                    Log.d(TAG, "🎙️ WakeWordService started after boot")
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "❌ Error starting WakeWordService on boot: ${e.message}")
-            }
+            // 2. Do NOT start WakeWordService (microphone/camera FGS) from BOOT_COMPLETED.
+            // Android 15+ (API 35+) forbids launching restricted foreground service types
+            // (microphone, camera) from BOOT_COMPLETED broadcast receivers and throws
+            // ForegroundServiceStartNotAllowedException. Reminders above are safely restored.
+            Log.d(TAG, "ℹ️ Skipping WakeWordService auto-start on boot for Android 15+ FGS compliance")
         }
     }
 }

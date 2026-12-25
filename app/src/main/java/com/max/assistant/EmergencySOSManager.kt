@@ -1,4 +1,4 @@
-﻿package com.max.assistant
+package com.max.assistant
 
 import android.content.Context
 import android.os.Handler
@@ -14,8 +14,12 @@ object EmergencySOSManager {
     private const val TAG = "EmergencySOSManager"
     private val scope = CoroutineScope(Dispatchers.Default)
 
+    @Volatile
+    var isEmergencyActive: Boolean = false
+
     fun triggerSOS(context: Context, query: String): String {
         Log.d(TAG, "🚨 triggerSOS: query='$query'")
+        isEmergencyActive = true
         val prefs = AppPreferences(context)
         val callName = prefs.callName
         val emergencyContacts = prefs.getEmergencyContacts()
@@ -79,17 +83,14 @@ object EmergencySOSManager {
                 "EMERGENCY! $callName (${prefs.userName.ifBlank { "User" }}) is in danger! (Location could not be fetched immediately)"
             }
 
-            var successCount = 0
-            contacts.forEach { contact ->
-                val sent = MJSmsManager.sendSmsToNumber(contact.number, message)
-                if (sent) successCount++
-            }
+            val numbers = contacts.joinToString(";") { it.number.replace(Regex("[^+\\d]"), "") }
+            val opened = MJSmsManager.openSmsComposer(context, numbers, message)
 
-            val response = if (successCount > 0) {
+            val response = if (opened) {
                 val names = contacts.joinToString(" aur ") { it.name }
-                "$callName, $names ko location ke saath emergency SMS bhej diya hai!"
+                "$callName, $names ke liye location ke saath emergency SMS open kar diya hai — please Send dabao!"
             } else {
-                "$callName, emergency SMS send nahi ho paya. Please mobile network check karein."
+                "$callName, emergency SMS app open nahi ho paya. Please manually message bhejein."
             }
 
             notifyUser(context, response)

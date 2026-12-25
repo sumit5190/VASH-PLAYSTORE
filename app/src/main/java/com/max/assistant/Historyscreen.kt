@@ -504,7 +504,7 @@ fun HistoryScreen(
                         .fillMaxSize()
                         .padding(horizontal = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
-                    contentPadding = PaddingValues(top = 10.dp, bottom = 14.dp)
+                    contentPadding = PaddingValues(top = 10.dp, bottom = 28.dp)
                 ) {
                     item {
                         DateDivider("TODAY".localize(), goldAccent = goldAccent)

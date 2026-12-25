@@ -6,8 +6,8 @@
         android:name="android.hardware.telephony"
         android:required="false" />
 
-    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
-        tools:ignore="QueryAllPackagesPermission" />
+    <!-- QUERY_ALL_PACKAGES removed for Google Play compliance:
+         <queries> ACTION_MAIN + CATEGORY_LAUNCHER below covers all launchable apps. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
@@ -25,8 +25,8 @@
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
-    <uses-permission android:name="android.permission.SEND_SMS" />
-    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <!-- SEND_SMS removed for Google Play compliance:
+         SMS flows (including Emergency SOS) open the default SMS app via Intent.ACTION_SENDTO (smsto:). -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.BLUETOOTH" />
@@ -50,9 +50,8 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
 
-    <!-- Media (Android 13+) -->
-    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
-    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/>
+    <!-- Media (Android 13+): READ_MEDIA_IMAGES / READ_MEDIA_VIDEO removed for Google Play compliance.
+         Camera captures save via MediaStore without requiring broad media read permissions. -->
 
     <uses-feature
         android:name="android.hardware.camera"
@@ -247,6 +246,12 @@
         </service>
 
         <service
+            android:name="com.max.assistant.PrivacyShieldService"
+            android:exported="false"
+            android:foregroundServiceType="camera"
+            android:stopWithTask="true" />
+
+        <service
             android:name="com.max.assistant.MJNotificationListener"
             android:exported="true"
             android:label="Vash AI Notification Reader"
@@ -286,15 +291,8 @@
             </intent-filter>
         </receiver>
 
-        <!-- Help Max Emergency SMS Receiver -->
-        <receiver
-            android:name="com.max.assistant.HelpMaxSmsReceiver"
-            android:exported="true"
-            android:permission="android.permission.BROADCAST_SMS">
-            <intent-filter android:priority="999">
-                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
-            </intent-filter>
-        </receiver>
+        <!-- HelpMaxSmsReceiver removed: RECEIVE_SMS is not covered by Play's Emergency SMS policy.
+             "help max" emergency triggers continue to work via MJNotificationListener. -->
 
 
         <receiver android:name="com.max.assistant.ChargingReceiver" android:exported="false" />

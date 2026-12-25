@@ -775,4 +775,16 @@ class AppPreferences(context: Context) {
             .apply()
         clearOnboardingCache()
     }
+
+    // ══════════════════════════════════════════════════════
+    // LOOK-AWAY PRIVACY SHIELD (ON-DEVICE FACE DETECTION)
+    // ══════════════════════════════════════════════════════
+
+    var privacyShieldEnabled: Boolean
+        get() = prefs.getBoolean("privacy_shield_enabled", false)
+        set(value) = prefs.edit().putBoolean("privacy_shield_enabled", value).apply()
+
+    var privacyShieldSensitivity: String
+        get() = prefs.getString("privacy_shield_sensitivity", "MEDIUM") ?: "MEDIUM"
+        set(value) = prefs.edit().putString("privacy_shield_sensitivity", value).apply()
 }

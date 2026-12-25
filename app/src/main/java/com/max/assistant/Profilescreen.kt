@@ -223,7 +223,7 @@ private fun ProfileMainContent(
             .verticalScroll(rememberScrollState())
             .statusBarsPadding()
             .padding(horizontal = NovaTokens.Spacing.ScreenHorizontal)
-            .padding(top = 12.dp, bottom = 20.dp),
+            .padding(top = 12.dp, bottom = 136.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // ── 1. HEADER TITLE ─────────────────────────────────────

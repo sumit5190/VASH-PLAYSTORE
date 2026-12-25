@@ -264,7 +264,7 @@ fun HomeContent(
             .verticalScroll(rememberScrollState())
             .statusBarsPadding()
             .padding(horizontal = NovaTokens.Spacing.ScreenHorizontal)
-            .padding(top = 10.dp, bottom = 116.dp),
+            .padding(top = 10.dp, bottom = 136.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // ── 1. TOP HEADER & PROFILE SECTION ─────────────────────

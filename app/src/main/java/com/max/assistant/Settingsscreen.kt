@@ -12,6 +12,7 @@ import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
 import kotlinx.coroutines.launch
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
@@ -25,6 +26,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
@@ -53,6 +55,15 @@ import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Smartphone
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.ChevronLeft
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -117,8 +128,44 @@ private val W03: Color @Composable get() = LocalAppColors.current.cardBg
 @Composable
 private fun Modifier.neumorphicCard(r: Int = 24): Modifier {
     val colors = LocalAppColors.current
-    val goldAccent = if (colors.isDark) Color(0xFFF3C64F) else colors.glowColor
-    return this.novaSmokedGlass(radius = r.dp, accent = goldAccent)
+    val shape = RoundedCornerShape(r.dp)
+    if (!colors.isDark) {
+        return this
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color.White.copy(alpha = 0.90f), Color(0xFFF6F7FB).copy(alpha = 0.84f))
+                ),
+                shape
+            )
+            .border(
+                width = 0.8.dp,
+                brush = Brush.verticalGradient(
+                    listOf(Color.White, colors.cardBorder.copy(alpha = 0.7f))
+                ),
+                shape = shape
+            )
+    }
+    return this
+        .background(
+            Brush.verticalGradient(
+                listOf(
+                    Color(0xFF1A1E28).copy(alpha = 0.78f),
+                    Color(0xFF0E1117).copy(alpha = 0.86f)
+                )
+            ),
+            shape
+        )
+        .border(
+            width = 0.8.dp,
+            brush = Brush.verticalGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.22f),
+                    Color.White.copy(alpha = 0.06f),
+                    Color.White.copy(alpha = 0.12f)
+                )
+            ),
+            shape = shape
+        )
 }
 
 @Composable
@@ -269,45 +316,11 @@ private fun NeumorphicSwitch(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colors = LocalAppColors.current
-    val isDark = colors.isDark
-    val thumbOffset by animateDpAsState(
-        targetValue = if (checked) 24.dp else 0.dp,
-        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
-        label = "thumb_offset"
-    )
-    
-    val goldAccent = if (isDark) Color(0xFFF3C64F) else colors.glowColor
-    val trackBgColor = if (checked) {
-        goldAccent
-    } else {
-        if (isDark) Color(0xFF181C26) else Color(0xFFCBD5E1)
-    }
-
-    Box(
+    LiquidSwitch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
         modifier = modifier
-            .width(54.dp)
-            .height(30.dp)
-            .background(trackBgColor, RoundedCornerShape(15.dp))
-            .border(
-                width = 1.dp,
-                color = if (checked) Color.White.copy(alpha = 0.55f) else (if (isDark) Color(0xFF2E3442) else Color(0x22000000)),
-                shape = RoundedCornerShape(15.dp)
-            )
-            .clip(RoundedCornerShape(15.dp))
-            .clickable(remember { MutableInteractionSource() }, null) { onCheckedChange(!checked) }
-            .padding(3.dp),
-        contentAlignment = Alignment.CenterStart
-    ) {
-        Box(
-            modifier = Modifier
-                .offset(x = thumbOffset)
-                .size(24.dp)
-                .shadow(elevation = 3.dp, shape = CircleShape)
-                .background(if (checked && isDark) Color(0xFF0A0B10) else Color.White, CircleShape)
-                .border(0.6.dp, if (checked) goldAccent else Color(0x1F000000), CircleShape)
-        )
-    }
+    )
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -342,11 +355,29 @@ private fun SettingsCard(
     accentColor: Color = HeroPurple,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val colors = LocalAppColors.current
+    val shape = RoundedCornerShape(24.dp)
     Column(
         Modifier
             .fillMaxWidth()
-            .neumorphicCard(22)
-            .clip(RoundedCornerShape(22.dp))
+            .clip(shape)
+            .background(
+                Brush.horizontalGradient(
+                    0f to accentColor.copy(alpha = if (colors.isDark) 0.12f else 0.08f),
+                    0.45f to (if (colors.isDark) Color(0xFF151922).copy(alpha = 0.82f) else Color.White.copy(alpha = 0.90f)),
+                    1f to (if (colors.isDark) Color(0xFF0D1016).copy(alpha = 0.88f) else Color(0xFFF7F8FC).copy(alpha = 0.86f))
+                ),
+                shape
+            )
+            .border(
+                width = 0.85.dp,
+                brush = Brush.horizontalGradient(
+                    0f to accentColor.copy(alpha = if (colors.isDark) 0.36f else 0.28f),
+                    0.5f to (if (colors.isDark) Color.White.copy(alpha = 0.16f) else Color.White),
+                    1f to (if (colors.isDark) Color.White.copy(alpha = 0.09f) else colors.cardBorder)
+                ),
+                shape = shape
+            )
     ) {
         Box(
             Modifier
@@ -356,14 +387,15 @@ private fun SettingsCard(
                     Brush.horizontalGradient(
                         listOf(
                             Color.Transparent,
-                            accentColor.copy(.25f),
+                            accentColor.copy(0.32f),
+                            Color.White.copy(alpha = if (colors.isDark) 0.20f else 0.6f),
                             Color.Transparent
                         )
                     )
                 )
         )
         Column(
-            Modifier.padding(20.dp),
+            Modifier.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             content = content
         )
@@ -842,6 +874,386 @@ private fun AccordionHeader(
 }
 
 // ─────────────────────────────────────────────────────────────
+//  iOS LIQUID GLASS SETTINGS NAVIGATION & COMPONENTS
+// ─────────────────────────────────────────────────────────────
+
+private enum class SettingsPage(
+    val title: String,
+    val badgeColor: Color,
+    val auraColor: Color,
+    val icon: ImageVector,
+    val keywords: String
+) {
+    GEMINI_API(
+        title = "Gemini API Key",
+        badgeColor = Color(0xFF0A7CFF),
+        auraColor = Color(0xFF0A7CFF),
+        icon = Icons.Outlined.Key,
+        keywords = "gemini api key ai studio token"
+    ),
+    VOICE(
+        title = "Voice",
+        badgeColor = Color(0xFFFF375F),
+        auraColor = Color(0xFFFF375F),
+        icon = Icons.Outlined.Mic,
+        keywords = "voice mic wake word training proactive interaction persona"
+    ),
+    LANGUAGE(
+        title = "Language",
+        badgeColor = Color(0xFF5E5CE6),
+        auraColor = Color(0xFF5E5CE6),
+        icon = Icons.Outlined.Language,
+        keywords = "language profile name hinglish english hindi"
+    ),
+    SOS_CONTACTS(
+        title = "SOS & Contacts",
+        badgeColor = Color(0xFFE5342B),
+        auraColor = Color(0xFFE5342B),
+        icon = Icons.Outlined.WarningAmber,
+        keywords = "sos emergency contacts help safety priority"
+    ),
+    FIND_MY_DEVICE(
+        title = "Find My Device",
+        badgeColor = Color(0xFF1F9D48),
+        auraColor = Color(0xFF1F9D48),
+        icon = Icons.Outlined.LocationOn,
+        keywords = "find my device gps location sms battery speaker"
+    ),
+    SCREEN_AWARENESS(
+        title = "Screen Awareness",
+        badgeColor = Color(0xFF0E8AA8),
+        auraColor = Color(0xFF0E8AA8),
+        icon = Icons.Outlined.Visibility,
+        keywords = "screen awareness vision monitor display sampling"
+    ),
+    TOOLS_BEHAVIOR(
+        title = "Tools & Behavior",
+        badgeColor = Color(0xFF8E8E93),
+        auraColor = Color(0xFF8E8E93),
+        icon = Icons.Outlined.Tune,
+        keywords = "tools behavior calls timeout whatsapp sms camera maps youtube"
+    ),
+    PHONE_CONTROL(
+        title = "Phone Control",
+        badgeColor = Color(0xFFD97706),
+        auraColor = Color(0xFFD97706),
+        icon = Icons.Outlined.Smartphone,
+        keywords = "phone device control wifi bluetooth sound brightness accessibility permissions"
+    ),
+    API_INTELLIGENCE(
+        title = "API & Intelligence",
+        badgeColor = Color(0xFFAF52DE),
+        auraColor = Color(0xFFAF52DE),
+        icon = Icons.Outlined.AutoAwesome,
+        keywords = "api intelligence about version account plan subscription upgrade logout reset clear data"
+    )
+}
+
+@Composable
+private fun IosGlassSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalAppColors.current
+    val isDark = colors.isDark
+    val pillShape = RoundedCornerShape(28.dp)
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .clip(pillShape)
+            .background(
+                if (isDark) {
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color(0xFF1A1B1E).copy(alpha = 0.85f),
+                            Color(0xFF111216).copy(alpha = 0.90f)
+                        )
+                    )
+                } else {
+                    Brush.horizontalGradient(
+                        listOf(Color.White.copy(alpha = 0.88f), Color(0xFFF2F3F8).copy(alpha = 0.92f))
+                    )
+                },
+                pillShape
+            )
+            .border(
+                width = 0.85.dp,
+                brush = Brush.verticalGradient(
+                    listOf(
+                        if (isDark) Color.White.copy(alpha = 0.22f) else Color.White,
+                        if (isDark) Color.White.copy(alpha = 0.08f) else colors.cardBorder
+                    )
+                ),
+                shape = pillShape
+            )
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.Search,
+            contentDescription = "Search",
+            tint = if (isDark) Color.White.copy(alpha = 0.50f) else colors.textMuted,
+            modifier = Modifier.size(19.dp)
+        )
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            if (query.isEmpty()) {
+                Text(
+                    text = "Search",
+                    fontSize = 15.5.sp,
+                    color = if (isDark) Color.White.copy(alpha = 0.44f) else colors.textMuted,
+                    fontWeight = FontWeight.Normal
+                )
+            }
+            BasicTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                singleLine = true,
+                textStyle = TextStyle(
+                    fontSize = 15.5.sp,
+                    color = if (isDark) Color.White else colors.textDark,
+                    fontWeight = FontWeight.Normal
+                ),
+                cursorBrush = SolidColor(Color(0xFFF3C64F)),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        if (query.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.10f))
+                    .clickable { onQueryChange("") },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = "Clear",
+                    tint = if (isDark) Color.White else colors.textDark,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun IosGlassSettingRow(
+    page: SettingsPage,
+    trailingText: String? = null,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalAppColors.current
+    val isDark = colors.isDark
+    val pillShape = RoundedCornerShape(34.dp)
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .clip(pillShape)
+            .background(
+                if (isDark) {
+                    Brush.horizontalGradient(
+                        0f to page.auraColor.copy(alpha = 0.34f),
+                        0.32f to page.auraColor.copy(alpha = 0.15f),
+                        0.68f to Color(0xFF14161D).copy(alpha = 0.80f),
+                        1f to page.auraColor.copy(alpha = 0.18f)
+                    )
+                } else {
+                    Brush.horizontalGradient(
+                        0f to page.badgeColor.copy(alpha = 0.12f),
+                        0.45f to Color.White.copy(alpha = 0.90f),
+                        1f to Color(0xFFF5F6FA).copy(alpha = 0.88f)
+                    )
+                },
+                pillShape
+            )
+            .border(
+                width = 0.9.dp,
+                brush = Brush.verticalGradient(
+                    0f to (if (isDark) Color.White.copy(alpha = 0.28f) else Color.White),
+                    0.5f to (if (isDark) Color.White.copy(alpha = 0.10f) else colors.cardBorder.copy(alpha = 0.6f)),
+                    1f to (if (isDark) Color.White.copy(alpha = 0.16f) else colors.cardBorder.copy(alpha = 0.85f))
+                ),
+                shape = pillShape
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        // Subtle glossy top sheen inside the glass pill
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth(0.84f)
+                .height(1.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color.Transparent,
+                            Color.White.copy(alpha = if (isDark) 0.22f else 0.7f),
+                            Color.Transparent
+                        )
+                    )
+                )
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Vibrant iOS-style circular colored icon badge
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .shadow(
+                        elevation = 6.dp,
+                        shape = CircleShape,
+                        ambientColor = page.badgeColor.copy(alpha = 0.5f),
+                        spotColor = page.badgeColor.copy(alpha = 0.55f)
+                    )
+                    .clip(CircleShape)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                page.badgeColor.copy(alpha = 1f),
+                                lerp(page.badgeColor, Color.Black, 0.18f)
+                            )
+                        )
+                    )
+                    .border(0.6.dp, Color.White.copy(alpha = 0.38f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = page.icon,
+                    contentDescription = page.title,
+                    tint = Color.White,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+
+            Text(
+                text = page.title,
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (isDark) Color.White.copy(alpha = 0.96f) else colors.textDark,
+                letterSpacing = (-0.2).sp,
+                maxLines = 1,
+                modifier = Modifier.weight(1f)
+            )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (!trailingText.isNullOrBlank()) {
+                    Text(
+                        text = trailingText,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Normal,
+                        color = if (isDark) Color.White.copy(alpha = 0.62f) else colors.textMuted,
+                        maxLines = 1
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Outlined.ChevronRight,
+                    contentDescription = null,
+                    tint = if (isDark) Color.White.copy(alpha = 0.45f) else colors.textMuted,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun IosSubPageHeader(
+    page: SettingsPage,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalAppColors.current
+    val isDark = colors.isDark
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(
+                    if (isDark) Color(0xFF1A1E28).copy(alpha = 0.80f) else Color.White.copy(alpha = 0.90f),
+                    CircleShape
+                )
+                .border(
+                    width = 0.85.dp,
+                    brush = Brush.verticalGradient(
+                        listOf(
+                            if (isDark) Color.White.copy(alpha = 0.28f) else Color.White,
+                            if (isDark) Color.White.copy(alpha = 0.08f) else colors.cardBorder
+                        )
+                    ),
+                    shape = CircleShape
+                )
+                .clickable(onClick = onBack),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.ChevronLeft,
+                contentDescription = "Back",
+                tint = if (isDark) Color.White else colors.textDark,
+                modifier = Modifier.size(24.dp)
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(page.badgeColor, lerp(page.badgeColor, Color.Black, 0.18f))
+                    )
+                )
+                .border(0.6.dp, Color.White.copy(alpha = 0.32f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = page.icon,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+
+        Text(
+            text = page.title,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (isDark) Color.White else colors.textDark,
+            letterSpacing = (-0.5).sp,
+            maxLines = 1,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
 //  SETTINGS SCREEN
 // ─────────────────────────────────────────────────────────────
 
@@ -893,6 +1305,33 @@ fun SettingsScreen(
     var showVisionKey by remember { mutableStateOf(false) }
     var expandedSection by remember(highlightGeminiSetup) {
         mutableStateOf<Int?>(if (highlightGeminiSetup) 3 else null)
+    }
+    var activePage by remember { mutableStateOf<SettingsPage?>(null) }
+    var showGeminiKeySheet by remember(highlightGeminiSetup) { mutableStateOf(highlightGeminiSetup) }
+    var showPrivacyShieldTest by remember { mutableStateOf(false) }
+    var showPrivacyShieldDisclosure by remember { mutableStateOf(false) }
+    var privacyShieldEnabled by remember { mutableStateOf(prefs.privacyShieldEnabled) }
+    var privacyShieldSensitivity by remember {
+        mutableStateOf(PrivacySensitivity.fromKey(prefs.privacyShieldSensitivity))
+    }
+    val privacyCameraPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            privacyShieldEnabled = true
+            prefs.privacyShieldEnabled = true
+            PrivacyShieldService.startSafely(context)
+        } else {
+            privacyShieldEnabled = false
+            prefs.privacyShieldEnabled = false
+            PrivacyShieldService.stop(context)
+            Toast.makeText(context, "Camera permission is required for Privacy Shield", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val privacyShieldStatus by PrivacyShieldService.status.collectAsState()
+    var searchQuery by remember { mutableStateOf("") }
+    BackHandler(enabled = activePage != null) {
+        activePage = null
     }
     val listState = rememberLazyListState()
     LaunchedEffect(highlightGeminiSetup) {
@@ -980,9 +1419,7 @@ fun SettingsScreen(
     var callScreeningOwnerPhone by remember { mutableStateOf("") }
     var callScreeningLinkStatus by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
-        if (CallScreeningManager.FEATURE_ENABLED_FOR_RELEASE) {
-            CallScreeningManager.syncServerConfig(context)
-        }
+        CallScreeningManager.syncServerConfig(context)
     }
 
     // Emergency Contact picker launcher
@@ -1085,7 +1522,7 @@ fun SettingsScreen(
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().graphicsLayer { clip = true }) {
         if (showTrainingDialog) {
             WakeWordTrainingDialog(
                 onDismiss = { showTrainingDialog = false },
@@ -1143,48 +1580,189 @@ fun SettingsScreen(
             )
         }
 
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            // HEADER
-            item {
-                FadeSlideIn(0) {
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(top = 24.dp, bottom = 28.dp)
-                    ) {
-                        Text(
-                            "SETTINGS",
-                            fontSize = 10.sp,
-                            color = W20,
-                            fontWeight = FontWeight.Medium,
-                            letterSpacing = 2.sp
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "Customize Vash",
-                            fontSize = 26.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = W100,
-                            letterSpacing = (-0.8).sp
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            "Personalize your AI assistant experience",
-                            fontSize = 12.sp,
-                            color = W25
-                        )
+        LiquidGlassBackgroundGlows {
+            if (showPrivacyShieldTest) {
+                PrivacyShieldTestScreen(
+                    prefs = prefs,
+                    onBack = { showPrivacyShieldTest = false }
+                )
+            } else AnimatedContent(
+                targetState = activePage,
+                transitionSpec = {
+                    if (targetState != null && initialState == null) {
+                        (slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it / 4 } + fadeIn(tween(240)))
+                            .togetherWith(slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it / 6 } + fadeOut(tween(180)))
+                    } else {
+                        (slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { -it / 6 } + fadeIn(tween(220)))
+                            .togetherWith(slideOutHorizontally(tween(280, easing = FastOutSlowInEasing)) { it / 4 } + fadeOut(tween(180)))
                     }
-                }
-            }
+                },
+                label = "settings_page_nav"
+            ) { currentPage ->
+                if (currentPage == null) {
+                    val q = searchQuery.trim().lowercase()
+                    fun matches(page: SettingsPage): Boolean =
+                        q.isEmpty() || page.title.lowercase().contains(q) || page.keywords.contains(q)
 
-            // PERMANENT GOOGLE GEMINI API KEY SETUP CARD (TOP OF SETTINGS)
-            item {
+                    val group1 = listOf(
+                        SettingsPage.GEMINI_API,
+                        SettingsPage.VOICE,
+                        SettingsPage.LANGUAGE
+                    ).filter(::matches)
+                    val group2 = listOf(
+                        SettingsPage.SOS_CONTACTS,
+                        SettingsPage.FIND_MY_DEVICE
+                    ).filter(::matches)
+                    val group3 = listOf(
+                        SettingsPage.SCREEN_AWARENESS,
+                        SettingsPage.TOOLS_BEHAVIOR,
+                        SettingsPage.PHONE_CONTROL,
+                        SettingsPage.API_INTELLIGENCE
+                    ).filter(::matches)
+
+                    fun valueFor(page: SettingsPage): String? = when (page) {
+                        SettingsPage.GEMINI_API -> if (prefs.googleApiKey.isNotBlank()) "Connected" else "Not set"
+                        SettingsPage.LANGUAGE -> selectedLanguage
+                        else -> null
+                    }
+
+                    fun openPage(page: SettingsPage) {
+                        if (page == SettingsPage.GEMINI_API) {
+                            showGeminiKeySheet = true
+                        } else {
+                            activePage = page
+                        }
+                    }
+
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 136.dp),
+                        verticalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        item {
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .statusBarsPadding()
+                                    .padding(top = 18.dp, bottom = 9.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Text(
+                                    text = "Settings",
+                                    fontSize = 34.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (LocalAppColors.current.isDark) Color.White else LocalAppColors.current.textDark,
+                                    letterSpacing = (-0.8).sp
+                                )
+
+                                LiquidSearchBar(
+                                    query = searchQuery,
+                                    onQueryChange = { searchQuery = it }
+                                )
+
+                                LiquidSegmented(
+                                    selectedIndex = if (isMaxPlan && selectedPersona == "nova") 1 else 0,
+                                    leftLabel = "Max",
+                                    rightLabel = "Nova",
+                                    rightLocked = !isMaxPlan,
+                                    onSelect = { idx ->
+                                        if (idx == 0) {
+                                            selectedPersona = "max"
+                                            prefs.activeAssistantPersona = "max"
+                                            WakeWordService.activeInstance?.switchAssistantPersona("max", speakHandoff = true)
+                                            OnboardingSyncManager.saveFullUserDetailsBackground(context)
+                                        } else {
+                                            if (!isMaxPlan) {
+                                                Toast.makeText(context, "Nova is included in the Max plan", Toast.LENGTH_SHORT).show()
+                                                onOpenSubscription()
+                                            } else {
+                                                selectedPersona = "nova"
+                                                prefs.activeAssistantPersona = "nova"
+                                                WakeWordService.activeInstance?.switchAssistantPersona("nova", speakHandoff = true)
+                                                OnboardingSyncManager.saveFullUserDetailsBackground(context)
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                        }
+
+                        if (group1.isNotEmpty()) {
+                            items(group1.size, key = { "g1_${group1[it].name}" }) { idx ->
+                                val page = group1[idx]
+                                LiquidRow(
+                                    icon = page.icon,
+                                    iconColor = page.badgeColor,
+                                    title = page.title,
+                                    value = valueFor(page),
+                                    onClick = { openPage(page) }
+                                )
+                            }
+                        }
+
+                        if (group2.isNotEmpty()) {
+                            item { Spacer(Modifier.height(9.dp)) }
+                            items(group2.size, key = { "g2_${group2[it].name}" }) { idx ->
+                                val page = group2[idx]
+                                LiquidRow(
+                                    icon = page.icon,
+                                    iconColor = page.badgeColor,
+                                    title = page.title,
+                                    value = valueFor(page),
+                                    onClick = { openPage(page) }
+                                )
+                            }
+                        }
+
+                        if (group3.isNotEmpty()) {
+                            item { Spacer(Modifier.height(9.dp)) }
+                            items(group3.size, key = { "g3_${group3[it].name}" }) { idx ->
+                                val page = group3[idx]
+                                LiquidRow(
+                                    icon = page.icon,
+                                    iconColor = page.badgeColor,
+                                    title = page.title,
+                                    value = valueFor(page),
+                                    onClick = { openPage(page) }
+                                )
+                            }
+                        }
+
+                        if (group1.isEmpty() && group2.isEmpty() && group3.isEmpty()) {
+                            item {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 48.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "No settings found for \"$searchQuery\"",
+                                        fontSize = 14.sp,
+                                        color = W25
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        LiquidSubPageHeader(
+                            title = currentPage.title,
+                            icon = currentPage.icon,
+                            iconColor = currentPage.badgeColor,
+                            onBack = { activePage = null }
+                        )
+                        LazyColumn(
+                            state = rememberLazyListState(),
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 136.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+
+            // API KEY SETUP CARD (inside API & Intelligence sub-page; main row opens bottom sheet)
+            if (currentPage == SettingsPage.API_INTELLIGENCE) item {
                 GeminiKeySetupSectionCard(
                     apiKey = apiKey,
                     onApiKeyChange = { apiKey = it; apiSaved = false },
@@ -1219,19 +1797,12 @@ fun SettingsScreen(
                 )
             }
 
-            // ACCOUNT & SUBSCRIPTION CARD
-            item {
+            // ACCOUNT & SUBSCRIPTION CARD (inside API & Intelligence sub-page; no profile card on Settings main)
+            if (currentPage == SettingsPage.API_INTELLIGENCE) item {
                 val colors = LocalAppColors.current
                 val accent = colors.glowColor
                 val green = accent
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(colors.cardBg, RoundedCornerShape(20.dp))
-                        .border(1.dp, colors.cardBorder, RoundedCornerShape(20.dp))
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+                SettingsCard(accentColor = SettingsPage.API_INTELLIGENCE.badgeColor) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1324,17 +1895,9 @@ fun SettingsScreen(
             }
 
             // SECTION 1: Profile & Language
-            item {
-                val isExpanded = expandedSection == 0
+            if (currentPage == SettingsPage.LANGUAGE) item {
+                val isExpanded = true
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AccordionHeader(
-                        title = "Profile & Language",
-                        subtitle = "Manage your name and assistant language",
-                        icon = Icons.Outlined.Person,
-                        accentColor = HeroBlue,
-                        isExpanded = isExpanded,
-                        onClick = { expandedSection = if (isExpanded) null else 0 }
-                    )
                     
                     AnimatedVisibility(
                         visible = isExpanded,
@@ -1615,17 +2178,9 @@ fun SettingsScreen(
             }
 
             // SECTION: Voice & Wake Word (Wake Word Training & Proactive Interaction)
-            item {
-                val isExpanded = expandedSection == 10
+            if (currentPage == SettingsPage.VOICE) item {
+                val isExpanded = true
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AccordionHeader(
-                        title = "Voice & Interaction",
-                        subtitle = "Configure proactive check-in preferences",
-                        icon = Icons.Outlined.Mic,
-                        accentColor = HeroPurple,
-                        isExpanded = isExpanded,
-                        onClick = { expandedSection = if (isExpanded) null else 10 }
-                    )
 
                     AnimatedVisibility(
                         visible = isExpanded,
@@ -1852,8 +2407,7 @@ fun SettingsScreen(
                                 }
                             }
 
-                            // AI Call Screening Add-on Card (hidden while paused for Play Store release)
-                            if (CallScreeningManager.FEATURE_ENABLED_FOR_RELEASE) {
+                            // AI Call Screening Add-on Card (30 Unknown Calls/mo • 45s cap)
                             SettingsCard(accentColor = HeroCyan) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -2080,7 +2634,6 @@ fun SettingsScreen(
                                     }
                                 }
                             }
-                            }
 
                             // Proactive Idle Check-in Card (Swiggy-style)
                             SettingsCard(accentColor = HeroCyan) {
@@ -2142,17 +2695,9 @@ fun SettingsScreen(
             }
 
             // SECTION 2: SOS & Contacts
-            item {
-                val isExpanded = expandedSection == 1
+            if (currentPage == SettingsPage.SOS_CONTACTS) item {
+                val isExpanded = true
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AccordionHeader(
-                        title = "SOS & Contacts",
-                        subtitle = "Configure emergency contacts and priority list",
-                        icon = Icons.Outlined.Phone,
-                        accentColor = HeroYellow,
-                        isExpanded = isExpanded,
-                        onClick = { expandedSection = if (isExpanded) null else 1 }
-                    )
                     
                     AnimatedVisibility(
                         visible = isExpanded,
@@ -2278,17 +2823,9 @@ fun SettingsScreen(
             }
 
             // SECTION: Find My Device
-            item {
-                val isExpanded = expandedSection == 5
+            if (currentPage == SettingsPage.FIND_MY_DEVICE) item {
+                val isExpanded = true
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AccordionHeader(
-                        title = "Find My Device",
-                        subtitle = "Emergency SMS: Live GPS location, battery % & auto speaker call",
-                        icon = Icons.Outlined.LocationOn,
-                        accentColor = HeroGreen,
-                        isExpanded = isExpanded,
-                        onClick = { expandedSection = if (isExpanded) null else 5 }
-                    )
 
                     AnimatedVisibility(
                         visible = isExpanded,
@@ -2503,17 +3040,9 @@ fun SettingsScreen(
             }
 
             // SECTION 3: Tools & Behavior
-            item {
-                val isExpanded = expandedSection == 2
+            if (currentPage == SettingsPage.TOOLS_BEHAVIOR) item {
+                val isExpanded = true
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AccordionHeader(
-                        title = "Tools & Behavior",
-                        subtitle = "Incoming calls, active timeouts, and tool permissions",
-                        icon = Icons.Outlined.Settings,
-                        accentColor = HeroGreen,
-                        isExpanded = isExpanded,
-                        onClick = { expandedSection = if (isExpanded) null else 2 }
-                    )
                     
                     AnimatedVisibility(
                         visible = isExpanded,
@@ -2915,17 +3444,9 @@ fun SettingsScreen(
             }
 
             // SECTION 4: Screen Awareness
-            item {
-                val isExpanded = expandedSection == 4
+            if (currentPage == SettingsPage.SCREEN_AWARENESS) item {
+                val isExpanded = true
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AccordionHeader(
-                        title = "Screen Awareness",
-                        subtitle = "Continuous visual context and real-time monitoring",
-                        icon = Icons.Outlined.Visibility,
-                        accentColor = HeroGreen,
-                        isExpanded = isExpanded,
-                        onClick = { expandedSection = if (isExpanded) null else 4 }
-                    )
 
                     AnimatedVisibility(
                         visible = isExpanded,
@@ -2936,6 +3457,189 @@ fun SettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.padding(vertical = 4.dp)
                         ) {
+                            // Look-Away Privacy Shield Card (Live Service + Start/Stop + Test Angles)
+                            SettingsCard(accentColor = Color(0xFF0E8AA8)) {
+                                val shieldRunning = privacyShieldStatus == PrivacyShieldRunStatus.ACTIVE
+                                val shieldPaused = privacyShieldStatus == PrivacyShieldRunStatus.PAUSED
+                                val statusColor = when (privacyShieldStatus) {
+                                    PrivacyShieldRunStatus.ACTIVE -> Color(0xFF30D158)
+                                    PrivacyShieldRunStatus.PAUSED, PrivacyShieldRunStatus.BLOCKED_BG -> Color(0xFFF3C64F)
+                                    PrivacyShieldRunStatus.STOPPED -> Color(0xFF8E8E93)
+                                }
+                                val statusLabel = when (privacyShieldStatus) {
+                                    PrivacyShieldRunStatus.ACTIVE -> "ACTIVE"
+                                    PrivacyShieldRunStatus.PAUSED -> "PAUSED"
+                                    PrivacyShieldRunStatus.BLOCKED_BG -> "TAP TO START"
+                                    PrivacyShieldRunStatus.STOPPED -> "STOPPED"
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "Privacy Shield",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = W100
+                                        )
+                                        Text(
+                                            "On-device front camera • auto blackout when you look away",
+                                            fontSize = 11.5.sp,
+                                            color = W25
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(statusColor.copy(alpha = 0.16f))
+                                            .border(0.7.dp, statusColor.copy(alpha = 0.5f), CircleShape)
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = statusLabel,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = statusColor,
+                                            letterSpacing = 0.6.sp
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        "Enable Privacy Shield",
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = W100
+                                    )
+                                    LiquidSwitch(
+                                        checked = privacyShieldEnabled,
+                                        activeColor = Color(0xFF0E8AA8),
+                                        onCheckedChange = { wantEnable ->
+                                            if (wantEnable) {
+                                                val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+                                                    context,
+                                                    android.Manifest.permission.CAMERA
+                                                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                                                if (granted) {
+                                                    privacyShieldEnabled = true
+                                                    prefs.privacyShieldEnabled = true
+                                                    PrivacyShieldService.startSafely(context)
+                                                } else {
+                                                    showPrivacyShieldDisclosure = true
+                                                }
+                                            } else {
+                                                privacyShieldEnabled = false
+                                                prefs.privacyShieldEnabled = false
+                                                PrivacyShieldService.stop(context)
+                                            }
+                                        }
+                                    )
+                                }
+
+                                Text(
+                                    text = "Sensitivity (${privacyShieldSensitivity.label}: ±${privacyShieldSensitivity.awayYaw.toInt()}° / ±${privacyShieldSensitivity.awayPitch.toInt()}°)",
+                                    fontSize = 12.sp,
+                                    color = W25
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    PrivacySensitivity.entries.forEach { preset ->
+                                        val active = privacyShieldSensitivity == preset
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(36.dp)
+                                                .clip(RoundedCornerShape(18.dp))
+                                                .background(
+                                                    if (active) Color(0xFF0E8AA8)
+                                                    else Color.White.copy(alpha = if (LocalAppColors.current.isDark) 0.08f else 0.7f)
+                                                )
+                                                .border(
+                                                    0.8.dp,
+                                                    if (active) Color.White.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.14f),
+                                                    RoundedCornerShape(18.dp)
+                                                )
+                                                .clickable {
+                                                    privacyShieldSensitivity = preset
+                                                    prefs.privacyShieldSensitivity = preset.name
+                                                    if (shieldRunning) {
+                                                        PrivacyShieldService.sendAction(context, PrivacyShieldService.ACTION_RESUME)
+                                                    }
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = preset.label,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (active) Color.White else W100
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    LiquidButton(
+                                        onClick = {
+                                            if (shieldRunning || shieldPaused) {
+                                                privacyShieldEnabled = false
+                                                PrivacyShieldService.stop(context)
+                                            } else {
+                                                val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+                                                    context,
+                                                    android.Manifest.permission.CAMERA
+                                                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                                                if (granted) {
+                                                    privacyShieldEnabled = true
+                                                    prefs.privacyShieldEnabled = true
+                                                    PrivacyShieldService.startSafely(context)
+                                                } else {
+                                                    showPrivacyShieldDisclosure = true
+                                                }
+                                            }
+                                        },
+                                        isPrimaryGold = !(shieldRunning || shieldPaused),
+                                        modifier = Modifier.weight(1f),
+                                        height = 44.dp,
+                                        cornerRadius = 22.dp
+                                    ) {
+                                        Text(
+                                            text = if (shieldRunning || shieldPaused) "Stop Shield" else "Start Shield",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (shieldRunning || shieldPaused) Color(0xFFFF453A) else Color(0xFF0A0B10)
+                                        )
+                                    }
+
+                                    LiquidButton(
+                                        onClick = { showPrivacyShieldTest = true },
+                                        modifier = Modifier.weight(1f),
+                                        height = 44.dp,
+                                        cornerRadius = 22.dp
+                                    ) {
+                                        Text(
+                                            text = "Test Angles",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = W100
+                                        )
+                                    }
+                                }
+                            }
+
                             // Screen Awareness Config Card
                             SettingsCard(accentColor = HeroGreen) {
                                 CardHeader(
@@ -3137,17 +3841,9 @@ fun SettingsScreen(
             }
 
             // SECTION 4.5: Phone & Device Control Hub
-            item {
-                val isExpanded = expandedSection == 6
+            if (currentPage == SettingsPage.PHONE_CONTROL) item {
+                val isExpanded = true
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AccordionHeader(
-                        title = "Phone & Device Control Hub",
-                        subtitle = "Wi-Fi, Bluetooth, Sound, Brightness, Voice Speed & System Permissions",
-                        icon = Icons.Outlined.Settings,
-                        accentColor = HeroCyan,
-                        isExpanded = isExpanded,
-                        onClick = { expandedSection = if (isExpanded) null else 6 }
-                    )
 
                     AnimatedVisibility(
                         visible = isExpanded,
@@ -3500,7 +4196,7 @@ fun SettingsScreen(
                                 // Permission & System Shortcuts
                                 PermissionShortcutRow(
                                     title = "Accessibility Service",
-                                    subtitle = "Optional • Hands-free voice typing, screen reading & UI navigation",
+                                    subtitle = "Required for WhatsApp, Amazon, Rapido & YouTube",
                                     isGranted = isAccessibilityOn,
                                     onClick = {
                                         if (isAccessibilityOn) {
@@ -3561,106 +4257,125 @@ fun SettingsScreen(
                 }
             }
 
-            // SECTION 5: API & About
-            item {
-                val isExpanded = expandedSection == 3
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AccordionHeader(
-                        title = "API & Intelligence",
-                        subtitle = "Unified Google Gemini API configuration (Voice, Screen & Vision)",
-                        icon = Icons.Outlined.Language,
-                        accentColor = HeroPurple,
-                        isExpanded = isExpanded,
-                        onClick = { expandedSection = if (isExpanded) null else 3 }
-                    )
-                    
-                    AnimatedVisibility(
-                        visible = isExpanded,
-                        enter = fadeIn(tween(300)) + expandVertically(tween(300)),
-                        exit = fadeOut(tween(250)) + shrinkVertically(tween(250))
+            // SECTION 5: API & About (shown cleanly on API & Intelligence sub-page)
+            if (currentPage == SettingsPage.API_INTELLIGENCE) item {
+                SettingsCard(accentColor = SettingsPage.API_INTELLIGENCE.badgeColor) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.padding(vertical = 4.dp)
-                        ) {
-                            // Gemini Key Card
-                            GeminiKeySetupSectionCard(
-                                apiKey = apiKey,
-                                onApiKeyChange = { apiKey = it; apiSaved = false },
-                                showKey = showKey,
-                                onToggleShowKey = { showKey = !showKey },
-                                apiSaved = apiSaved,
-                                hasSavedKey = prefs.googleApiKey.isNotBlank(),
-                                onWatchYouTube = {
-                                    runCatching {
-                                        context.startActivity(
-                                            Intent(Intent.ACTION_VIEW, Uri.parse(AppConfig.GEMINI_KEY_TUTORIAL_YOUTUBE_URL))
-                                        )
-                                    }
-                                },
-                                onOpenAiStudio = {
-                                    runCatching {
-                                        context.startActivity(
-                                            Intent(Intent.ACTION_VIEW, Uri.parse(AppConfig.GOOGLE_AI_STUDIO_URL))
-                                        )
-                                    }
-                                },
-                                onSaveKey = {
-                                    if (apiKey.isNotBlank()) {
-                                        prefs.googleApiKey = apiKey.trim()
-                                        apiKey = prefs.googleApiKey
-                                        apiSaved = true
-                                        OnboardingSyncManager.saveFullUserDetailsBackground(context)
-                                        onGeminiKeySaved()
-                                    }
-                                }
+                        Column {
+                            Text(
+                                "Vash AI Assistant",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = W100
                             )
-                            
-                            // About Card
-                            SettingsCard(accentColor = HeroPink) {
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column {
-                                        Text(
-                                            "Vash AI Assistant",
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = W100
-                                        )
-                                        Spacer(Modifier.height(1.dp))
-                                        Text("Powered by Gemini", fontSize = 10.sp, color = W25)
-                                    }
-                                    Column(
-                                        Modifier
-                                            .background(W04, RoundedCornerShape(10.dp))
-                                            .border(0.5.dp, W10, RoundedCornerShape(10.dp))
-                                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                                        horizontalAlignment = Alignment.End
-                                    ) {
-                                        Text(
-                                            "VERSION",
-                                            fontSize = 8.sp,
-                                            color = W25,
-                                            letterSpacing = 1.sp
-                                        )
-                                        Spacer(Modifier.height(1.dp))
-                                        Text(
-                                            "v1.0",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = W100
-                                        )
-                                    }
-                                }
-                            }
+                            Spacer(Modifier.height(1.dp))
+                            Text("Powered by Gemini", fontSize = 11.sp, color = W25)
+                        }
+                        Column(
+                            Modifier
+                                .background(W04, RoundedCornerShape(10.dp))
+                                .border(0.5.dp, W10, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalAlignment = Alignment.End
+                        ) {
+                            Text(
+                                "VERSION",
+                                fontSize = 8.sp,
+                                color = W25,
+                                letterSpacing = 1.sp
+                            )
+                            Spacer(Modifier.height(1.dp))
+                            Text(
+                                "v1.0",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = W100
+                            )
+                        }
+                    }
+                }
+            }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showPrivacyShieldDisclosure) {
+        val dialogColors = LocalAppColors.current
+        AlertDialog(
+            onDismissRequest = { showPrivacyShieldDisclosure = false },
+            containerColor = if (dialogColors.isDark) Color(0xFF14161D) else Color.White,
+            title = {
+                Text(
+                    "Camera Privacy Notice",
+                    fontWeight = FontWeight.Bold,
+                    color = dialogColors.textDark
+                )
+            },
+            text = {
+                Text(
+                    "Look-Away Privacy Shield uses the front camera strictly on your device to detect head angle and eye state. No photos, videos, or frames are ever saved or uploaded.",
+                    fontSize = 13.sp,
+                    color = dialogColors.textMuted
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showPrivacyShieldDisclosure = false
+                        privacyCameraPermLauncher.launch(android.Manifest.permission.CAMERA)
+                    }
+                ) {
+                    Text("Allow Camera", color = Color(0xFFEEBD45), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPrivacyShieldDisclosure = false }) {
+                    Text("Not Now", color = dialogColors.textMuted)
+                }
+            }
+        )
+    }
+
+    if (showGeminiKeySheet) {
+        GeminiApiKeyBottomSheet(
+            apiKey = apiKey,
+            onApiKeyChange = { apiKey = it; apiSaved = false },
+            showKey = showKey,
+            onToggleShowKey = { showKey = !showKey },
+            apiSaved = apiSaved,
+            hasSavedKey = prefs.googleApiKey.isNotBlank(),
+            onWatchYouTube = {
+                runCatching {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse(AppConfig.GEMINI_KEY_TUTORIAL_YOUTUBE_URL))
+                    )
+                }
+            },
+            onOpenAiStudio = {
+                runCatching {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse(AppConfig.GOOGLE_AI_STUDIO_URL))
+                    )
+                }
+            },
+            onSaveKey = {
+                if (apiKey.isNotBlank()) {
+                    prefs.googleApiKey = apiKey.trim()
+                    apiKey = prefs.googleApiKey
+                    apiSaved = true
+                    OnboardingSyncManager.saveFullUserDetailsBackground(context)
+                    onGeminiKeySaved()
+                }
+            },
+            onDismiss = { showGeminiKeySheet = false }
+        )
     }
 
     if (showLanguageDialog) {
@@ -3680,78 +4395,18 @@ fun SettingsScreen(
     }
 
     if (showAccessibilityDisclosure) {
-        val dialogColors = LocalAppColors.current
-        val goldAccent = if (dialogColors.isDark) Color(0xFFF3C64F) else dialogColors.glowColor
-        DynamicGlassModal(
-            accent = goldAccent,
-            onDismiss = { showAccessibilityDisclosure = false }
-        ) {
-            Text(
-                text = "PROMINENT DISCLOSURE • ACCESSIBILITYSERVICE API",
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = goldAccent,
-                letterSpacing = 1.1.sp
-            )
-            Text(
-                text = "Allow Accessibility Service?",
-                fontSize = 19.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = dialogColors.textDark
-            )
-            Text(
-                text = "Vash AI uses Android's AccessibilityService API solely to power optional, user-initiated hands-free voice assistant actions.\n\n" +
-                    "What data is accessed:\n" +
-                    "• Active window state, visible on-screen text, and UI button/input elements — only when you explicitly give a voice command.\n\n" +
-                    "How it is used:\n" +
-                    "• Hands-free voice typing and dictation into input fields\n" +
-                    "• Reading on-screen content aloud when you ask\n" +
-                    "• Tapping or scrolling UI elements on your behalf\n\n" +
-                    "Privacy & safety commitments:\n" +
-                    "• Vash AI does NOT collect, store, sell, or share personal or sensitive screen data through AccessibilityService.\n" +
-                    "• It does NOT record call audio, change device settings without permission, or bypass Android privacy controls.\n" +
-                    "• This feature is completely optional and off by default. You can disable it anytime in Android Accessibility Settings.\n\n" +
-                    "Tap \"Agree & Open Settings\" to enable it, or \"Decline\" to continue without it.",
-                fontSize = 12.sp,
-                lineHeight = 17.5.sp,
-                color = dialogColors.textMuted
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(46.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable {
-                        showAccessibilityDisclosure = false
-                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    }
-                    .background(
-                        Brush.horizontalGradient(listOf(goldAccent, Color(0xFFFDE68A), Color(0xFFE5A93C))),
-                        RoundedCornerShape(14.dp)
-                    )
-                    .border(0.9.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(14.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "Agree & Open Settings",
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color(0xFF0A0B10)
+        AccessibilityProminentDisclosureDialog(
+            onAgree = {
+                showAccessibilityDisclosure = false
+                context.startActivity(
+                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
+            },
+            onDecline = {
+                showAccessibilityDisclosure = false
             }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(40.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable { showAccessibilityDisclosure = false }
-                    .background(dialogColors.inputBg, RoundedCornerShape(14.dp))
-                    .border(0.8.dp, dialogColors.lineCol, RoundedCornerShape(14.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("Decline", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = dialogColors.textMuted)
-            }
-        }
+        )
     }
 
     if (showClearOnboardingConfirm) {

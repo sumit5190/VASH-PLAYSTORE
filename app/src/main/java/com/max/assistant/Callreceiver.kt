@@ -84,26 +84,7 @@ class CallReceiver : BroadcastReceiver() {
             if (rawNum.isNotBlank()) {
                 debounceJob?.cancel()
                 val contactName = getContactName(context, rawNum)
-                val isSavedContact = !contactName.isNullOrBlank()
-
-                // Real Production AI Call Screening (*67* Busy Forward -> Exotel Voicebot -> Max):
-                // If unknown caller (not in contacts, not our Exotel callback, online & quota left),
-                // silently reject to trigger carrier busy-forward so Max screens the caller FIRST!
-                if (CallScreeningManager.shouldDivertUnknownCallToMax(context, rawNum, isSavedContact)) {
-                    Log.i(TAG, "🛡️ Unknown caller '$rawNum' — diverting via Busy Forward to AI Max screening")
-                    pendingCallNumber = rawNum
-                    pendingCallName = "Screening via Max"
-                    callHandled = true
-                    lastAnnouncedTime = now
-                    CallAnswerManager.rejectCall(context)
-                    return
-                }
-
-                val name = contactName ?: if (CallScreeningManager.isVirtualScreeningNumber(context, rawNum)) {
-                    "Verified Caller (Max)"
-                } else {
-                    formatNumber(rawNum)
-                }
+                val name = contactName ?: formatNumber(rawNum)
                 pendingCallNumber = rawNum
                 pendingCallName = name
                 callHandled = true

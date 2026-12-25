@@ -14,8 +14,8 @@ android {
         minSdk = 26
         targetSdk = 36
 
-        versionCode = 7
-        versionName = "1.6"
+        versionCode = 11
+        versionName = "1.10"
 
         testInstrumentationRunner =
             "androidx.test.runner.AndroidJUnitRunner"
@@ -161,6 +161,16 @@ dependencies {
 
     implementation(
         "com.google.mlkit:barcode-scanning:17.3.0"
+    )
+
+    // Bundled on-device ML Kit Face Detection (offline, no network)
+    implementation(
+        "com.google.mlkit:face-detection:16.1.7"
+    )
+
+    // LifecycleService for camera-backed foreground service
+    implementation(
+        "androidx.lifecycle:lifecycle-service:2.8.3"
     )
 
     // CameraX

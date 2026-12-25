@@ -2,6 +2,7 @@ package com.max.assistant
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.telephony.SmsManager
 import android.util.Log
 
@@ -27,14 +28,40 @@ object MJSmsManager {
             contacts.size > 1  -> SmsResult.MultipleContacts(contacts)
             else -> {
                 val contact = contacts[0]
-                val result = sendSmsToNumber(contact.number, message)
-                if (result) {
-                    Log.d(TAG, "✅ SMS sent to ${contact.name}")
+                val opened = openSmsComposer(context, contact.number, message)
+                if (opened) {
+                    Log.d(TAG, "✅ SMS composer opened for ${contact.name}")
                     SmsResult.Success(contact.name)
                 } else {
-                    SmsResult.Error("SMS nahi bheja ja saka")
+                    SmsResult.Error("SMS app open nahi ho saka")
                 }
             }
+        }
+    }
+
+    /**
+     * Opens the user's default SMS app pre-filled with recipient and message.
+     * Used for general (non-emergency) SMS so SEND_SMS permission is strictly
+     * reserved for physical safety / emergency alerts per Google Play policy.
+     */
+    fun openSmsComposer(context: Context, number: String, message: String): Boolean {
+        return try {
+            val cleanNumber = number.replace(Regex("[^+\\d;,]"), "")
+            if (cleanNumber.isBlank()) {
+                Log.e(TAG, "❌ SMS composer target number is empty (raw='$number')")
+                return false
+            }
+            val intent = Intent(Intent.ACTION_SENDTO).apply {
+                data = Uri.parse("smsto:$cleanNumber")
+                putExtra("sms_body", message)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            Log.d(TAG, "✅ SMS composer opened for $cleanNumber")
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "❌ Failed to open SMS composer: ${e.message}", e)
+            false
         }
     }
 
