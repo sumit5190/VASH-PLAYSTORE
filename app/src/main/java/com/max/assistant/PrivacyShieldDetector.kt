@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 enum class PrivacySensitivity(
@@ -37,9 +38,9 @@ enum class PrivacySensitivity(
     val restoreYaw: Float,
     val restorePitch: Float
 ) {
-    LOW("Low", awayYaw = 28f, awayPitch = 25f, restoreYaw = 20f, restorePitch = 18f),
-    MEDIUM("Medium", awayYaw = 22f, awayPitch = 20f, restoreYaw = 16f, restorePitch = 14f),
-    HIGH("High", awayYaw = 16f, awayPitch = 14f, restoreYaw = 11f, restorePitch = 9f);
+    LOW("Low", awayYaw = 28f, awayPitch = 25f, restoreYaw = 20f, restorePitch = 17f),
+    MEDIUM("Medium", awayYaw = 21f, awayPitch = 19f, restoreYaw = 15f, restorePitch = 13f),
+    HIGH("High", awayYaw = 15f, awayPitch = 14f, restoreYaw = 10f, restorePitch = 9f);
 
     companion object {
         fun fromKey(key: String?): PrivacySensitivity =
@@ -78,27 +79,53 @@ data class PrivacyShieldTelemetry(
 
 /**
  * 100% on-device Look-Away Privacy Shield detector.
- * Uses CameraX ImageAnalysis (front camera, 480x360, KEEP_ONLY_LATEST, ~8-10 fps)
+ * Uses CameraX ImageAnalysis (front camera, 480x360, KEEP_ONLY_LATEST)
  * and bundled ML Kit Face Detection in FAST mode with tracking & eye classification.
- * Frames are NEVER saved or transmitted anywhere.
+ *
+ * Key stability & accuracy guarantees:
+ * - EMA smoothing on yaw, pitch, and eye-open probabilities to kill jitter.
+ * - Robust median-based calibration accepting natural phone-reading posture.
+ * - Asymmetric downward pitch tolerance so reading down the screen doesn't false-trigger.
+ * - Multi-face lock-on using tracking ID & largest-face continuity.
+ * - Guaranteed ImageProxy close in every error/race path (never deadlocks CameraX).
+ * - Unbinds only its own ImageAnalysis use case (never kills other CameraX clients).
  */
 class PrivacyShieldDetector(
     private val context: Context,
     initialSensitivity: PrivacySensitivity = PrivacySensitivity.MEDIUM,
-    private val onStateChanged: ((ShieldState) -> Unit)? = null
+    private val onStateChanged: ((ShieldState) -> Unit)? = null,
+    private val onFrameHealthChanged: ((healthy: Boolean) -> Unit)? = null
 ) {
     companion object {
         private const val TAG = "PrivacyShieldDetector"
-        private const val MIN_FRAME_INTERVAL_MS = 60L // ~16 fps for fast, stable detection
-        private const val CALIBRATION_TARGET_SAMPLES = 6
-        private const val CALIBRATION_MAX_ABS_ANGLE = 20f
-        private const val CALIBRATION_MAX_STEP_DELTA = 5f
-        private const val CALIBRATION_TIMEOUT_MS = 1800L
-        private const val EYES_CLOSED_THRESHOLD = 0.25f
-        private const val EYES_CLOSED_AWAY_MS = 1200L
-        private const val AWAY_DEBOUNCE_MS = 400L
-        private const val LOOKING_DEBOUNCE_MS = 100L
-        private const val CAMERA_STALL_TIMEOUT_MS = 2000L
+        private const val MIN_FRAME_INTERVAL_MS = 65L // ~15 fps cap for smooth, low-power detection
+        private const val CALIBRATION_TARGET_SAMPLES = 8
+        private const val CALIBRATION_MIN_VALID_SAMPLES = 3
+        private const val CALIBRATION_MAX_ABS_YAW = 22f
+        private const val CALIBRATION_MAX_ABS_PITCH = 28f
+        private const val CALIBRATION_MAX_STEP_DELTA = 6f
+        private const val CALIBRATION_TIMEOUT_MS = 2000L
+
+        // Smoothing factors (higher = faster response, lower = smoother)
+        private const val ANGLE_EMA_ALPHA = 0.42f
+        private const val EYE_EMA_ALPHA = 0.35f
+
+        // Asymmetric downward pitch slack for natural reading/typing
+        private const val DOWNWARD_PITCH_SLACK_DEG = 8f
+
+        // Eye closure rules
+        private const val EYES_CLOSED_BASE_THRESHOLD = 0.24f
+        private const val EYES_CLOSED_RELATIVE_RATIO = 0.36f
+        private const val EYES_CLOSED_AWAY_MS = 1400L
+
+        // Debounce / hysteresis timings
+        private const val AWAY_DEBOUNCE_HEAD_MS = 420L
+        private const val AWAY_DEBOUNCE_NO_FACE_MS = 600L
+        private const val LOOKING_DEBOUNCE_MS = 90L
+
+        // Watchdog
+        private const val CAMERA_STALL_TIMEOUT_MS = 2500L
+        private const val MAX_CONSECUTIVE_DETECTOR_ERRORS = 5
     }
 
     private val _telemetry = MutableStateFlow(PrivacyShieldTelemetry())
@@ -111,22 +138,33 @@ class PrivacyShieldDetector(
     private var analysisExecutor: ExecutorService? = null
     private var cameraProvider: ProcessCameraProvider? = null
     private var imageAnalysis: ImageAnalysis? = null
-    private var faceDetector: FaceDetector? = null
-    private var isStarted = false
+    @Volatile private var faceDetector: FaceDetector? = null
+    @Volatile private var isStarted = false
+    @Volatile private var sessionToken = 0L
 
     // Frame throttling & FPS tracking
     @Volatile private var lastProcessedMs = 0L
     @Volatile private var lastFrameReceivedMs = 0L
+    @Volatile private var healthyFrameReported = false
+    @Volatile private var consecutiveErrors = 0
     private var fpsWindowStartMs = 0L
     private var fpsCount = 0
     private var measuredFps = 0f
 
-    // Calibration state (accepts frames only when straight & stable, else falls back to 0,0)
+    // Smoothed signal state
+    private var hasSmoothedAngles = false
+    private var smoothYaw = 0f
+    private var smoothPitch = 0f
+    private var smoothLeftEye = -1f
+    private var smoothRightEye = -1f
+    private var lockedFaceTrackingId: Int? = null
+
+    // Calibration state
     private var calibrating = false
     private var calibrationStartMs = 0L
-    private var calibSamplesYaw = mutableListOf<Float>()
-    private var calibSamplesPitch = mutableListOf<Float>()
-    private var calibSamplesEyeOpen = mutableListOf<Float>()
+    private val calibSamplesYaw = mutableListOf<Float>()
+    private val calibSamplesPitch = mutableListOf<Float>()
+    private val calibSamplesEyeOpen = mutableListOf<Float>()
     private var prevCalibYaw: Float? = null
     private var prevCalibPitch: Float? = null
     private var baseYaw = 0f
@@ -145,18 +183,20 @@ class PrivacyShieldDetector(
             if (!isStarted) return
             val elapsed = SystemClock.elapsedRealtime() - lastFrameReceivedMs
             if (lastFrameReceivedMs > 0L && elapsed >= CAMERA_STALL_TIMEOUT_MS) {
+                healthyFrameReported = false
                 if (currentState != ShieldState.STALLED) {
                     Log.w(TAG, "Camera stalled for ${elapsed}ms -> STALLED")
                     updateState(ShieldState.STALLED)
+                    onFrameHealthChanged?.invoke(false)
                 }
                 _telemetry.value = _telemetry.value.copy(
                     isRunning = true,
                     state = ShieldState.STALLED,
-                    reason = "Camera stalled (${elapsed / 1000.0}s)",
+                    reason = "Camera stalled (${"%.1f".format(elapsed / 1000f)}s) — recovering...",
                     fps = 0f
                 )
             }
-            mainHandler.postDelayed(this, 500L)
+            mainHandler.postDelayed(this, 600L)
         }
     }
 
@@ -169,26 +209,42 @@ class PrivacyShieldDetector(
             return
         }
 
+        val myToken = ++sessionToken
         isStarted = true
+        consecutiveErrors = 0
+        healthyFrameReported = false
         val now = SystemClock.elapsedRealtime()
         lastFrameReceivedMs = now
+        lastProcessedMs = 0L
         fpsWindowStartMs = now
         fpsCount = 0
         measuredFps = 0f
+        resetSmoothingAndTracking()
         resetCalibrationInternal()
         updateState(ShieldState.CALIBRATING)
 
         val options = FaceDetectorOptions.Builder()
             .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
             .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
+            .setMinFaceSize(0.18f)
             .enableTracking()
             .build()
-        faceDetector = FaceDetection.getClient(options)
-        analysisExecutor = Executors.newSingleThreadExecutor()
+        val detector = FaceDetection.getClient(options)
+        faceDetector = detector
+        val executor = Executors.newSingleThreadExecutor()
+        analysisExecutor = executor
 
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
-            if (!isStarted) return@addListener
+            if (!isStarted || sessionToken != myToken) {
+                try {
+                    detector.close()
+                } catch (_: Exception) {
+                }
+                executor.shutdownNow()
+                return@addListener
+            }
+
             try {
                 val provider = future.get()
                 cameraProvider = provider
@@ -208,13 +264,19 @@ class PrivacyShieldDetector(
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
                     .build()
 
-                val executor = analysisExecutor ?: return@addListener
                 analysis.setAnalyzer(executor) { imageProxy ->
-                    analyzeFrame(imageProxy)
+                    analyzeFrame(imageProxy, myToken)
+                }
+
+                // Unbind ONLY any previous analysis owned by this detector — never unbindAll()
+                imageAnalysis?.let { prev ->
+                    try {
+                        provider.unbind(prev)
+                    } catch (_: Exception) {
+                    }
                 }
                 imageAnalysis = analysis
 
-                provider.unbindAll()
                 provider.bindToLifecycle(
                     lifecycleOwner,
                     CameraSelector.DEFAULT_FRONT_CAMERA,
@@ -222,17 +284,20 @@ class PrivacyShieldDetector(
                 )
 
                 mainHandler.removeCallbacks(stallWatchdog)
-                mainHandler.postDelayed(stallWatchdog, 1000L)
+                mainHandler.postDelayed(stallWatchdog, 1200L)
                 Log.d(TAG, "PrivacyShieldDetector started (480x360 front camera)")
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to bind front camera: ${e.message}", e)
-                isStarted = false
-                emitError("Camera unavailable: ${e.localizedMessage ?: "busy"}")
+                if (sessionToken == myToken) {
+                    stopInternal(emitStoppedTelemetry = false)
+                    emitError("Camera unavailable: ${e.localizedMessage ?: "busy"}")
+                }
             }
         }, ContextCompat.getMainExecutor(context))
     }
 
     fun recalibrate() {
+        resetSmoothingAndTracking()
         resetCalibrationInternal()
         if (isStarted) {
             updateState(ShieldState.CALIBRATING)
@@ -246,37 +311,84 @@ class PrivacyShieldDetector(
     }
 
     fun stop() {
+        stopInternal(emitStoppedTelemetry = true)
+    }
+
+    private fun stopInternal(emitStoppedTelemetry: Boolean) {
+        sessionToken++
         isStarted = false
+        healthyFrameReported = false
         mainHandler.removeCallbacks(stallWatchdog)
+
+        val analysisToUnbind = imageAnalysis
+        imageAnalysis = null
+        val provider = cameraProvider
+        cameraProvider = null
+
         try {
-            imageAnalysis?.clearAnalyzer()
-            cameraProvider?.unbindAll()
+            analysisToUnbind?.clearAnalyzer()
+            if (analysisToUnbind != null && provider != null) {
+                provider.unbind(analysisToUnbind)
+            }
         } catch (e: Exception) {
             Log.w(TAG, "Error unbinding camera: ${e.message}")
         }
-        imageAnalysis = null
-        cameraProvider = null
-        try {
-            faceDetector?.close()
-        } catch (_: Exception) {
-        }
-        faceDetector = null
-        try {
-            analysisExecutor?.shutdownNow()
-        } catch (_: Exception) {
-        }
+
+        val executorToClose = analysisExecutor
         analysisExecutor = null
+        val detectorToClose = faceDetector
+        faceDetector = null
+
+        // Close executor first so no new detector.process() starts, then close detector safely
+        if (executorToClose != null) {
+            try {
+                executorToClose.shutdown()
+                Thread {
+                    try {
+                        executorToClose.awaitTermination(300L, TimeUnit.MILLISECONDS)
+                    } catch (_: InterruptedException) {
+                    }
+                    try {
+                        detectorToClose?.close()
+                    } catch (_: Exception) {
+                    }
+                }.start()
+            } catch (_: Exception) {
+                try {
+                    detectorToClose?.close()
+                } catch (_: Exception) {
+                }
+            }
+        } else {
+            try {
+                detectorToClose?.close()
+            } catch (_: Exception) {
+            }
+        }
 
         awaySinceMs = null
         lookingSinceMs = null
         eyesClosedSinceMs = null
+        resetSmoothingAndTracking()
         currentState = ShieldState.IDLE
-        _telemetry.value = PrivacyShieldTelemetry(
-            isRunning = false,
-            state = ShieldState.IDLE,
-            reason = "Stopped"
-        )
-        Log.d(TAG, "PrivacyShieldDetector stopped and camera released")
+
+        if (emitStoppedTelemetry) {
+            _telemetry.value = PrivacyShieldTelemetry(
+                isRunning = false,
+                state = ShieldState.IDLE,
+                reason = "Stopped"
+            )
+        }
+        Log.d(TAG, "PrivacyShieldDetector stopped cleanly")
+    }
+
+    private fun resetSmoothingAndTracking() {
+        hasSmoothedAngles = false
+        smoothYaw = 0f
+        smoothPitch = 0f
+        smoothLeftEye = -1f
+        smoothRightEye = -1f
+        lockedFaceTrackingId = null
     }
 
     private fun resetCalibrationInternal() {
@@ -297,41 +409,67 @@ class PrivacyShieldDetector(
     }
 
     @OptIn(ExperimentalGetImage::class)
-    private fun analyzeFrame(imageProxy: ImageProxy) {
+    private fun analyzeFrame(imageProxy: ImageProxy, token: Long) {
         val now = SystemClock.elapsedRealtime()
         lastFrameReceivedMs = now
 
-        if (!isStarted || now - lastProcessedMs < MIN_FRAME_INTERVAL_MS) {
+        if (!isStarted || sessionToken != token || now - lastProcessedMs < MIN_FRAME_INTERVAL_MS) {
             imageProxy.close()
             return
         }
         lastProcessedMs = now
 
-        val mediaImage = imageProxy.image
-        if (mediaImage == null) {
-            imageProxy.close()
-            return
+        val mediaImage = try {
+            imageProxy.image
+        } catch (_: Exception) {
+            null
         }
-
         val detector = faceDetector
-        if (detector == null) {
+        if (mediaImage == null || detector == null) {
             imageProxy.close()
             return
         }
 
-        val inputImage = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
-        detector.process(inputImage)
-            .addOnSuccessListener { faces ->
-                if (!isStarted) return@addOnSuccessListener
-                updateFps(now)
-                processFaces(faces, now)
-            }
-            .addOnFailureListener { e ->
-                Log.w(TAG, "Face detection frame error: ${e.message}")
-            }
-            .addOnCompleteListener {
+        val inputImage = try {
+            InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
+        } catch (e: Exception) {
+            Log.w(TAG, "InputImage creation failed: ${e.message}")
+            imageProxy.close()
+            return
+        }
+
+        var taskStarted = false
+        try {
+            detector.process(inputImage)
+                .addOnSuccessListener { faces ->
+                    if (!isStarted || sessionToken != token) return@addOnSuccessListener
+                    consecutiveErrors = 0
+                    if (!healthyFrameReported) {
+                        healthyFrameReported = true
+                        onFrameHealthChanged?.invoke(true)
+                    }
+                    updateFps(now)
+                    processFaces(faces, now)
+                }
+                .addOnFailureListener { e ->
+                    if (!isStarted || sessionToken != token) return@addOnFailureListener
+                    consecutiveErrors++
+                    Log.w(TAG, "Face detection frame error ($consecutiveErrors): ${e.message}")
+                    if (consecutiveErrors >= MAX_CONSECUTIVE_DETECTOR_ERRORS) {
+                        emitError("Face detector error: ${e.localizedMessage ?: "failed"}")
+                    }
+                }
+                .addOnCompleteListener {
+                    imageProxy.close()
+                }
+            taskStarted = true
+        } catch (e: Exception) {
+            Log.w(TAG, "detector.process threw synchronously: ${e.message}")
+        } finally {
+            if (!taskStarted) {
                 imageProxy.close()
             }
+        }
     }
 
     private fun updateFps(now: Long) {
@@ -344,15 +482,47 @@ class PrivacyShieldDetector(
         }
     }
 
+    private fun pickPrimaryFace(faces: List<Face>): Face? {
+        if (faces.isEmpty()) return null
+        if (faces.size == 1) {
+            lockedFaceTrackingId = faces[0].trackingId
+            return faces[0]
+        }
+
+        // Prefer the previously tracked face if it's still prominently visible
+        val largest = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() } ?: return null
+        val largestArea = (largest.boundingBox.width() * largest.boundingBox.height()).toFloat()
+
+        val lockedId = lockedFaceTrackingId
+        if (lockedId != null) {
+            val tracked = faces.firstOrNull { it.trackingId == lockedId }
+            if (tracked != null) {
+                val trackedArea = (tracked.boundingBox.width() * tracked.boundingBox.height()).toFloat()
+                if (trackedArea >= largestArea * 0.60f) {
+                    return tracked
+                }
+            }
+        }
+
+        lockedFaceTrackingId = largest.trackingId
+        return largest
+    }
+
     private fun processFaces(faces: List<Face>, now: Long) {
-        val largestFace = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() }
-        if (largestFace == null) {
-            // Check calibration timeout if no face appears
+        val primaryFace = pickPrimaryFace(faces)
+        if (primaryFace == null) {
             if (calibrating && now - calibrationStartMs >= CALIBRATION_TIMEOUT_MS) {
                 finishCalibration(useZero = true)
             }
             eyesClosedSinceMs = null
-            handleCondition(isLooking = false, reason = "No face detected", now = now)
+            // Reset smoothing slightly when face disappears so re-acquisition is instant
+            hasSmoothedAngles = false
+            handleCondition(
+                isLooking = false,
+                debounceAwayMs = AWAY_DEBOUNCE_NO_FACE_MS,
+                reason = "No face detected",
+                now = now
+            )
             _telemetry.value = PrivacyShieldTelemetry(
                 isRunning = true,
                 state = currentState,
@@ -367,15 +537,40 @@ class PrivacyShieldDetector(
             return
         }
 
-        val rawYaw = largestFace.headEulerAngleY
-        val rawPitch = largestFace.headEulerAngleX
-        val leftOpen = largestFace.leftEyeOpenProbability ?: -1f
-        val rightOpen = largestFace.rightEyeOpenProbability ?: -1f
+        val rawYaw = primaryFace.headEulerAngleY
+        val rawPitch = primaryFace.headEulerAngleX
+        val rawLeftOpen = primaryFace.leftEyeOpenProbability ?: -1f
+        val rawRightOpen = primaryFace.rightEyeOpenProbability ?: -1f
 
-        // Smart calibration: accept only straight & stable frames; else fallback to (0, 0)
+        // Smooth Euler angles with EMA
+        if (!hasSmoothedAngles) {
+            smoothYaw = rawYaw
+            smoothPitch = rawPitch
+            hasSmoothedAngles = true
+        } else {
+            smoothYaw += ANGLE_EMA_ALPHA * (rawYaw - smoothYaw)
+            smoothPitch += ANGLE_EMA_ALPHA * (rawPitch - smoothPitch)
+        }
+
+        // Smooth eye open probabilities independently
+        if (rawLeftOpen >= 0f) {
+            smoothLeftEye = if (smoothLeftEye < 0f) rawLeftOpen
+            else smoothLeftEye + EYE_EMA_ALPHA * (rawLeftOpen - smoothLeftEye)
+        } else {
+            smoothLeftEye = -1f
+        }
+        if (rawRightOpen >= 0f) {
+            smoothRightEye = if (smoothRightEye < 0f) rawRightOpen
+            else smoothRightEye + EYE_EMA_ALPHA * (rawRightOpen - smoothRightEye)
+        } else {
+            smoothRightEye = -1f
+        }
+
+        // Robust median-based calibration
         if (calibrating) {
-            val isRoughlyStraight =
-                abs(rawYaw) <= CALIBRATION_MAX_ABS_ANGLE && abs(rawPitch) <= CALIBRATION_MAX_ABS_ANGLE
+            val isNaturalPosture =
+                abs(rawYaw) <= CALIBRATION_MAX_ABS_YAW &&
+                    abs(rawPitch) <= CALIBRATION_MAX_ABS_PITCH
             val prevY = prevCalibYaw
             val prevP = prevCalibPitch
             val isStable = prevY == null || prevP == null || (
@@ -385,12 +580,12 @@ class PrivacyShieldDetector(
             prevCalibYaw = rawYaw
             prevCalibPitch = rawPitch
 
-            if (isRoughlyStraight && isStable) {
+            if (isNaturalPosture && isStable) {
                 calibSamplesYaw.add(rawYaw)
                 calibSamplesPitch.add(rawPitch)
-                if (leftOpen >= 0f && rightOpen >= 0f) {
-                    val avgEye = (leftOpen + rightOpen) * 0.5f
-                    if (avgEye > 0.55f) calibSamplesEyeOpen.add(avgEye)
+                if (rawLeftOpen >= 0f && rawRightOpen >= 0f) {
+                    val avgEye = (rawLeftOpen + rawRightOpen) * 0.5f
+                    if (avgEye > 0.50f) calibSamplesEyeOpen.add(avgEye)
                 }
                 if (calibSamplesYaw.size >= CALIBRATION_TARGET_SAMPLES) {
                     finishCalibration(useZero = false)
@@ -398,7 +593,7 @@ class PrivacyShieldDetector(
             }
 
             if (calibrating && now - calibrationStartMs >= CALIBRATION_TIMEOUT_MS) {
-                finishCalibration(useZero = calibSamplesYaw.size < 3)
+                finishCalibration(useZero = calibSamplesYaw.size < CALIBRATION_MIN_VALID_SAMPLES)
             }
 
             if (calibrating) {
@@ -408,10 +603,10 @@ class PrivacyShieldDetector(
                     faceDetected = true,
                     rawYaw = rawYaw,
                     rawPitch = rawPitch,
-                    deltaYaw = rawYaw,
-                    deltaPitch = rawPitch,
-                    leftEyeOpenProb = leftOpen,
-                    rightEyeOpenProb = rightOpen,
+                    deltaYaw = smoothYaw,
+                    deltaPitch = smoothPitch,
+                    leftEyeOpenProb = smoothLeftEye,
+                    rightEyeOpenProb = smoothRightEye,
                     calibrated = false,
                     reason = "Calibrating (${calibSamplesYaw.size}/$CALIBRATION_TARGET_SAMPLES)...",
                     fps = measuredFps
@@ -420,15 +615,34 @@ class PrivacyShieldDetector(
             }
         }
 
-        val deltaYaw = rawYaw - baseYaw
-        val deltaPitch = rawPitch - basePitch
+        val deltaYaw = smoothYaw - baseYaw
+        val deltaPitch = smoothPitch - basePitch
 
-        // Eye closure tracking: only trigger when BOTH eyes are clearly closed for >1.2s
-        // (avoids false blackouts when reading down the screen or in dim light)
-        val bothEyesKnown = leftOpen >= 0f && rightOpen >= 0f
-        val eyesLookAway = bothEyesKnown &&
-            leftOpen < EYES_CLOSED_THRESHOLD && rightOpen < EYES_CLOSED_THRESHOLD
-        val closedDuration = if (eyesLookAway) {
+        val s = sensitivity
+        val useRestoreThresholds = currentState == ShieldState.AWAY
+        val maxYaw = if (useRestoreThresholds) s.restoreYaw else s.awayYaw
+        val maxPitchUp = if (useRestoreThresholds) s.restorePitch else s.awayPitch
+        // Extra downward slack so reading the bottom of the screen doesn't false-trigger
+        val maxPitchDown = maxPitchUp + DOWNWARD_PITCH_SLACK_DEG
+
+        val yawAway = abs(deltaYaw) >= maxYaw
+        val pitchAway = deltaPitch >= maxPitchUp || deltaPitch <= -maxPitchDown
+        val headLooking = !yawAway && !pitchAway
+
+        // Adaptive eye closure check (avoid false triggers when tilting downward or in dim light)
+        val bothEyesKnown = smoothLeftEye >= 0f && smoothRightEye >= 0f
+        val adaptiveEyeThreshold = if (baseEyeOpen > 0.5f) {
+            minOf(EYES_CLOSED_BASE_THRESHOLD, baseEyeOpen * EYES_CLOSED_RELATIVE_RATIO)
+        } else {
+            EYES_CLOSED_BASE_THRESHOLD
+        }
+        val lookingSharplyDown = deltaPitch <= -12f
+        val eyesLookClosed = bothEyesKnown &&
+            !lookingSharplyDown &&
+            smoothLeftEye < adaptiveEyeThreshold &&
+            smoothRightEye < adaptiveEyeThreshold
+
+        val closedDuration = if (eyesLookClosed) {
             if (eyesClosedSinceMs == null) eyesClosedSinceMs = now
             now - (eyesClosedSinceMs ?: now)
         } else {
@@ -436,23 +650,24 @@ class PrivacyShieldDetector(
             0L
         }
 
-        val s = sensitivity
-        val useRestoreThresholds = currentState == ShieldState.AWAY
-        val maxYaw = if (useRestoreThresholds) s.restoreYaw else s.awayYaw
-        val maxPitch = if (useRestoreThresholds) s.restorePitch else s.awayPitch
-
         val eyesAway = closedDuration >= EYES_CLOSED_AWAY_MS
-        val headLooking = abs(deltaYaw) < maxYaw && abs(deltaPitch) < maxPitch
         val isLooking = headLooking && !eyesAway
 
         val reason = when {
-            eyesAway -> "Eyes closed (${closedDuration / 1000.0}s)"
-            !headLooking && abs(deltaYaw) >= maxYaw -> "Head turned (Y: ${"%.1f".format(deltaYaw)}°)"
-            !headLooking -> "Head tilted (X: ${"%.1f".format(deltaPitch)}°)"
+            eyesAway -> "Eyes closed (${"%.1f".format(closedDuration / 1000f)}s)"
+            yawAway && deltaYaw > 0 -> "Looking left (Y: ${"%.1f".format(deltaYaw)}°)"
+            yawAway -> "Looking right (Y: ${"%.1f".format(deltaYaw)}°)"
+            pitchAway && deltaPitch > 0 -> "Looking up (X: ${"%.1f".format(deltaPitch)}°)"
+            pitchAway -> "Looking down (X: ${"%.1f".format(deltaPitch)}°)"
             else -> "Looking at screen"
         }
 
-        handleCondition(isLooking = isLooking, reason = reason, now = now)
+        handleCondition(
+            isLooking = isLooking,
+            debounceAwayMs = AWAY_DEBOUNCE_HEAD_MS,
+            reason = reason,
+            now = now
+        )
 
         _telemetry.value = PrivacyShieldTelemetry(
             isRunning = true,
@@ -466,12 +681,19 @@ class PrivacyShieldDetector(
             basePitch = basePitch,
             calibrated = true,
             usedZeroFallback = usedZeroFallback,
-            leftEyeOpenProb = leftOpen,
-            rightEyeOpenProb = rightOpen,
+            leftEyeOpenProb = smoothLeftEye,
+            rightEyeOpenProb = smoothRightEye,
             eyesClosedMs = closedDuration,
             reason = reason,
             fps = measuredFps
         )
+    }
+
+    private fun median(values: List<Float>): Float {
+        if (values.isEmpty()) return 0f
+        val sorted = values.sorted()
+        val mid = sorted.size / 2
+        return if (sorted.size % 2 == 0) (sorted[mid - 1] + sorted[mid]) * 0.5f else sorted[mid]
     }
 
     private fun finishCalibration(useZero: Boolean) {
@@ -483,20 +705,28 @@ class PrivacyShieldDetector(
             usedZeroFallback = true
             Log.d(TAG, "Calibration fell back to (0, 0)")
         } else {
-            baseYaw = calibSamplesYaw.average().toFloat()
-            basePitch = calibSamplesPitch.average().toFloat()
+            baseYaw = median(calibSamplesYaw)
+            basePitch = median(calibSamplesPitch)
             baseEyeOpen = if (calibSamplesEyeOpen.isNotEmpty()) {
-                calibSamplesEyeOpen.average().toFloat()
+                median(calibSamplesEyeOpen)
             } else {
                 -1f
             }
             usedZeroFallback = false
-            Log.d(TAG, "Calibrated baseline yaw=${"%.1f".format(baseYaw)}° pitch=${"%.1f".format(basePitch)}° eye=${"%.2f".format(baseEyeOpen)}")
+            Log.d(
+                TAG,
+                "Calibrated median baseline yaw=${"%.1f".format(baseYaw)}° pitch=${"%.1f".format(basePitch)}° eye=${"%.2f".format(baseEyeOpen)}"
+            )
         }
         updateState(ShieldState.LOOKING)
     }
 
-    private fun handleCondition(isLooking: Boolean, reason: String, now: Long) {
+    private fun handleCondition(
+        isLooking: Boolean,
+        debounceAwayMs: Long,
+        reason: String,
+        now: Long
+    ) {
         if (isLooking) {
             awaySinceMs = null
             if (currentState == ShieldState.AWAY || currentState == ShieldState.STALLED) {
@@ -515,7 +745,7 @@ class PrivacyShieldDetector(
             lookingSinceMs = null
             if (currentState != ShieldState.AWAY) {
                 if (awaySinceMs == null) awaySinceMs = now
-                if (now - (awaySinceMs ?: now) >= AWAY_DEBOUNCE_MS) {
+                if (now - (awaySinceMs ?: now) >= debounceAwayMs) {
                     Log.d(TAG, "Shield -> AWAY ($reason)")
                     updateState(ShieldState.AWAY)
                     awaySinceMs = null

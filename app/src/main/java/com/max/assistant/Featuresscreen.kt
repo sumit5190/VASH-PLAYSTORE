@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -118,7 +119,8 @@ private fun Modifier.compactCard(r: Int = 16): Modifier {
 fun FeaturesScreen(
     highlightGeminiSetup: Boolean = false,
     onOpenSubscription: () -> Unit = {},
-    onGeminiKeySaved: () -> Unit = {}
+    onGeminiKeySaved: () -> Unit = {},
+    onBack: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val prefs = remember { AppPreferences(context) }
@@ -582,6 +584,34 @@ fun FeaturesScreen(
                         .padding(top = 14.dp, bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    if (onBack != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .novaInteractiveTouch { onBack() }
+                                    .novaSmokedGlass(radius = 18.dp, accent = LocalAppColors.current.glowColor),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                    contentDescription = "Back to Profile",
+                                    tint = LocalAppColors.current.textDark,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Text(
+                                text = "Features",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = LocalAppColors.current.textDark
+                            )
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,

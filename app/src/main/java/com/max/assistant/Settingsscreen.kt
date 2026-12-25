@@ -1329,6 +1329,11 @@ fun SettingsScreen(
         }
     }
     val privacyShieldStatus by PrivacyShieldService.status.collectAsState()
+    LaunchedEffect(privacyShieldStatus) {
+        if (privacyShieldStatus == PrivacyShieldRunStatus.STOPPED && !prefs.privacyShieldEnabled) {
+            privacyShieldEnabled = false
+        }
+    }
     var searchQuery by remember { mutableStateOf("") }
     BackHandler(enabled = activePage != null) {
         activePage = null
@@ -1825,19 +1830,21 @@ fun SettingsScreen(
                         }
                     }
                 } else {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        LiquidSubPageHeader(
-                            title = currentPage.title,
-                            icon = currentPage.icon,
-                            iconColor = currentPage.badgeColor,
-                            onBack = { activePage = null }
-                        )
-                        LazyColumn(
-                            state = rememberLazyListState(),
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 136.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
+                    LazyColumn(
+                        state = rememberLazyListState(),
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 136.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        item {
+                            LiquidSubPageHeader(
+                                title = currentPage.title,
+                                icon = currentPage.icon,
+                                iconColor = currentPage.badgeColor,
+                                onBack = { activePage = null },
+                                horizontalPadding = 0.dp
+                            )
+                        }
 
             // API KEY SETUP CARD (inside API & Intelligence sub-page; main row opens bottom sheet)
             if (currentPage == SettingsPage.API_INTELLIGENCE) item {
@@ -4377,7 +4384,6 @@ fun SettingsScreen(
                     }
                 }
             }
-                        }
                     }
                 }
             }

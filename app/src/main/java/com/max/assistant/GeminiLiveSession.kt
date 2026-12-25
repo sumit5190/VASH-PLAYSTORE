@@ -293,6 +293,8 @@ class GeminiLiveSession(
     private var toolExecutedThisTurn = false
     @Volatile private var deferredTurnTools: List<String>? = null
     private var byeTriggered = false
+    @Volatile var byePendingClose = false
+    private var byeFallbackJob: Job? = null
     private var lastUserRequest = ""
     private var keepAliveJob: Job? = null
     private var activeToolJob: Job? = null
@@ -332,6 +334,9 @@ class GeminiLiveSession(
         currentAssistantResponse.clear()
         toolExecutedThisTurn = false
         byeTriggered = false
+        byePendingClose = false
+        byeFallbackJob?.cancel()
+        byeFallbackJob = null
         hasReceivedAudioThisTurn = false
         suppressAudioThisTurn = false
         audioBytesThisTurn = 0
@@ -931,11 +936,17 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                         }
 
                         if (isBye) {
-                            Log.d(TAG, "👋 Bye detected: '$accumulated'")
+                            Log.d(TAG, "👋 Bye detected: '$accumulated' — waiting for full reply before closing")
                             byeTriggered = true
-                            scope.launch(Dispatchers.Main) {
-                                delay(1500)
-                                onByeDetected?.invoke()
+                            byePendingClose = true
+                            byeFallbackJob?.cancel()
+                            // Safety fallback only if server never sends turnComplete
+                            byeFallbackJob = scope.launch(Dispatchers.Main) {
+                                delay(6500L)
+                                if (byePendingClose) {
+                                    byePendingClose = false
+                                    onByeDetected?.invoke()
+                                }
                             }
                         }
 
@@ -1122,6 +1133,16 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                         TaskOrchestrator.recordToolStart(finalTools.first())
                         onToolStarted?.invoke(finalTools.first())
                         runToolsSequential(finalTools, waitForSpeechFinishMs = 0L)
+                    }
+                }
+
+                if (byePendingClose) {
+                    byePendingClose = false
+                    byeFallbackJob?.cancel()
+                    byeFallbackJob = null
+                    Log.d(TAG, "👋 Bye reply turnComplete — handing off to finish audio & close")
+                    scope.launch(Dispatchers.Main) {
+                        onByeDetected?.invoke()
                     }
                 }
 

@@ -701,7 +701,8 @@ fun LiquidSubPageHeader(
     icon: ImageVector,
     iconColor: Color,
     onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    horizontalPadding: Dp = 16.dp
 ) {
     val colors = LocalAppColors.current
     val isDark = colors.isDark
@@ -711,7 +712,7 @@ fun LiquidSubPageHeader(
         modifier = modifier
             .fillMaxWidth()
             .statusBarsPadding()
-            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
+            .padding(start = horizontalPadding, end = horizontalPadding, top = 12.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {

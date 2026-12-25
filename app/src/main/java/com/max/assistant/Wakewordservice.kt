@@ -1930,9 +1930,9 @@ class WakeWordService : Service(),
                     }
                     val rms = if (count > 0) kotlin.math.sqrt(sumSq / count) else 0.0
                     if (rms > maxConnectRms) maxConnectRms = rms
-                    if (rms > 650.0 || isUserSpeakingState.value) {
+                    if (rms > 950.0 || isUserSpeakingState.value) {
                         connectSpeechFrames++
-                        if (connectSpeechFrames >= 3 || isUserSpeakingState.value) {
+                        if (connectSpeechFrames >= 4 || isUserSpeakingState.value) {
                             speechDetectedDuringConnect = true
                         }
                     } else {
@@ -2609,10 +2609,24 @@ class WakeWordService : Service(),
 
     fun onByeWordDetected() {
         Log.d("VoiceSession", "[ACTUAL_BYE_DETECTED]")
-        Log.d(TAG, "👋 BYE DETECTED")
+        Log.d(TAG, "👋 BYE DETECTED — waiting for playback to finish completely")
         mainScope.launch {
+            val startWait = System.currentTimeMillis()
+            // Wait briefly in case first audio chunk is just starting to play
+            var waitedForStart = 0L
+            while (!isMAXSpeakingState.value && !isMAXCurrentlySpeaking && waitedForStart < 600L) {
+                delay(50L)
+                waitedForStart += 50L
+            }
+            // Wait until Max/Nova finishes speaking the entire goodbye sentence (max 8s safety cap)
+            while ((isMAXSpeakingState.value || isMAXCurrentlySpeaking) &&
+                System.currentTimeMillis() - startWait < 8000L
+            ) {
+                delay(80L)
+            }
+            // Small natural tail so the final syllable isn't clipped
+            delay(250L)
             shouldDismissState.value = true
-            delay(700)
             endConversation(caller = "onByeWordDetected", reason = "User said bye")
         }
     }
@@ -3113,7 +3127,11 @@ class WakeWordService : Service(),
         )
     }
 
-    private fun startActiveSessionConversation(command: String?, effectiveGenId: Long) {
+    private fun startActiveSessionConversation(
+        command: String?,
+        effectiveGenId: Long,
+        wasPrewarmed: Boolean = false
+    ) {
         ensureAudioPlayerInitialized()
         audioPlayer?.stopAndClear()
         OfflineTTS.stop()
@@ -3157,34 +3175,50 @@ class WakeWordService : Service(),
             // User already started speaking during connect — DO NOT interrupt with a greeting!
             Log.i(TAG, "🎙️ Speech detected during connect — skipping greeting so user's task runs directly")
         } else {
-            // Quick 450ms check (40ms polling): snappy greeting on "Max" alone,
-            // instant cancel if the user keeps speaking a command after "Max".
-            mainScope.launch {
-                var userSpoke = isUserSpeakingState.value
-                var elapsed = 0L
-                while (elapsed < 450L && !userSpoke) {
-                    delay(40L)
-                    elapsed += 40L
-                    if (VoiceSessionController.currentSessionGeneration != effectiveGenId ||
-                        !VoiceSessionController.isConversationActive() ||
-                        isMAXSpeakingState.value ||
-                        isToolExecuting ||
-                        geminiSession?.hasActiveSpeechOrWork() == true
-                    ) {
-                        return@launch
-                    }
-                    if (isUserSpeakingState.value) {
-                        userSpoke = true
-                    }
-                }
-                if (!userSpoke &&
-                    !isUserSpeakingState.value &&
+            // Instant greeting optimization:
+            // - Cold connect already waited for WebSocket setup while buffering audio; if user stayed
+            //   silent the entire time, greet IMMEDIATELY (0ms extra wait).
+            // - Pre-warmed instant wake waits only a crisp 140ms (20ms polling) so speaking a command
+            //   right after "Max" still cancels the greeting and executes directly.
+            val checkWindowMs = if (wasPrewarmed) 140L else 0L
+            if (checkWindowMs == 0L) {
+                if (!isUserSpeakingState.value &&
                     !isToolExecuting &&
-                    VoiceSessionController.currentSessionGeneration == effectiveGenId &&
-                    geminiSession?.hasActiveSpeechOrWork() != true &&
-                    ConversationalStateManager.currentState.value == ConversationalState.LISTENING
+                    !isMAXSpeakingState.value &&
+                    geminiSession?.hasActiveSpeechOrWork() != true
                 ) {
+                    Log.i(TAG, "⚡ Cold connect silent — firing greeting IMMEDIATELY (0ms wait)")
                     geminiSession?.sendGreetingTrigger()
+                }
+            } else {
+                mainScope.launch {
+                    var userSpoke = isUserSpeakingState.value
+                    var elapsed = 0L
+                    while (elapsed < checkWindowMs && !userSpoke) {
+                        delay(20L)
+                        elapsed += 20L
+                        if (VoiceSessionController.currentSessionGeneration != effectiveGenId ||
+                            !VoiceSessionController.isConversationActive() ||
+                            isMAXSpeakingState.value ||
+                            isToolExecuting ||
+                            geminiSession?.hasActiveSpeechOrWork() == true
+                        ) {
+                            return@launch
+                        }
+                        if (isUserSpeakingState.value) {
+                            userSpoke = true
+                        }
+                    }
+                    if (!userSpoke &&
+                        !isUserSpeakingState.value &&
+                        !isToolExecuting &&
+                        !isMAXSpeakingState.value &&
+                        VoiceSessionController.currentSessionGeneration == effectiveGenId &&
+                        geminiSession?.hasActiveSpeechOrWork() != true
+                    ) {
+                        Log.i(TAG, "⚡ Pre-warmed silent (${checkWindowMs}ms) — firing greeting")
+                        geminiSession?.sendGreetingTrigger()
+                    }
                 }
             }
         }
@@ -3337,7 +3371,7 @@ class WakeWordService : Service(),
                 prewarmed.resetForNewTurn()
                 val cmd = pendingWakeCommand
                 pendingWakeCommand = null
-                startActiveSessionConversation(cmd, effectiveGenId)
+                startActiveSessionConversation(cmd, effectiveGenId, wasPrewarmed = true)
                 return
             } else {
                 Log.w("VoiceSession", "🔄 [PERSONA_MISMATCH] Discarding stale pre-warmed session (boundIsNova=${prewarmed.boundPersonaIsNova}, desiredIsNova=$desiredIsNova)")
@@ -3417,7 +3451,7 @@ class WakeWordService : Service(),
                         val cmd = pendingWakeCommand
                         pendingWakeCommand = null
                         lastWakeFallbackCommand = null
-                        startActiveSessionConversation(cmd, effectiveGenId)
+                        startActiveSessionConversation(cmd, effectiveGenId, wasPrewarmed = false)
                     }
                     GeminiLiveSession.ConnectionState.ERROR,
                     GeminiLiveSession.ConnectionState.DISCONNECTED -> {

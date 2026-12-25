@@ -249,7 +249,7 @@
             android:name="com.max.assistant.PrivacyShieldService"
             android:exported="false"
             android:foregroundServiceType="camera"
-            android:stopWithTask="true" />
+            android:stopWithTask="false" />
 
         <service
             android:name="com.max.assistant.MJNotificationListener"

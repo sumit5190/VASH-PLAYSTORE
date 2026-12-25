@@ -20,6 +20,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.toArgb
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -30,7 +44,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -124,87 +140,187 @@ private fun DateDivider(label: String, goldAccent: Color) {
 }
 
 // ─────────────────────────────────────────────────────────────
-//  LUXURY GLASS CHAT BUBBLE
+//  MESSAGE CARD HELPERS (155° Gradient)
+// ─────────────────────────────────────────────────────────────
+
+private fun gradientEndpoints155(size: Size): Pair<Offset, Offset> {
+    // CSS 155deg: 0deg points up, clockwise. Vector dx = sin(155°), dy = -cos(155°).
+    val rad = Math.toRadians(155.0)
+    val dx = sin(rad).toFloat()
+    val dy = (-cos(rad)).toFloat()
+    val cx = size.width * 0.5f
+    val cy = size.height * 0.5f
+    val halfLen = (abs(size.width * dx) + abs(size.height * dy)) * 0.5f
+    return Offset(cx - dx * halfLen, cy - dy * halfLen) to
+        Offset(cx + dx * halfLen, cy + dy * halfLen)
+}
+
+// ─────────────────────────────────────────────────────────────
+//  REDESIGNED CHAT MESSAGE CARD (API 26+ Friendly)
 // ─────────────────────────────────────────────────────────────
 
 @Composable
 private fun ChatGlassBubble(msg: Message, goldAccent: Color) {
     val isUser = msg.role == "user"
-    val colors = LocalAppColors.current
-    val isDark = colors.isDark
+    val topStartDp = 18.dp
+    val topEndDp = 18.dp
+    val bottomStartDp = if (isUser) 18.dp else 5.dp
+    val bottomEndDp = if (isUser) 5.dp else 18.dp
 
-    val bubbleShape = RoundedCornerShape(
-        topStart = 20.dp,
-        topEnd = 20.dp,
-        bottomStart = if (isUser) 20.dp else 4.dp,
-        bottomEnd = if (isUser) 4.dp else 20.dp
-    )
+    val accentColor = if (isUser) Color(0xFFFFD873) else Color(0xFFE6BD5C)
+    val senderLabel = if (isUser) "You".localize() else "Vash AI".localize()
 
-    val bubbleBrush = if (isDark) {
-        if (isUser) {
-            Brush.linearGradient(listOf(Color(0x4DF3C64F), Color(0x2ED4AF37)))
-        } else {
-            Brush.verticalGradient(listOf(Color(0xCC161A24), Color(0xBF0B0D14)))
-        }
-    } else {
-        if (isUser) {
-            Brush.linearGradient(listOf(Color(0x52F3C64F), Color(0x33D4AF37)))
-        } else {
-            Brush.verticalGradient(listOf(Color(0xEBFFFFFF), Color(0xD4FFF9EC)))
-        }
+    val shadowPaint = remember {
+        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    }
+    val glowPaint = remember {
+        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
     }
 
-    val bubbleBorder = if (isUser) {
-        Brush.linearGradient(listOf(Color.White.copy(alpha = 0.45f), goldAccent.copy(alpha = 0.72f)))
-    } else {
-        Brush.linearGradient(listOf(Color.White.copy(alpha = if (isDark) 0.25f else 0.88f), goldAccent.copy(alpha = 0.36f)))
-    }
-
-    Row(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
-        verticalAlignment = Alignment.Bottom
+            .padding(vertical = 3.dp),
+        contentAlignment = if (isUser) Alignment.CenterEnd else Alignment.CenterStart
     ) {
-        if (!isUser) {
-            ChatAvatar(isUser = false, goldAccent = goldAccent)
-            Spacer(Modifier.width(8.dp))
-        }
+        Box(
+            modifier = Modifier
+                .widthIn(max = 268.dp)
+                .drawBehind {
+                    val radii = floatArrayOf(
+                        topStartDp.toPx(), topStartDp.toPx(),
+                        topEndDp.toPx(), topEndDp.toPx(),
+                        bottomEndDp.toPx(), bottomEndDp.toPx(),
+                        bottomStartDp.toPx(), bottomStartDp.toPx()
+                    )
 
-        Column(
-            modifier = Modifier.widthIn(max = 286.dp),
-            horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
+                    // Subtle depth shadow (API 26+)
+                    drawIntoCanvas { canvas ->
+                        val nativeCanvas = canvas.nativeCanvas
+                        val dropPath = android.graphics.Path().apply {
+                            addRoundRect(
+                                android.graphics.RectF(
+                                    0f,
+                                    6.dp.toPx(),
+                                    size.width,
+                                    size.height + 6.dp.toPx()
+                                ),
+                                radii,
+                                android.graphics.Path.Direction.CW
+                            )
+                        }
+                        shadowPaint.color = Color.Black.copy(alpha = 0.45f).toArgb()
+                        shadowPaint.maskFilter = android.graphics.BlurMaskFilter(
+                            14.dp.toPx(),
+                            android.graphics.BlurMaskFilter.Blur.NORMAL
+                        )
+                        nativeCanvas.drawPath(dropPath, shadowPaint)
+                        shadowPaint.maskFilter = null
+
+                        // Soft outer gold glow for user card
+                        if (isUser) {
+                            val glowPath = android.graphics.Path().apply {
+                                addRoundRect(
+                                    android.graphics.RectF(0f, 0f, size.width, size.height),
+                                    radii,
+                                    android.graphics.Path.Direction.CW
+                                )
+                            }
+                            glowPaint.color = Color(0xFFE6B43C).copy(alpha = 0.14f).toArgb()
+                            glowPaint.maskFilter = android.graphics.BlurMaskFilter(
+                                12.dp.toPx(),
+                                android.graphics.BlurMaskFilter.Blur.NORMAL
+                            )
+                            nativeCanvas.drawPath(glowPath, glowPaint)
+                            glowPaint.maskFilter = null
+                        }
+                    }
+
+                    // 155-degree card fill gradient (borderless premium surface)
+                    val (start, end) = gradientEndpoints155(size)
+                    val cardBrush = if (isUser) {
+                        Brush.linearGradient(
+                            0.0f to Color(0xFF4A3A10),
+                            0.55f to Color(0xFF2A2108),
+                            1.0f to Color(0xFF1D1706),
+                            start = start,
+                            end = end
+                        )
+                    } else {
+                        Brush.linearGradient(
+                            0.0f to Color(0xFF1D1D24),
+                            0.60f to Color(0xFF101015),
+                            1.0f to Color(0xFF0B0B0F),
+                            start = start,
+                            end = end
+                        )
+                    }
+
+                    val shapePath = Path().apply {
+                        addRoundRect(
+                            RoundRect(
+                                left = 0f,
+                                top = 0f,
+                                right = size.width,
+                                bottom = size.height,
+                                topLeftCornerRadius = CornerRadius(topStartDp.toPx()),
+                                topRightCornerRadius = CornerRadius(topEndDp.toPx()),
+                                bottomRightCornerRadius = CornerRadius(bottomEndDp.toPx()),
+                                bottomLeftCornerRadius = CornerRadius(bottomStartDp.toPx())
+                            )
+                        )
+                    }
+                    drawPath(path = shapePath, brush = cardBrush)
+                }
+                .drawWithContent {
+                    val shapePath = Path().apply {
+                        addRoundRect(
+                            RoundRect(
+                                left = 0f,
+                                top = 0f,
+                                right = size.width,
+                                bottom = size.height,
+                                topLeftCornerRadius = CornerRadius(topStartDp.toPx()),
+                                topRightCornerRadius = CornerRadius(topEndDp.toPx()),
+                                bottomRightCornerRadius = CornerRadius(bottomEndDp.toPx()),
+                                bottomLeftCornerRadius = CornerRadius(bottomStartDp.toPx())
+                            )
+                        )
+                    }
+
+                    clipPath(shapePath) {
+                        // Soft inner shade at the bottom: black 26%
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0.0f to Color.Transparent,
+                                0.65f to Color.Transparent,
+                                1.0f to Color.Black.copy(alpha = 0.26f)
+                            )
+                        )
+                    }
+
+                    this@drawWithContent.drawContent()
+                }
+                .padding(start = 13.dp, end = 13.dp, top = 8.dp, bottom = 9.dp)
         ) {
-            Text(
-                text = if (isUser) "You".localize() else "Vash AI".localize(),
-                fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (isUser) goldAccent else colors.textMuted,
-                letterSpacing = 0.6.sp,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-            )
+            Column {
+                Text(
+                    text = senderLabel,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = accentColor.copy(alpha = 0.85f),
+                    maxLines = 1
+                )
 
-            Box(
-                modifier = Modifier
-                    .clip(bubbleShape)
-                    .background(bubbleBrush, bubbleShape)
-                    .border(0.9.dp, bubbleBorder, bubbleShape)
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
-            ) {
+                Spacer(Modifier.height(2.dp))
+
                 Text(
                     text = msg.content,
                     fontSize = 13.5.sp,
-                    color = colors.textDark,
-                    lineHeight = 20.sp,
-                    fontWeight = FontWeight.Normal
+                    lineHeight = 19.sp,
+                    color = Color(0xFFF7F3EA)
                 )
             }
-        }
-
-        if (isUser) {
-            Spacer(Modifier.width(8.dp))
-            ChatAvatar(isUser = true, goldAccent = goldAccent)
         }
     }
 }
@@ -391,7 +507,8 @@ fun HistoryScreen(
 
     LaunchedEffect(messages.size, isProcessing) {
         if (messages.isNotEmpty()) {
-            val targetIdx = (messages.size + (if (isProcessing) 1 else 0)).coerceAtLeast(0)
+            // +1 for header item, +1 for DateDivider
+            val targetIdx = (messages.size + 1 + (if (isProcessing) 1 else 0)).coerceAtLeast(0)
             if (!hasInitialScrolled) {
                 listState.scrollToItem(targetIdx)
                 hasInitialScrolled = true
@@ -402,131 +519,144 @@ fun HistoryScreen(
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
+        modifier = Modifier.fillMaxSize()
     ) {
-        // ── HEADER ────────────────────────────────────────────
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF0A0B10), CircleShape)
-                        .border(1.1.dp, goldAccent.copy(alpha = 0.7f), CircleShape)
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.app_logo),
-                        contentDescription = "Vash AI",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize().clip(CircleShape)
-                    )
-                }
-                Column {
-                    Text(
-                        text = "Vash Chat".localize(),
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = colors.textDark,
-                        letterSpacing = (-0.3).sp
-                    )
-                    Text(
-                        text = if (messages.isEmpty()) "Ready to assist" else "${messages.size} messages",
-                        fontSize = 11.sp,
-                        color = colors.textMuted,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
-
-            AnimatedVisibility(
-                visible = messages.isNotEmpty(),
-                enter = fadeIn(tween(260)) + scaleIn(tween(260)),
-                exit = fadeOut(tween(180)) + scaleOut(tween(180))
-            ) {
-                Row(
-                    modifier = Modifier
-                        .novaInteractiveTouch { onClearHistory() }
-                        .novaSmokedGlass(radius = 14.dp, accent = goldAccent)
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.DeleteOutline,
-                        contentDescription = "Clear",
-                        tint = Color(0xFFF87171),
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = "Clear".localize(),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.textDark
-                    )
-                }
-            }
-        }
-
-        // Hairline gold divider
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(0.6.dp)
-                .background(Brush.horizontalGradient(listOf(Color.Transparent, goldAccent.copy(alpha = 0.35f), Color.Transparent)))
-        )
-
-        // ── MESSAGE LIST / EMPTY STATE ────────────────────────
-        Box(
+        // ── ALL CONTENT (HEADER + DIVIDER + MESSAGES) SCROLLS ──
+        LazyColumn(
+            state = listState,
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 18.dp)
         ) {
-            if (messages.isEmpty() && !isProcessing) {
-                ChatEmptyState(
-                    goldAccent = goldAccent,
-                    onQuickPrompt = onSendMessage
-                )
-            } else {
-                LazyColumn(
-                    state = listState,
+            item(key = "chat_header") {
+                Column(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    contentPadding = PaddingValues(top = 10.dp, bottom = 28.dp)
+                        .fillMaxWidth()
+                        .statusBarsPadding()
                 ) {
-                    item {
-                        DateDivider("TODAY".localize(), goldAccent = goldAccent)
-                    }
-
-                    items(
-                        items = messages,
-                        key = { msg -> if (msg.id > 0L) "msg_${msg.id}" else "live_${msg.role}_${msg.id}_${msg.content.hashCode()}" }
-                    ) { msg ->
-                        ChatGlassBubble(msg = msg, goldAccent = goldAccent)
-                    }
-
-                    if (isProcessing) {
-                        item {
-                            ThinkingIndicatorBubble(goldAccent = goldAccent)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 2.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF0A0B10), CircleShape)
+                                    .border(1.1.dp, goldAccent.copy(alpha = 0.7f), CircleShape)
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.app_logo),
+                                    contentDescription = "Vash AI",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize().clip(CircleShape)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "Vash Chat".localize(),
+                                    fontSize = 19.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.textDark,
+                                    letterSpacing = (-0.3).sp
+                                )
+                                Text(
+                                    text = if (messages.isEmpty()) "Ready to assist" else "${messages.size} messages",
+                                    fontSize = 11.sp,
+                                    color = colors.textMuted,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
                         }
+
+                        AnimatedVisibility(
+                            visible = messages.isNotEmpty(),
+                            enter = fadeIn(tween(260)) + scaleIn(tween(260)),
+                            exit = fadeOut(tween(180)) + scaleOut(tween(180))
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .novaInteractiveTouch { onClearHistory() }
+                                    .novaSmokedGlass(radius = 14.dp, accent = goldAccent)
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteOutline,
+                                    contentDescription = "Clear",
+                                    tint = Color(0xFFF87171),
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "Clear".localize(),
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.textDark
+                                )
+                            }
+                        }
+                    }
+
+                    // Hairline gold divider
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(0.6.dp)
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(Color.Transparent, goldAccent.copy(alpha = 0.35f), Color.Transparent)
+                                )
+                            )
+                    )
+                    Spacer(Modifier.height(6.dp))
+                }
+            }
+
+            if (messages.isEmpty() && !isProcessing) {
+                item(key = "chat_empty") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 420.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        ChatEmptyState(
+                            goldAccent = goldAccent,
+                            onQuickPrompt = onSendMessage
+                        )
+                    }
+                }
+            } else {
+                item(key = "chat_date_divider") {
+                    DateDivider("TODAY".localize(), goldAccent = goldAccent)
+                }
+
+                items(
+                    items = messages,
+                    key = { msg -> if (msg.id > 0L) "msg_${msg.id}" else "live_${msg.role}_${msg.id}_${msg.content.hashCode()}" }
+                ) { msg ->
+                    ChatGlassBubble(msg = msg, goldAccent = goldAccent)
+                }
+
+                if (isProcessing) {
+                    item(key = "chat_thinking") {
+                        ThinkingIndicatorBubble(goldAccent = goldAccent)
                     }
                 }
             }
         }
 
-        // ── CHAT INPUT BAR ────────────────────────────────────
+        // ── FIXED CHAT INPUT BAR ──────────────────────────────
         HistoryChatInputBar(
             onSendMessage = onSendMessage,
             isProcessing = isProcessing
@@ -548,11 +678,18 @@ fun HistoryChatInputBar(
     val goldAccent = if (colors.isDark) Color(0xFFF3C64F) else colors.glowColor
     val canSend = inputText.isNotBlank() && !isProcessing
 
+    val isKeyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 8.dp)
-            .imePadding(),
+            .then(
+                if (isKeyboardOpen) {
+                    Modifier.imePadding().padding(horizontal = 14.dp, vertical = 8.dp)
+                } else {
+                    Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 118.dp)
+                }
+            ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {

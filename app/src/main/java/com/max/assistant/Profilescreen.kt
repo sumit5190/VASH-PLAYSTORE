@@ -94,44 +94,12 @@ fun ProfileScreen(
         label = "profile_features_switch"
     ) { showingFeatures ->
         if (showingFeatures) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = NovaTokens.Spacing.ScreenHorizontal, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .novaInteractiveTouch { showFeatures = false }
-                            .novaSmokedGlass(radius = 18.dp, accent = LocalAppColors.current.glowColor),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = "Back to Profile",
-                            tint = LocalAppColors.current.textDark,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Text(
-                        text = "Features",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = LocalAppColors.current.textDark
-                    )
-                }
-                Box(modifier = Modifier.weight(1f)) {
-                    FeaturesScreen(
-                        highlightGeminiSetup = highlightGeminiSetup,
-                        onOpenSubscription = onOpenSubscription,
-                        onGeminiKeySaved = onGeminiKeySaved
-                    )
-                }
-            }
+            FeaturesScreen(
+                highlightGeminiSetup = highlightGeminiSetup,
+                onOpenSubscription = onOpenSubscription,
+                onGeminiKeySaved = onGeminiKeySaved,
+                onBack = { showFeatures = false }
+            )
         } else {
             ProfileMainContent(
                 prefs = prefs,

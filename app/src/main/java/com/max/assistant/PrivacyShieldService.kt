@@ -20,6 +20,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
@@ -45,11 +46,14 @@ class PrivacyShieldService : LifecycleService() {
         private const val CHANNEL_ID = "privacy_shield_channel"
         private const val NOTIFICATION_ID = 4088
         private const val PAUSE_DURATION_MS = 60_000L
+        private const val MAX_STALL_RECOVERY_ATTEMPTS = 3
 
         const val ACTION_START = "com.max.assistant.PRIVACY_SHIELD_START"
         const val ACTION_STOP = "com.max.assistant.PRIVACY_SHIELD_STOP"
         const val ACTION_PAUSE = "com.max.assistant.PRIVACY_SHIELD_PAUSE"
         const val ACTION_RESUME = "com.max.assistant.PRIVACY_SHIELD_RESUME"
+        const val ACTION_PAUSE_FOR_TEST = "com.max.assistant.PRIVACY_SHIELD_PAUSE_FOR_TEST"
+        const val ACTION_RESUME_FROM_TEST = "com.max.assistant.PRIVACY_SHIELD_RESUME_FROM_TEST"
 
         private val _status = MutableStateFlow(PrivacyShieldRunStatus.STOPPED)
         val status: StateFlow<PrivacyShieldRunStatus> = _status.asStateFlow()
@@ -158,20 +162,25 @@ class PrivacyShieldService : LifecycleService() {
     private lateinit var overlay: PrivacyShieldOverlay
     private var detector: PrivacyShieldDetector? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+
     private var isPaused = false
     private var pausedByExternalCamera = false
     private var pausedByUserOrTripleTap = false
+    private var pausedForInternalTest = false
     private var ownCameraActive = false
+    private var isForegroundStarted = false
+    private var stallRecoveryAttempts = 0
+
     private var frontCameraId: String? = null
     private var cameraManager: CameraManager? = null
     private var autoResumeRunnable: Runnable? = null
     private var cameraRestartRunnable: Runnable? = null
+    private var recoveryRunnable: Runnable? = null
 
     private val cameraAvailabilityCallback = object : CameraManager.AvailabilityCallback() {
         override fun onCameraUnavailable(cameraId: String) {
             if (cameraId != frontCameraId) return
-            // If we did NOT open it ourselves, another app (Camera, WhatsApp, Instagram, etc.) grabbed it
-            if (!ownCameraActive && !pausedByUserOrTripleTap && prefs.privacyShieldEnabled) {
+            if (!ownCameraActive && !pausedByUserOrTripleTap && !pausedForInternalTest && prefs.privacyShieldEnabled) {
                 Log.d(TAG, "Front camera taken by another app -> pausing shield")
                 pausedByExternalCamera = true
                 releaseCameraAndHideOverlay()
@@ -182,17 +191,22 @@ class PrivacyShieldService : LifecycleService() {
 
         override fun onCameraAvailable(cameraId: String) {
             if (cameraId != frontCameraId) return
-            if (pausedByExternalCamera && !pausedByUserOrTripleTap && prefs.privacyShieldEnabled && isScreenInteractiveAndUnlocked()) {
+            if (pausedByExternalCamera && !pausedByUserOrTripleTap && !pausedForInternalTest &&
+                prefs.privacyShieldEnabled && isScreenInteractiveAndUnlocked()
+            ) {
                 Log.d(TAG, "Front camera free again -> scheduling auto-restart")
                 cameraRestartRunnable?.let { mainHandler.removeCallbacks(it) }
                 cameraRestartRunnable = Runnable {
-                    if (pausedByExternalCamera && !pausedByUserOrTripleTap && prefs.privacyShieldEnabled && isScreenInteractiveAndUnlocked()) {
+                    if (pausedByExternalCamera && !pausedByUserOrTripleTap && !pausedForInternalTest &&
+                        prefs.privacyShieldEnabled && isScreenInteractiveAndUnlocked()
+                    ) {
                         pausedByExternalCamera = false
                         isPaused = false
+                        stallRecoveryAttempts = 0
                         startDetectorIfEligible()
                     }
                 }
-                mainHandler.postDelayed(cameraRestartRunnable!!, 450L)
+                mainHandler.postDelayed(cameraRestartRunnable!!, 500L)
             }
         }
     }
@@ -202,15 +216,21 @@ class PrivacyShieldService : LifecycleService() {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     Log.d(TAG, "Screen OFF -> releasing camera & removing overlay")
+                    cancelPendingRunnables()
                     releaseCameraAndHideOverlay()
                     isPaused = true
                     _status.value = PrivacyShieldRunStatus.PAUSED
-                    updateNotification("Paused while screen off — tap to resume", paused = true)
+                    updateNotification("Paused while screen off", paused = true)
                 }
                 Intent.ACTION_USER_PRESENT -> {
-                    // Do NOT blindly restart camera FGS from background on Android 14+.
-                    // Update notification so user can tap to resume if not active.
-                    if (isPaused) {
+                    if (!pausedByUserOrTripleTap && !pausedForInternalTest &&
+                        !pausedByExternalCamera && prefs.privacyShieldEnabled && isForegroundStarted
+                    ) {
+                        Log.d(TAG, "Screen unlocked while FGS running -> attempting auto-resume")
+                        isPaused = false
+                        stallRecoveryAttempts = 0
+                        startDetectorIfEligible()
+                    } else if (isPaused) {
                         updateNotification("Unlocked — tap Resume to activate shield", paused = true)
                     }
                 }
@@ -236,7 +256,6 @@ class PrivacyShieldService : LifecycleService() {
             registerReceiver(screenReceiver, filter)
         }
 
-        // Listen for other apps opening/closing the front camera so we pause & auto-resume seamlessly
         try {
             val cm = getSystemService(Context.CAMERA_SERVICE) as? CameraManager
             cameraManager = cm
@@ -250,19 +269,18 @@ class PrivacyShieldService : LifecycleService() {
         } catch (e: Exception) {
             Log.w(TAG, "Camera availability callback registration failed: ${e.message}")
         }
-
-        startCameraForeground("Monitoring gaze on-device", paused = false)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
         when (intent?.action) {
             ACTION_STOP -> {
+                prefs.privacyShieldEnabled = false
                 stopSelfCleanly()
                 return START_NOT_STICKY
             }
             ACTION_PAUSE -> {
-                cancelAutoResume()
+                cancelPendingRunnables()
                 pausedByUserOrTripleTap = true
                 pausedByExternalCamera = false
                 isPaused = true
@@ -271,14 +289,36 @@ class PrivacyShieldService : LifecycleService() {
                 updateNotification("Privacy Shield paused", paused = true)
                 return START_STICKY
             }
+            ACTION_PAUSE_FOR_TEST -> {
+                cancelPendingRunnables()
+                pausedForInternalTest = true
+                isPaused = true
+                releaseCameraAndHideOverlay()
+                _status.value = PrivacyShieldRunStatus.PAUSED
+                updateNotification("Paused while testing angles", paused = true)
+                return START_STICKY
+            }
+            ACTION_RESUME_FROM_TEST -> {
+                pausedForInternalTest = false
+                if (!pausedByUserOrTripleTap && prefs.privacyShieldEnabled) {
+                    isPaused = false
+                    stallRecoveryAttempts = 0
+                    startDetectorIfEligible()
+                }
+                return START_STICKY
+            }
             ACTION_RESUME, ACTION_START, null -> {
-                cancelAutoResume()
+                cancelPendingRunnables()
                 pausedByUserOrTripleTap = false
                 pausedByExternalCamera = false
+                pausedForInternalTest = false
                 isPaused = false
-                if (!startCameraForeground("Privacy Shield active", paused = false)) {
-                    stopSelfCleanly()
-                    return START_NOT_STICKY
+                stallRecoveryAttempts = 0
+                if (!isForegroundStarted) {
+                    if (!startCameraForeground("Privacy Shield active", paused = false)) {
+                        stopSelfCleanly()
+                        return START_NOT_STICKY
+                    }
                 }
                 startDetectorIfEligible()
             }
@@ -298,9 +338,11 @@ class PrivacyShieldService : LifecycleService() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
+            isForegroundStarted = true
             true
         } catch (e: Exception) {
             Log.e(TAG, "Camera foreground start failed: ${e.message}")
+            isForegroundStarted = false
             overlay.hideImmediate()
             _status.value = PrivacyShieldRunStatus.BLOCKED_BG
             postPausedNotification(this, "Privacy Shield paused — tap to start")
@@ -311,6 +353,9 @@ class PrivacyShieldService : LifecycleService() {
     private fun startDetectorIfEligible() {
         if (!prefs.privacyShieldEnabled) {
             stopSelfCleanly()
+            return
+        }
+        if (pausedForInternalTest || pausedByUserOrTripleTap) {
             return
         }
         if (!isScreenInteractiveAndUnlocked()) {
@@ -332,7 +377,14 @@ class PrivacyShieldService : LifecycleService() {
             detector = PrivacyShieldDetector(
                 context = this,
                 initialSensitivity = PrivacySensitivity.fromKey(prefs.privacyShieldSensitivity),
-                onStateChanged = { state -> handleShieldState(state) }
+                onStateChanged = { state -> handleShieldState(state) },
+                onFrameHealthChanged = { healthy ->
+                    if (healthy) {
+                        stallRecoveryAttempts = 0
+                        recoveryRunnable?.let { mainHandler.removeCallbacks(it) }
+                        recoveryRunnable = null
+                    }
+                }
             )
         } else {
             detector?.sensitivity = PrivacySensitivity.fromKey(prefs.privacyShieldSensitivity)
@@ -346,7 +398,7 @@ class PrivacyShieldService : LifecycleService() {
 
     private fun handleShieldState(state: ShieldState) {
         _liveState.value = state
-        if (isPaused || !prefs.privacyShieldEnabled) {
+        if (isPaused || pausedForInternalTest || !prefs.privacyShieldEnabled) {
             overlay.hideImmediate()
             return
         }
@@ -365,15 +417,14 @@ class PrivacyShieldService : LifecycleService() {
             }
             ShieldState.LOOKING -> overlay.hide()
             ShieldState.STALLED -> {
-                Log.w(TAG, "Camera stalled -> immediately removing black overlay")
+                Log.w(TAG, "Camera stalled -> removing overlay & scheduling auto-recovery")
                 overlay.hideImmediate()
-                updateNotification("Privacy Shield paused (camera stalled)", paused = true)
+                scheduleStallRecovery()
             }
             ShieldState.ERROR -> {
                 ownCameraActive = false
                 overlay.hideImmediate()
-                // Camera likely taken by another app -> mark external pause so AvailabilityCallback auto-resumes!
-                if (!pausedByUserOrTripleTap && prefs.privacyShieldEnabled) {
+                if (!pausedByUserOrTripleTap && !pausedForInternalTest && prefs.privacyShieldEnabled) {
                     pausedByExternalCamera = true
                     _status.value = PrivacyShieldRunStatus.PAUSED
                     updateNotification("Paused (camera in use) • Auto-resumes when closed", paused = true)
@@ -383,30 +434,74 @@ class PrivacyShieldService : LifecycleService() {
         }
     }
 
+    private fun scheduleStallRecovery() {
+        if (pausedByUserOrTripleTap || pausedForInternalTest || !prefs.privacyShieldEnabled || !isScreenInteractiveAndUnlocked()) {
+            return
+        }
+        if (stallRecoveryAttempts >= MAX_STALL_RECOVERY_ATTEMPTS) {
+            ownCameraActive = false
+            _status.value = PrivacyShieldRunStatus.PAUSED
+            updateNotification("Camera stopped responding — tap Resume", paused = true)
+            return
+        }
+
+        stallRecoveryAttempts++
+        val delayMs = when (stallRecoveryAttempts) {
+            1 -> 1500L
+            2 -> 3000L
+            else -> 6000L
+        }
+        updateNotification("Recovering camera ($stallRecoveryAttempts/$MAX_STALL_RECOVERY_ATTEMPTS)...", paused = false)
+
+        recoveryRunnable?.let { mainHandler.removeCallbacks(it) }
+        recoveryRunnable = Runnable {
+            if (!pausedByUserOrTripleTap && !pausedForInternalTest &&
+                !pausedByExternalCamera && prefs.privacyShieldEnabled && isScreenInteractiveAndUnlocked()
+            ) {
+                Log.d(TAG, "Auto-recovering detector (attempt $stallRecoveryAttempts)")
+                releaseCameraAndHideOverlay()
+                ownCameraActive = true
+                detector?.start(this)
+            }
+        }
+        mainHandler.postDelayed(recoveryRunnable!!, delayMs)
+    }
+
     private fun pauseForOneMinute() {
+        cancelPendingRunnables()
         pausedByUserOrTripleTap = true
         isPaused = true
         releaseCameraAndHideOverlay()
         _status.value = PrivacyShieldRunStatus.PAUSED
         updateNotification("Paused for 1 min (triple tap)", paused = true)
 
-        cancelAutoResume()
+        mainHandler.post {
+            Toast.makeText(
+                this,
+                "Privacy Shield paused for 1 min",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+
         autoResumeRunnable = Runnable {
-            if (prefs.privacyShieldEnabled && isScreenInteractiveAndUnlocked()) {
+            if (prefs.privacyShieldEnabled && !pausedForInternalTest && isScreenInteractiveAndUnlocked()) {
                 pausedByUserOrTripleTap = false
                 pausedByExternalCamera = false
                 isPaused = false
+                stallRecoveryAttempts = 0
                 startDetectorIfEligible()
             }
         }
         mainHandler.postDelayed(autoResumeRunnable!!, PAUSE_DURATION_MS)
     }
 
-    private fun cancelAutoResume() {
+    private fun cancelPendingRunnables() {
         autoResumeRunnable?.let { mainHandler.removeCallbacks(it) }
         autoResumeRunnable = null
         cameraRestartRunnable?.let { mainHandler.removeCallbacks(it) }
         cameraRestartRunnable = null
+        recoveryRunnable?.let { mainHandler.removeCallbacks(it) }
+        recoveryRunnable = null
     }
 
     private fun isScreenInteractiveAndUnlocked(): Boolean {
@@ -425,8 +520,9 @@ class PrivacyShieldService : LifecycleService() {
     }
 
     private fun stopSelfCleanly() {
-        cancelAutoResume()
+        cancelPendingRunnables()
         releaseCameraAndHideOverlay()
+        isForegroundStarted = false
         _status.value = PrivacyShieldRunStatus.STOPPED
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -483,8 +579,9 @@ class PrivacyShieldService : LifecycleService() {
     }
 
     override fun onDestroy() {
-        cancelAutoResume()
+        cancelPendingRunnables()
         releaseCameraAndHideOverlay()
+        isForegroundStarted = false
         try {
             cameraManager?.unregisterAvailabilityCallback(cameraAvailabilityCallback)
         } catch (_: Exception) {

@@ -87,11 +87,19 @@ fun PrivacyShieldTestScreen(
     }
 
     DisposableEffect(Unit) {
+        val wasServiceActive =
+            PrivacyShieldService.status.value == PrivacyShieldRunStatus.ACTIVE
+        if (wasServiceActive) {
+            PrivacyShieldService.sendAction(context, PrivacyShieldService.ACTION_PAUSE_FOR_TEST)
+        }
         if (hasCameraPerm) {
             detector.start(lifecycleOwner)
         }
         onDispose {
             detector.stop()
+            if (wasServiceActive && prefs.privacyShieldEnabled) {
+                PrivacyShieldService.sendAction(context, PrivacyShieldService.ACTION_RESUME_FROM_TEST)
+            }
         }
     }
 
@@ -110,23 +118,23 @@ fun PrivacyShieldTestScreen(
     )
 
     LiquidGlassBackgroundGlows {
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 136.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             LiquidSubPageHeader(
                 title = "Privacy Shield Test",
                 icon = Icons.Outlined.Security,
                 iconColor = Color(0xFF0E8AA8),
-                onBack = onBack
+                onBack = onBack,
+                horizontalPadding = 0.dp
             )
 
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp)
-                    .padding(top = 6.dp, bottom = 136.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                // Status Hero Card
+            // Status Hero Card
                 LiquidGlassSurface(
                     modifier = Modifier.fillMaxWidth(),
                     cornerRadius = 24.dp
@@ -292,9 +300,9 @@ fun PrivacyShieldTestScreen(
 
                         if (telemetry.eyesClosedMs > 0L) {
                             Text(
-                                text = "Both eyes closed: ${"%.2f".format(telemetry.eyesClosedMs / 1000f)}s / 1.50s",
+                                text = "Both eyes closed: ${"%.2f".format(telemetry.eyesClosedMs / 1000f)}s / 1.40s",
                                 fontSize = 12.sp,
-                                color = if (telemetry.eyesClosedMs >= 1500L) Color(0xFFFF3B30) else Color(0xFFF3C64F)
+                                color = if (telemetry.eyesClosedMs >= 1400L) Color(0xFFFF3B30) else Color(0xFFF3C64F)
                             )
                         }
                     }
@@ -413,7 +421,6 @@ fun PrivacyShieldTestScreen(
                         )
                     }
                 }
-            }
         }
     }
 
