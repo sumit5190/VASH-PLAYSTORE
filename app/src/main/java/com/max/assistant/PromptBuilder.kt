@@ -191,7 +191,10 @@ object PromptBuilder {
 
         $planInstruction$liveDeviceContext$activeContextSection${InterpreterManager.buildActiveInstruction()}
 
+        ${InAppNavigator.APP_MAP_FOR_PROMPT.trimIndent()}
+
         AVAILABLE [TOOL:...] TAGS:
+        - In-App Nav (Vash AI): [TOOL:navigate_app:DESTINATION_KEY]
         - Apps/Nav: [TOOL:go_home], [TOOL:go_back], [TOOL:go_back:N], [TOOL:take_screenshot], [TOOL:open_app:APP_NAME], [TOOL:maps_nav:DEST], [TOOL:maps_nav:ORIGIN:DEST], [TOOL:maps_show:QUERY], [TOOL:maps_search:QUERY], [TOOL:maps_nearby:QUERY], [TOOL:nearby:QUERY]
         - UPI QR / Travel / Shopping: [TOOL:qr_pay:AMOUNT], [TOOL:qr_pay:AMOUNT:APP], [TOOL:qr_pay], [TOOL:rapido_book:DEST:VEHICLE], [TOOL:rapido_book:DEST], [TOOL:amazon_search:QUERY], [TOOL:amazon_next], [TOOL:amazon_prev], [TOOL:amazon_more], [TOOL:amazon_select:NUM_OR_NAME], [TOOL:amazon_detail], [TOOL:amazon_size:SIZE], [TOOL:amazon_color:COLOR], [TOOL:amazon_review], [TOOL:amazon_review:Q], [TOOL:amazon_suggest], [TOOL:amazon_suggest:PREF], [TOOL:amazon_add_to_cart], [TOOL:amazon_open_cart], [TOOL:amazon_order], [TOOL:amazon_orders], [TOOL:amazon_scroll_down], [TOOL:amazon_scroll_up], [TOOL:amazon_back]
         - Torch: [TOOL:flashlight_on], [TOOL:flashlight_off], [TOOL:flashlight_toggle]

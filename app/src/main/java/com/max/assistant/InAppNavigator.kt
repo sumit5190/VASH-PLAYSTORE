@@ -1,0 +1,248 @@
+package com.max.assistant
+
+import android.content.Context
+import android.content.Intent
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+data class InAppNavCommand(
+    val id: Long = System.nanoTime(),
+    val tabIndex: Int,
+    val settingsPageKey: String? = null,
+    val openSubscription: Boolean = false,
+    val openGeminiKeySheet: Boolean = false,
+    val openPrivacyShieldTest: Boolean = false,
+    val openAccessibilityDisclosure: Boolean = false,
+    val label: String
+)
+
+enum class InAppDestination(
+    val key: String,
+    val label: String,
+    val tabIndex: Int,
+    val settingsPageKey: String? = null,
+    val openSubscription: Boolean = false,
+    val openGeminiKeySheet: Boolean = false,
+    val openPrivacyShieldTest: Boolean = false,
+    val openAccessibilityDisclosure: Boolean = false,
+    val aliases: List<String>
+) {
+    HOME(
+        key = "home",
+        label = "Home",
+        tabIndex = 0,
+        aliases = listOf("home", "main", "dashboard", "orb", "home_screen", "homescreen")
+    ),
+    CHAT(
+        key = "chat",
+        label = "Chat & History",
+        tabIndex = 1,
+        aliases = listOf("chat", "history", "conversation", "messages", "chat_history", "purani baat")
+    ),
+    SETTINGS(
+        key = "settings",
+        label = "Settings",
+        tabIndex = 2,
+        aliases = listOf("settings", "setting", "app_settings")
+    ),
+    PROFILE(
+        key = "profile",
+        label = "Profile",
+        tabIndex = 3,
+        aliases = listOf("profile", "account", "my_account", "help", "faq", "about", "logout", "privacy_policy", "terms")
+    ),
+    SUBSCRIPTION(
+        key = "subscription",
+        label = "Plans & Subscription",
+        tabIndex = 3,
+        openSubscription = true,
+        aliases = listOf("subscription", "plan", "plans", "upgrade", "pricing", "pro", "max_plan", "basic_plan", "standard_plan", "billing")
+    ),
+    GEMINI_API(
+        key = "gemini_api",
+        label = "Gemini API Key",
+        tabIndex = 2,
+        settingsPageKey = "GEMINI_API",
+        openGeminiKeySheet = true,
+        aliases = listOf("gemini_api", "gemini", "api_key", "apikey", "api", "key", "ai_studio", "token")
+    ),
+    VOICE(
+        key = "voice",
+        label = "Voice & Wake Word Settings",
+        tabIndex = 2,
+        settingsPageKey = "VOICE",
+        aliases = listOf("voice", "mic", "wake_word", "wakeword", "training", "voice_lock", "voice_auth", "persona", "proactive")
+    ),
+    LANGUAGE(
+        key = "language",
+        label = "Language & Name Settings",
+        tabIndex = 2,
+        settingsPageKey = "LANGUAGE",
+        aliases = listOf("language", "lang", "bhasha", "hindi", "hinglish", "english", "name", "call_name", "nickname")
+    ),
+    SOS_CONTACTS(
+        key = "sos",
+        label = "SOS & Emergency Contacts",
+        tabIndex = 2,
+        settingsPageKey = "SOS_CONTACTS",
+        aliases = listOf("sos", "emergency", "sos_contacts", "emergency_contacts", "help_max", "safety")
+    ),
+    FIND_MY_DEVICE(
+        key = "find_my_device",
+        label = "Find My Device Settings",
+        tabIndex = 2,
+        settingsPageKey = "FIND_MY_DEVICE",
+        aliases = listOf("find_my_device", "find_phone", "lost_phone", "anti_theft", "location_alert")
+    ),
+    SCREEN_AWARENESS(
+        key = "screen_awareness",
+        label = "Screen Awareness & Privacy Shield",
+        tabIndex = 2,
+        settingsPageKey = "SCREEN_AWARENESS",
+        aliases = listOf("screen_awareness", "privacy_shield", "privacy", "shield", "screen_vision", "monitor", "look_away")
+    ),
+    PRIVACY_SHIELD_TEST(
+        key = "privacy_shield_test",
+        label = "Privacy Shield Test Screen",
+        tabIndex = 2,
+        settingsPageKey = "SCREEN_AWARENESS",
+        openPrivacyShieldTest = true,
+        aliases = listOf("privacy_shield_test", "shield_test", "test_privacy_shield", "test_shield")
+    ),
+    TOOLS_BEHAVIOR(
+        key = "tools_behavior",
+        label = "Tools & Behavior Settings",
+        tabIndex = 2,
+        settingsPageKey = "TOOLS_BEHAVIOR",
+        aliases = listOf("tools_behavior", "tools", "behavior", "timeout", "call_control", "whatsapp_setting", "camera_setting")
+    ),
+    PHONE_CONTROL(
+        key = "phone_control",
+        label = "Phone Control & Permissions",
+        tabIndex = 2,
+        settingsPageKey = "PHONE_CONTROL",
+        aliases = listOf("phone_control", "permissions", "permission", "controls", "overlay", "notification_access")
+    ),
+    ACCESSIBILITY(
+        key = "accessibility",
+        label = "Accessibility Service Setup",
+        tabIndex = 2,
+        settingsPageKey = "PHONE_CONTROL",
+        openAccessibilityDisclosure = true,
+        aliases = listOf("accessibility", "accessibility_service", "accessibility_settings", "disclosure")
+    ),
+    API_INTELLIGENCE(
+        key = "api_intelligence",
+        label = "API & Intelligence Settings",
+        tabIndex = 2,
+        settingsPageKey = "API_INTELLIGENCE",
+        aliases = listOf("api_intelligence", "intelligence", "reset_data", "clear_data", "delete_account")
+    );
+
+    companion object {
+        fun resolve(raw: String): InAppDestination? {
+            val clean = raw.lowercase()
+                .replace(Regex("[^a-z0-9_\\s]"), " ")
+                .replace(Regex("\\s+"), "_")
+                .trim()
+            val cleanSpaced = clean.replace("_", " ")
+            if (clean.isBlank()) return null
+
+            // Exact key or alias match first
+            entries.firstOrNull { d ->
+                d.key == clean || d.aliases.any { it == clean || it == cleanSpaced }
+            }?.let { return it }
+
+            // Partial / keyword match
+            return entries.firstOrNull { d ->
+                d.aliases.any { alias ->
+                    val a = alias.replace("_", " ")
+                    cleanSpaced.contains(a) || a.contains(cleanSpaced)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Single-source-of-truth in-app voice navigator for Vash AI.
+ * Lets Max/Nova explain where any feature lives AND jump directly to any tab,
+ * Settings sub-page, or modal sheet on voice command.
+ */
+object InAppNavigator {
+
+    private val _pendingTabCommand = MutableStateFlow<InAppNavCommand?>(null)
+    val pendingTabCommand: StateFlow<InAppNavCommand?> = _pendingTabCommand.asStateFlow()
+
+    private val _pendingSettingsCommand = MutableStateFlow<InAppNavCommand?>(null)
+    val pendingSettingsCommand: StateFlow<InAppNavCommand?> = _pendingSettingsCommand.asStateFlow()
+
+    fun consumeTabCommand(id: Long) {
+        if (_pendingTabCommand.value?.id == id) {
+            _pendingTabCommand.value = null
+        }
+    }
+
+    fun consumeSettingsCommand(id: Long) {
+        if (_pendingSettingsCommand.value?.id == id) {
+            _pendingSettingsCommand.value = null
+        }
+    }
+
+    fun navigate(context: Context, rawDestination: String): InAppDestination? {
+        val dest = InAppDestination.resolve(rawDestination) ?: return null
+        val cmd = InAppNavCommand(
+            tabIndex = dest.tabIndex,
+            settingsPageKey = dest.settingsPageKey,
+            openSubscription = dest.openSubscription,
+            openGeminiKeySheet = dest.openGeminiKeySheet,
+            openPrivacyShieldTest = dest.openPrivacyShieldTest,
+            openAccessibilityDisclosure = dest.openAccessibilityDisclosure,
+            label = dest.label
+        )
+        _pendingTabCommand.value = cmd
+        if (dest.settingsPageKey != null || dest.openGeminiKeySheet ||
+            dest.openPrivacyShieldTest || dest.openAccessibilityDisclosure
+        ) {
+            _pendingSettingsCommand.value = cmd
+        }
+
+        // Bring Vash AI MainActivity to front if user invoked navigation from another app
+        runCatching {
+            val intent = Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            }
+            context.startActivity(intent)
+        }
+        return dest
+    }
+
+    /**
+     * Compact, accurate map of Vash AI injected into PromptBuilder so Max & Nova
+     * know where every feature/setting lives and can guide OR navigate there.
+     */
+    const val APP_MAP_FOR_PROMPT = """
+        [VASH AI IN-APP MAP — Use when user asks "kaha hai?" OR says "waha le chalo / kholo"]
+        - To navigate directly inside Vash AI, emit: [TOOL:navigate_app:DESTINATION_KEY]
+        - Destinations:
+          • home: Home screen (Arc Reactor, Tap to Talk, Quick Actions, Weather, Storage, RAM)
+          • chat: Chat & History tab (text chat & past conversations)
+          • settings: Settings main page (search bar & all categories)
+          • profile: Profile tab (Account, Help Request, FAQs, About Us, Privacy Policy, Terms, Security, Logout)
+          • subscription: Upgrade / Plans & Subscription modal (Free ₹0, Basic ₹59, Standard ₹149, Max ₹239)
+          • gemini_api: Settings -> Gemini API Key (add/update API key sheet)
+          • voice: Settings -> Voice (Mic, Wake Word Training, Voice Lock Auth, Max/Nova persona, Proactive nudges)
+          • language: Settings -> Language (Hinglish/Hindi/English/regional, Name, Call Name)
+          • sos: Settings -> SOS & Contacts (Emergency SOS, Help Max trigger, Emergency Contacts)
+          • find_my_device: Settings -> Find My Device (lost phone alert, GPS/SMS/speaker)
+          • screen_awareness: Settings -> Screen Awareness (Vision monitor & Privacy Shield toggle/sensitivity)
+          • privacy_shield_test: Settings -> Screen Awareness -> Privacy Shield Test Screen
+          • tools_behavior: Settings -> Tools & Behavior (call control, timeout, WhatsApp/SMS/Camera/Maps/YouTube toggles)
+          • phone_control: Settings -> Phone Control (device controls & permissions shortcuts)
+          • accessibility: Settings -> Phone Control -> Accessibility Service setup & disclosure
+          • api_intelligence: Settings -> API & Intelligence (account info, reset/clear data, delete account)
+        - If user ONLY asks "kaha hai?" (question): explain the exact path clearly in 1 sentence (no tool needed).
+        - If user says "kholo / le chalo / dikhao / open / go to": emit [TOOL:navigate_app:KEY].
+    """
+}

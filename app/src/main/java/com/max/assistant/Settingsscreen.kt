@@ -1340,6 +1340,18 @@ fun SettingsScreen(
         }
     }
 
+    val pendingSettingsNav by InAppNavigator.pendingSettingsCommand.collectAsState()
+    LaunchedEffect(pendingSettingsNav?.id) {
+        val cmd = pendingSettingsNav ?: return@LaunchedEffect
+        cmd.settingsPageKey?.let { key ->
+            activePage = runCatching { SettingsPage.valueOf(key) }.getOrNull()
+        }
+        if (cmd.openGeminiKeySheet) showGeminiKeySheet = true
+        if (cmd.openPrivacyShieldTest) showPrivacyShieldTest = true
+        if (cmd.openAccessibilityDisclosure) showAccessibilityDisclosure = true
+        InAppNavigator.consumeSettingsCommand(cmd.id)
+    }
+
     var screenAwarenessEnabled by remember { mutableStateOf(prefs.screenAwarenessEnabled) }
     var adaptiveSamplingEnabled by remember { mutableStateOf(prefs.adaptiveSamplingEnabled) }
     var screenMonitorQuality by remember { mutableStateOf(prefs.screenMonitorQuality) }

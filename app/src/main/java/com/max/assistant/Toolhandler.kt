@@ -350,7 +350,12 @@ object ToolHandler {
 
     fun isToolAllowedForPlan(tool: String, plan: PlanTier): Boolean {
         val t = tool.lowercase().trim()
-        if (t.startsWith("switch_assistant:") || t.startsWith("switch_persona:")) return true
+        if (t.startsWith("switch_assistant:") ||
+            t.startsWith("switch_persona:") ||
+            t.startsWith("navigate_app:") ||
+            t.startsWith("open_section:") ||
+            t.startsWith("goto_app:")
+        ) return true
         return when (plan) {
             PlanTier.STANDARD, PlanTier.MAX -> true
             PlanTier.BASIC -> isBasicTierTool(tool)
@@ -2734,6 +2739,16 @@ object ToolHandler {
             // ══════════════════════════════════════════════════════════
             // PERSISTENT MEMORY (PHASE 2 UPGRADE)
             // ══════════════════════════════════════════════════════════
+
+            tool.startsWith("navigate_app:") || tool.startsWith("open_section:") || tool.startsWith("goto_app:") -> {
+                val target = toolName.substringAfter(":").trim()
+                val dest = InAppNavigator.navigate(context, target)
+                if (dest != null) {
+                    "${prefs.callName}, ${dest.label} khol rahi hoon."
+                } else {
+                    "${prefs.callName}, '$target' naam ka page app mein nahi mila. Aap Home, Chat, Settings, Profile, Privacy Shield, Gemini API Key, Voice, Language, SOS ya Plans khol sakte ho."
+                }
+            }
 
             tool.startsWith("switch_assistant:") || tool.startsWith("switch_persona:") -> {
                 val rawTarget = if (tool.startsWith("switch_assistant:")) {

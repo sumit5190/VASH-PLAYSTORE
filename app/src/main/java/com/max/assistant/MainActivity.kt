@@ -1026,6 +1026,16 @@ fun MainShell(
         }
     }
 
+    val pendingInAppNav by InAppNavigator.pendingTabCommand.collectAsState()
+    LaunchedEffect(pendingInAppNav?.id) {
+        val cmd = pendingInAppNav ?: return@LaunchedEffect
+        navigateToTab(cmd.tabIndex)
+        if (cmd.openSubscription) {
+            showSubscriptionDialog = true
+        }
+        InAppNavigator.consumeTabCommand(cmd.id)
+    }
+
     val handleHomeStartStop: () -> Unit = {
         if (!isRunning && activePlan == PlanTier.MAX && isSubscribed && !prefs.hideNovaMaxActivatedPopup) {
             onStartStop()
