@@ -586,8 +586,8 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                         put("disabled", false)
                         put("start_of_speech_sensitivity", "START_SENSITIVITY_HIGH")
                         put("end_of_speech_sensitivity", "END_SENSITIVITY_HIGH")
-                        put("prefix_padding_ms", 120)
-                        put("silence_duration_ms", 500)
+                        put("prefix_padding_ms", 80)
+                        put("silence_duration_ms", 320)
                     })
                 })
 

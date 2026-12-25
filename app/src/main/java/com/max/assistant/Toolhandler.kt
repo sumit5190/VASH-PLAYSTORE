@@ -354,7 +354,8 @@ object ToolHandler {
             t.startsWith("switch_persona:") ||
             t.startsWith("navigate_app:") ||
             t.startsWith("open_section:") ||
-            t.startsWith("goto_app:")
+            t.startsWith("goto_app:") ||
+            t.startsWith("app_toggle:")
         ) return true
         return when (plan) {
             PlanTier.STANDARD, PlanTier.MAX -> true
@@ -2739,6 +2740,20 @@ object ToolHandler {
             // ══════════════════════════════════════════════════════════
             // PERSISTENT MEMORY (PHASE 2 UPGRADE)
             // ══════════════════════════════════════════════════════════
+
+            tool.startsWith("app_toggle:") -> {
+                val parts = toolName.substringAfter("app_toggle:").split(":")
+                val toggleKey = parts.getOrNull(0)?.trim().orEmpty()
+                val rawState = parts.getOrNull(1)?.trim()?.lowercase().orEmpty()
+                val enable = rawState in setOf("on", "true", "1", "enable", "enabled", "start", "chalu")
+                val dest = InAppNavigator.navigateAndToggle(context, toggleKey, enable)
+                if (dest != null) {
+                    val stateWord = if (enable) "on" else "off"
+                    "${prefs.callName}, ${dest.label} khol kar $stateWord kar diya."
+                } else {
+                    "${prefs.callName}, '$toggleKey' toggle app mein nahi mila."
+                }
+            }
 
             tool.startsWith("navigate_app:") || tool.startsWith("open_section:") || tool.startsWith("goto_app:") -> {
                 val target = toolName.substringAfter(":").trim()

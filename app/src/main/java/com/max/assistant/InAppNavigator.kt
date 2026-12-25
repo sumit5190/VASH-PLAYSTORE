@@ -14,6 +14,8 @@ data class InAppNavCommand(
     val openGeminiKeySheet: Boolean = false,
     val openPrivacyShieldTest: Boolean = false,
     val openAccessibilityDisclosure: Boolean = false,
+    val toggleKey: String? = null,
+    val toggleValue: Boolean? = null,
     val label: String
 )
 
@@ -218,13 +220,56 @@ object InAppNavigator {
         return dest
     }
 
+    fun navigateAndToggle(context: Context, rawToggle: String, enabled: Boolean): InAppDestination? {
+        val clean = rawToggle.lowercase()
+            .replace(Regex("[^a-z0-9_\\s]"), " ")
+            .replace(Regex("\\s+"), "_")
+            .trim()
+        val (canonicalKey, dest) = when {
+            clean.contains("privacy") || clean.contains("shield") ->
+                "privacy_shield" to InAppDestination.SCREEN_AWARENESS
+            clean.contains("adaptive") || clean.contains("sampling") ->
+                "adaptive_sampling" to InAppDestination.SCREEN_AWARENESS
+            clean.contains("screen_awareness") || clean.contains("awareness") || clean.contains("vision_monitor") ->
+                "screen_awareness" to InAppDestination.SCREEN_AWARENESS
+            clean.contains("find") || clean.contains("lost") ->
+                "find_my_device" to InAppDestination.FIND_MY_DEVICE
+            clean.contains("call_announce") || clean.contains("announce") ->
+                "call_announce" to InAppDestination.TOOLS_BEHAVIOR
+            clean.contains("call_control") || clean.contains("call_answer") ->
+                "call_control" to InAppDestination.TOOLS_BEHAVIOR
+            else -> return null
+        }
+
+        val cmd = InAppNavCommand(
+            tabIndex = dest.tabIndex,
+            settingsPageKey = dest.settingsPageKey,
+            toggleKey = canonicalKey,
+            toggleValue = enabled,
+            label = dest.label
+        )
+        _pendingTabCommand.value = cmd
+        _pendingSettingsCommand.value = cmd
+
+        runCatching {
+            val intent = Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            }
+            context.startActivity(intent)
+        }
+        return dest
+    }
+
     /**
      * Compact, accurate map of Vash AI injected into PromptBuilder so Max & Nova
      * know where every feature/setting lives and can guide OR navigate there.
      */
     const val APP_MAP_FOR_PROMPT = """
-        [VASH AI IN-APP MAP — Use when user asks "kaha hai?" OR says "waha le chalo / kholo"]
+        [VASH AI IN-APP MAP — Use when user asks "kaha hai?" OR says "waha le chalo / kholo / on-off karo"]
         - To navigate directly inside Vash AI, emit: [TOOL:navigate_app:DESTINATION_KEY]
+        - To VISIBLY navigate to a Settings page AND flip a toggle right in front of the user (never silently in background), emit:
+          [TOOL:app_toggle:TOGGLE_KEY:on] or [TOOL:app_toggle:TOGGLE_KEY:off]
+        - Toggle keys: privacy_shield, screen_awareness, adaptive_sampling, find_my_device, call_control, call_announce
         - Destinations:
           • home: Home screen (Arc Reactor, Tap to Talk, Quick Actions, Weather, Storage, RAM)
           • chat: Chat & History tab (text chat & past conversations)
@@ -244,5 +289,6 @@ object InAppNavigator {
           • api_intelligence: Settings -> API & Intelligence (account info, reset/clear data, delete account)
         - If user ONLY asks "kaha hai?" (question): explain the exact path clearly in 1 sentence (no tool needed).
         - If user says "kholo / le chalo / dikhao / open / go to": emit [TOOL:navigate_app:KEY].
+        - If user asks to turn ON/OFF an in-app switch ("privacy shield on karo", "screen awareness band karo", "call announce off karo"): ALWAYS emit [TOOL:app_toggle:TOGGLE_KEY:on|off] so the app navigates visibly to that page and flips the switch!
     """
 }
