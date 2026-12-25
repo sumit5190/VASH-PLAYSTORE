@@ -1572,14 +1572,14 @@ fun BottomNav(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(114.dp),
+            .height(126.dp),
         contentAlignment = Alignment.BottomCenter
     ) {
         // Zero-Allocation Organic Liquid Wave Canvas
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(102.dp)
+                .height(114.dp)
                 .align(Alignment.BottomCenter)
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
@@ -1738,7 +1738,7 @@ fun BottomNav(
                 modifier = Modifier
                     .fillMaxSize()
                     .navigationBarsPadding()
-                    .padding(top = 38.dp, bottom = 10.dp),
+                    .padding(top = 24.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
