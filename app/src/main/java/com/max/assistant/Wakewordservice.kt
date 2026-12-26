@@ -2662,6 +2662,8 @@ class WakeWordService : Service(),
             // Small natural tail so the final syllable isn't clipped
             delay(250L)
             shouldDismissState.value = true
+            // Let the notch bar's anticipation-dip & upward-zip exit animation (360ms) finish
+            delay(400L)
             endConversation(caller = "onByeWordDetected", reason = "User said bye")
         }
     }
@@ -3461,6 +3463,17 @@ class WakeWordService : Service(),
 
     @Volatile private var lastWakeFallbackCommand: String? = null
 
+    private fun isInternetAvailable(): Boolean {
+        return runCatching {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+                ?: return@runCatching true
+            val network = cm.activeNetwork ?: return@runCatching false
+            val caps = cm.getNetworkCapabilities(network) ?: return@runCatching false
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        }.getOrDefault(true)
+    }
+
     private fun connectGemini(initialCommand: String? = null, generationId: Long = VoiceSessionController.currentSessionGeneration) {
         if (isServiceDestroyed || activeInstance == null) return
         val effectiveGenId = if (generationId == 0L) {
@@ -3515,6 +3528,36 @@ class WakeWordService : Service(),
             return
         }
 
+        // Fast real-time internet check so offline users immediately get a clear Toast
+        // instead of waiting 8s for a WebSocket timeout.
+        if (!isInternetAvailable()) {
+            Log.w(TAG, "📵 No active internet connection — showing Toast & activating offline mode")
+            mainScope.launch {
+                Toast.makeText(
+                    applicationContext,
+                    "No internet connection! Offline mode active.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            val cmd = pendingWakeCommand ?: lastWakeFallbackCommand
+            pendingWakeCommand = null
+            lastWakeFallbackCommand = null
+            endConversation(caller = "connectGemini", reason = "No internet connection")
+            val matchedTool = if (!cmd.isNullOrBlank()) resolveOfflineTool(cmd) else null
+            if (matchedTool != null && TaskOrchestrator.isOfflineCapable(matchedTool)) {
+                scope.launch(Dispatchers.IO) {
+                    val toolRes = ToolHandler.executeTool(matchedTool, applicationContext)
+                    val speech = toolRes.errorMessage?.takeIf { !toolRes.isSuccess } ?: toolRes.rawResult
+                    if (speech.isNotBlank()) OfflineTTS.speak(applicationContext, speech)
+                }
+            } else {
+                isListeningForOfflineCommand = true
+                startOfflineCommandTimeout()
+                OfflineTTS.speak(applicationContext, "Internet nahi hai ${prefs.callName}, offline mode active hai.")
+            }
+            return
+        }
+
         val oldSession = geminiSession
         geminiSession = null
         try {
@@ -3528,9 +3571,9 @@ class WakeWordService : Service(),
             var setupCompleted = false
 
             val timeoutJob = launch {
-                delay(3000L)
+                delay(8000L)
                 if (!setupCompleted && VoiceSessionController.currentState.value == VoiceSessionState.CONNECTING_GEMINI) {
-                    Log.w(TAG, "⏱️ [GEMINI_TIMEOUT] Gemini didn't respond within 3s — activating on-device Offline Intent Engine")
+                    Log.w(TAG, "⏱️ [GEMINI_TIMEOUT] Gemini didn't respond within 8s — activating on-device Offline Intent Engine")
                     val cmd = pendingWakeCommand ?: lastWakeFallbackCommand
                     pendingWakeCommand = null
                     lastWakeFallbackCommand = null
@@ -3540,12 +3583,12 @@ class WakeWordService : Service(),
                             ToolHandler.executeTool(matchedTool, applicationContext)
                         }
                         val fallbackSpeech = toolRes.errorMessage?.takeIf { !toolRes.isSuccess } ?: toolRes.rawResult
-                        endConversation(caller = "connectionTimeout", reason = "Gemini setup timed out (3s offline fallback)")
+                        endConversation(caller = "connectionTimeout", reason = "Gemini setup timed out (8s offline fallback)")
                         if (fallbackSpeech.isNotBlank()) {
                             OfflineTTS.speak(applicationContext, fallbackSpeech)
                         }
                     } else {
-                        endConversation(caller = "connectionTimeout", reason = "Gemini setup timed out (3s offline listening)")
+                        endConversation(caller = "connectionTimeout", reason = "Gemini setup timed out (8s offline listening)")
                         isListeningForOfflineCommand = true
                         startOfflineCommandTimeout()
                         OfflineTTS.speak(applicationContext, "Offline mode active hai ${prefs.callName}, command boliye.")

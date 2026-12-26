@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -52,6 +53,7 @@ import kotlin.math.sin
 
 @Composable
 fun ChoosePlanScreen(
+    onBackClick: (() -> Unit)? = null,
     onPlanSelectedAndReady: () -> Unit
 ) {
     val context = LocalContext.current
@@ -96,6 +98,7 @@ fun ChoosePlanScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(VashAuthColors.PureBlack)
+            .touchGoldenGlow(glowColor = VashAuthColors.Champagne)
     ) {
         // Same GPU AGSL liquid gold aurora canvas as LoginScreen
         VashCanvasWaves(wavePhase = wavePhase)
@@ -113,7 +116,48 @@ fun ChoosePlanScreen(
                     .padding(horizontal = 24.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                VashTopBrandRow(wavePhase = wavePhase)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (onBackClick != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .liquidGlassElastic(
+                                    shape = CircleShape,
+                                    intensity = LiquidGlassElasticIntensity.SMALL,
+                                    glowColor = VashAuthColors.Champagne
+                                )
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.verticalGradient(listOf(Color(0x28FFFFFF), Color(0x16141926))),
+                                    CircleShape
+                                )
+                                .border(
+                                    1.dp,
+                                    Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.48f), VashAuthColors.Champagne.copy(alpha = 0.28f), Color.White.copy(alpha = 0.10f))),
+                                    CircleShape
+                                )
+                                .clickable {
+                                    SoftSwitchSound.playTap(context)
+                                    onBackClick()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                contentDescription = "Back to Sign In",
+                                tint = VashAuthColors.Ivory,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Box(modifier = Modifier.weight(1f)) {
+                        VashTopBrandRow(wavePhase = wavePhase)
+                    }
+                }
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
@@ -172,6 +216,7 @@ fun ChoosePlanScreen(
                             ),
                             sheetShape
                         )
+                        .rubberStretchScrollFeedback()
                         .verticalScroll(rememberScrollState())
                         .navigationBarsPadding()
                         .padding(horizontal = 18.dp, vertical = 16.dp),
@@ -560,23 +605,23 @@ private fun VashPlanCard(
 
     val shape = RoundedCornerShape(24.dp)
     val cardBg = when {
-        isStandard -> Brush.verticalGradient(listOf(Color(0xFF1C1912), Color(0xFF10131C)))
-        isMax -> Brush.verticalGradient(listOf(Color(0xFF181A24), Color(0xFF0E121A)))
-        isBasic -> Brush.verticalGradient(listOf(Color(0xFF151924), Color(0xFF0E121A)))
-        else -> Brush.verticalGradient(listOf(Color(0xFF121620), Color(0xFF0C1018)))
+        isStandard -> Brush.verticalGradient(listOf(Color(0x38F3C64F), Color(0x1C3A2C0A), Color(0x280E1118)))
+        isMax -> Brush.verticalGradient(listOf(Color(0x2EFFFFFF), Color(0x1A2A2416), Color(0x240D1119)))
+        isBasic -> Brush.verticalGradient(listOf(Color(0x26FFFFFF), Color(0x16171E2B), Color(0x200C1018)))
+        else -> Brush.verticalGradient(listOf(Color(0x20FFFFFF), Color(0x12141A26), Color(0x1C0B0F17)))
     }
     val cardBorder = when {
-        isStandard -> Brush.horizontalGradient(
-            listOf(Color(0xFFFFF3B8), VashAuthColors.Gold, VashAuthColors.Champagne, Color(0xFFFFF3B8))
+        isStandard -> Brush.verticalGradient(
+            listOf(Color(0xFFFFF5C8).copy(alpha = 0.85f), VashAuthColors.Gold.copy(alpha = 0.65f), VashAuthColors.Champagne.copy(alpha = 0.25f))
         )
-        isMax -> Brush.horizontalGradient(
-            listOf(VashAuthColors.Champagne.copy(alpha = 0.65f), Color(0xFFFFF4D2).copy(alpha = 0.55f), VashAuthColors.Champagne.copy(alpha = 0.65f))
+        isMax -> Brush.verticalGradient(
+            listOf(Color.White.copy(alpha = 0.56f), VashAuthColors.Champagne.copy(alpha = 0.38f), Color.White.copy(alpha = 0.10f))
         )
-        isBasic -> Brush.horizontalGradient(
-            listOf(VashAuthColors.Champagne.copy(alpha = 0.36f), VashAuthColors.Hairline, VashAuthColors.Champagne.copy(alpha = 0.36f))
+        isBasic -> Brush.verticalGradient(
+            listOf(Color.White.copy(alpha = 0.42f), VashAuthColors.Champagne.copy(alpha = 0.24f), Color.White.copy(alpha = 0.08f))
         )
-        else -> Brush.horizontalGradient(
-            listOf(VashAuthColors.Hairline, VashAuthColors.Hairline)
+        else -> Brush.verticalGradient(
+            listOf(Color.White.copy(alpha = 0.30f), Color.White.copy(alpha = 0.12f), Color.White.copy(alpha = 0.06f))
         )
     }
     val accentTint = when {
@@ -586,15 +631,36 @@ private fun VashPlanCard(
         else -> VashAuthColors.SoftGrey
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
+            .liquidGlassElastic(
+                shape = shape,
+                intensity = LiquidGlassElasticIntensity.LARGE,
+                glowColor = accentTint
+            )
             .clip(shape)
             .background(cardBg, shape)
-            .border(if (isStandard) 1.3.dp else 0.85.dp, cardBorder, shape)
-            .padding(horizontal = 17.dp, vertical = 17.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .border(if (isStandard) 1.25.dp else 1.dp, cardBorder, shape)
     ) {
+        // Soft top liquid glass sheen highlight
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(26.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = if (isStandard) 0.20f else 0.13f), Color.Transparent)
+                    )
+                )
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 17.dp, vertical = 17.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
         if (plan.badge != null) {
             Box(
                 modifier = Modifier
@@ -732,8 +798,14 @@ private fun VashPlanCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color(0xFF0E131D))
-                .border(0.7.dp, VashAuthColors.Hairline.copy(alpha = 0.75f), RoundedCornerShape(14.dp))
+                .background(
+                    Brush.verticalGradient(listOf(Color(0x18FFFFFF), Color(0x280D111A)))
+                )
+                .border(
+                    0.8.dp,
+                    Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.22f), VashAuthColors.Hairline.copy(alpha = 0.45f))),
+                    RoundedCornerShape(14.dp)
+                )
                 .padding(horizontal = 12.dp, vertical = 9.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
@@ -787,6 +859,7 @@ private fun VashPlanCard(
                 onClick = onContinueClick
             )
         }
+        }
     }
 }
 
@@ -799,6 +872,7 @@ private fun VashMetallicGoldPlanButton(
     isLoading: Boolean,
     onClick: () -> Unit
 ) {
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     var pressed by remember { mutableStateOf(false) }
@@ -818,8 +892,8 @@ private fun VashMetallicGoldPlanButton(
         label = "gold_pulse"
     )
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.96f else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = 420f),
+        targetValue = if (pressed) 1.035f else 1f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = 360f),
         label = "gold_scale"
     )
     val glowPaint = remember {
@@ -830,6 +904,11 @@ private fun VashMetallicGoldPlanButton(
         modifier = Modifier
             .fillMaxWidth()
             .height(60.dp)
+            .liquidGlassElastic(
+                shape = RoundedCornerShape(100.dp),
+                intensity = LiquidGlassElasticIntensity.MEDIUM,
+                glowColor = VashAuthColors.Champagne
+            )
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .pointerInput(isLoading, onClick) {
                 if (isLoading) return@pointerInput
@@ -844,7 +923,10 @@ private fun VashMetallicGoldPlanButton(
                         tryAwaitRelease()
                         pressed = false
                     },
-                    onTap = { onClick() }
+                    onTap = {
+                        SoftSwitchSound.playTap(context)
+                        onClick()
+                    }
                 )
             },
         contentAlignment = Alignment.Center
@@ -944,11 +1026,12 @@ private fun VashGlassObsidianPlanButton(
     isLoading: Boolean,
     onClick: () -> Unit
 ) {
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     var pressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.968f else 1f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 420f),
+        targetValue = if (pressed) 1.035f else 1f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = 360f),
         label = "glass_plan_scale"
     )
 
@@ -956,25 +1039,30 @@ private fun VashGlassObsidianPlanButton(
         modifier = Modifier
             .fillMaxWidth()
             .height(50.dp)
+            .liquidGlassElastic(
+                shape = RoundedCornerShape(100.dp),
+                intensity = LiquidGlassElasticIntensity.MEDIUM,
+                glowColor = VashAuthColors.Champagne
+            )
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(RoundedCornerShape(100.dp))
             .background(
-                Brush.verticalGradient(listOf(Color(0xFF1A202D), Color(0xFF0F131C))),
+                Brush.verticalGradient(listOf(Color(0x28FFFFFF), Color(0x18171D2A), Color(0x240E121B))),
                 RoundedCornerShape(100.dp)
             )
             .border(
-                width = if (highlightRim) 1.0.dp else 0.85.dp,
+                width = if (highlightRim) 1.05.dp else 0.9.dp,
                 brush = if (highlightRim) {
-                    Brush.horizontalGradient(
+                    Brush.verticalGradient(
                         listOf(
-                            VashAuthColors.Champagne.copy(alpha = 0.68f),
-                            Color(0xFFFFF3B8).copy(alpha = 0.50f),
-                            VashAuthColors.Champagne.copy(alpha = 0.68f)
+                            Color(0xFFFFF5C8).copy(alpha = 0.72f),
+                            VashAuthColors.Champagne.copy(alpha = 0.48f),
+                            Color.White.copy(alpha = 0.14f)
                         )
                     )
                 } else {
-                    Brush.horizontalGradient(
-                        listOf(VashAuthColors.Hairline, VashAuthColors.Champagne.copy(alpha = 0.28f), VashAuthColors.Hairline)
+                    Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = 0.38f), VashAuthColors.Champagne.copy(alpha = 0.22f), Color.White.copy(alpha = 0.08f))
                     )
                 },
                 shape = RoundedCornerShape(100.dp)
@@ -988,11 +1076,22 @@ private fun VashGlassObsidianPlanButton(
                         tryAwaitRelease()
                         pressed = false
                     },
-                    onTap = { onClick() }
+                    onTap = {
+                        SoftSwitchSound.playTap(context)
+                        onClick()
+                    }
                 )
             },
         contentAlignment = Alignment.Center
     ) {
+        // Soft top glass sheen reflection
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(18.dp)
+                .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.Transparent)))
+        )
         if (isLoading) {
             CircularProgressIndicator(
                 color = VashAuthColors.Champagne,

@@ -628,7 +628,13 @@ fun SplashScreen(onFinished: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Box(Modifier.size(3.5.dp).background(SHeroPurple.copy(0.45f), CircleShape))
-                Text("VERSION 1.0".localize(), fontSize = 9.5.sp, color = SW22,
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                val realVersion = remember(ctx) {
+                    runCatching {
+                        ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName
+                    }.getOrNull().orEmpty().ifBlank { "1.10" }
+                }
+                Text("VERSION $realVersion".localize(), fontSize = 9.5.sp, color = SW22,
                     letterSpacing = 3.sp, fontWeight = FontWeight.Medium)
                 Box(Modifier.size(3.5.dp).background(SHeroPurple.copy(0.45f), CircleShape))
             }

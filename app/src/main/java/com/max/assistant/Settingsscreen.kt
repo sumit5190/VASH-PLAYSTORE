@@ -473,44 +473,12 @@ private fun LanguageChipRow(
                                 intensity = LiquidGlassElasticIntensity.MEDIUM,
                                 glowColor = accentColor
                             )
-                            .drawBehind {
-                                val rPx = 12.dp.toPx()
-                                drawIntoCanvas { canvas ->
-                                    if (isSelected) {
-                                        // Sunken shadow
-                                        val paintDark = android.graphics.Paint().apply {
-                                            color = (if (isDark) Color(0xFF030712).copy(alpha = 0.8f) else Color(0xFFB8C0CC).copy(alpha = 0.5f)).toArgb()
-                                            isAntiAlias = true
-                                            maskFilter = android.graphics.BlurMaskFilter(4.dp.toPx(), android.graphics.BlurMaskFilter.Blur.NORMAL)
-                                        }
-                                        canvas.nativeCanvas.drawRoundRect(
-                                            2.dp.toPx(), 2.dp.toPx(), size.width + 2.dp.toPx(), size.height + 2.dp.toPx(),
-                                            rPx, rPx, paintDark
-                                        )
-                                    } else {
-                                        // Raised shadow
-                                        val paintDark = android.graphics.Paint().apply {
-                                            color = (if (isDark) Color(0xFF030712).copy(alpha = 0.8f) else Color(0xFFB8C0CC).copy(alpha = 0.8f)).toArgb()
-                                            isAntiAlias = true
-                                            maskFilter = android.graphics.BlurMaskFilter(5.dp.toPx(), android.graphics.BlurMaskFilter.Blur.NORMAL)
-                                        }
-                                        val paintLight = android.graphics.Paint().apply {
-                                            color = (if (isDark) Color(0xFF1E293B).copy(alpha = 0.4f) else Color.White.copy(alpha = 0.9f)).toArgb()
-                                            isAntiAlias = true
-                                            maskFilter = android.graphics.BlurMaskFilter(5.dp.toPx(), android.graphics.BlurMaskFilter.Blur.NORMAL)
-                                        }
-                                        
-                                        canvas.nativeCanvas.drawRoundRect(
-                                            3.dp.toPx(), 3.dp.toPx(), size.width + 3.dp.toPx(), size.height + 3.dp.toPx(),
-                                            rPx, rPx, paintDark
-                                        )
-                                        canvas.nativeCanvas.drawRoundRect(
-                                            -3.dp.toPx(), -3.dp.toPx(), size.width - 3.dp.toPx(), size.height - 3.dp.toPx(),
-                                            rPx, rPx, paintLight
-                                        )
-                                    }
-                                }
-                            }
+                            .shadow(
+                                elevation = if (isSelected) 2.dp else 5.dp,
+                                shape = RoundedCornerShape(12.dp),
+                                ambientColor = Color.Black.copy(alpha = if (isDark) 0.35f else 0.14f),
+                                spotColor = Color.Black.copy(alpha = if (isDark) 0.35f else 0.14f)
+                            )
                             .background(colors.cardBg, RoundedCornerShape(12.dp))
                             .border(
                                 width = 1.dp,

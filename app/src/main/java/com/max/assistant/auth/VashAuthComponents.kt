@@ -46,7 +46,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.max.assistant.LiquidGlassElasticIntensity
 import com.max.assistant.R
+import com.max.assistant.liquidGlassElastic
 import com.max.assistant.theme.AppFontFamily
 import com.max.assistant.theme.GoogleGIcon
 import kotlinx.coroutines.launch
@@ -277,47 +279,24 @@ fun VashSheetGlowBackdrop(breathGlow: Float, modifier: Modifier = Modifier) {
     }
 }
 
-// ── 4. Editorial Feature Highlight Strip ─────────────────────────────
+// ── 4. Separate Liquid Glass Feature Cards (8dp gaps) ───────────────
 @Composable
 fun VashFeatureHighlightList() {
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(Color(0xFF111621))
-            .border(
-                0.85.dp,
-                Brush.verticalGradient(
-                    listOf(VashAuthColors.Champagne.copy(alpha = 0.28f), VashAuthColors.Hairline)
-                ),
-                RoundedCornerShape(20.dp)
-            )
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(11.dp)
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        VashFeatureHighlightRow(
+        VashFeatureHighlightCard(
             icon = Icons.Outlined.MicNone,
             title = "Hands-Free Voice Control",
             subtitle = "Call, message & control apps naturally"
         )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(0.6.dp)
-                .background(VashAuthColors.Hairline.copy(alpha = 0.75f))
-        )
-        VashFeatureHighlightRow(
+        VashFeatureHighlightCard(
             icon = Icons.Outlined.AutoAwesome,
             title = "Live Vision & Context",
             subtitle = "Instant screen & camera understanding"
         )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(0.6.dp)
-                .background(VashAuthColors.Hairline.copy(alpha = 0.75f))
-        )
-        VashFeatureHighlightRow(
+        VashFeatureHighlightCard(
             icon = Icons.Outlined.VerifiedUser,
             title = "One-Tap Google Sync",
             subtitle = "Secure access tied to your Google ID"
@@ -326,45 +305,96 @@ fun VashFeatureHighlightList() {
 }
 
 @Composable
-private fun VashFeatureHighlightRow(
+private fun VashFeatureHighlightCard(
     icon: ImageVector,
     title: String,
     subtitle: String
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    val cardShape = RoundedCornerShape(18.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlassElastic(
+                shape = cardShape,
+                intensity = LiquidGlassElasticIntensity.LARGE,
+                glowColor = VashAuthColors.Champagne
+            )
+            .clip(cardShape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color(0x28FFFFFF),
+                        Color(0x14171D29),
+                        Color(0x1E0D1119)
+                    )
+                ),
+                cardShape
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.42f),
+                        VashAuthColors.Champagne.copy(alpha = 0.24f),
+                        Color.White.copy(alpha = 0.08f)
+                    )
+                ),
+                shape = cardShape
+            )
     ) {
+        // Soft top glass highlight sheen
         Box(
             modifier = Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(VashAuthColors.Champagne.copy(alpha = 0.10f))
-                .border(0.8.dp, VashAuthColors.Champagne.copy(alpha = 0.34f), RoundedCornerShape(10.dp)),
-            contentAlignment = Alignment.Center
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(18.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = 0.14f), Color.Transparent)
+                    )
+                )
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = VashAuthColors.Champagne,
-                modifier = Modifier.size(17.dp)
-            )
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(
-                text = title,
-                fontFamily = AppFontFamily,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = VashAuthColors.Ivory
-            )
-            Text(
-                text = subtitle,
-                fontFamily = AppFontFamily,
-                fontSize = 11.5.sp,
-                color = VashAuthColors.SoftGrey
-            )
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(VashAuthColors.Champagne.copy(alpha = 0.13f))
+                    .border(0.8.dp, VashAuthColors.Champagne.copy(alpha = 0.40f), RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = VashAuthColors.Champagne,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(
+                    text = title,
+                    fontFamily = AppFontFamily,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = VashAuthColors.Ivory
+                )
+                Text(
+                    text = subtitle,
+                    fontFamily = AppFontFamily,
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp,
+                    color = VashAuthColors.SoftGrey
+                )
+            }
         }
     }
 }
@@ -405,8 +435,8 @@ fun VashGoogleHeroButton(
     )
 
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.96f else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = 420f),
+        targetValue = if (pressed) 1.04f else 1f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = 360f),
         label = "g_scale"
     )
     val pressBoost by animateFloatAsState(
@@ -454,18 +484,28 @@ fun VashGoogleHeroButton(
                 .fillMaxWidth()
                 .padding(horizontal = 4.dp)
                 .height(54.dp)
+                .liquidGlassElastic(
+                    shape = RoundedCornerShape(100.dp),
+                    intensity = LiquidGlassElasticIntensity.MEDIUM,
+                    glowColor = VashAuthColors.Champagne
+                )
                 .clip(RoundedCornerShape(100.dp))
                 .background(
-                    Brush.verticalGradient(listOf(Color(0xFF1B212E), Color(0xFF0E121B)))
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0x665B430C),
+                            Color(0x52342607),
+                            Color(0x661C1504)
+                        )
+                    )
                 )
                 .border(
                     1.2.dp,
-                    Brush.horizontalGradient(
+                    Brush.verticalGradient(
                         listOf(
-                            VashAuthColors.Champagne.copy(alpha = 0.72f),
-                            Color(0xFFFFF3B8).copy(alpha = 0.90f),
-                            VashAuthColors.Gold,
-                            VashAuthColors.Champagne.copy(alpha = 0.72f)
+                            Color(0xFFFFF5C8).copy(alpha = 0.92f),
+                            VashAuthColors.Gold.copy(alpha = 0.85f),
+                            VashAuthColors.Champagne.copy(alpha = 0.45f)
                         )
                     ),
                     RoundedCornerShape(100.dp)
@@ -478,7 +518,7 @@ fun VashGoogleHeroButton(
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .height(22.dp)
-                    .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.12f), Color.Transparent)))
+                    .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.20f), Color.Transparent)))
             )
             // Moving gold-ivory sheen sweep + tap flash
             Canvas(modifier = Modifier.matchParentSize()) {

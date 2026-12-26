@@ -15,6 +15,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -288,7 +289,13 @@ fun EdgeGlowOverlay(
     val spillProgress by animateFloatAsState(
         targetValue = if (entered && !shouldDismiss) 1f else 0f,
         animationSpec = if (shouldDismiss) {
-            tween(durationMillis = 360, easing = RetractEase)
+            // Anticipation exit: slight dip downward, then fast snap straight up off-screen!
+            keyframes {
+                durationMillis = 360
+                1.00f at 0
+                1.22f at 110 using CubicBezierEasing(0.25f, 0.8f, 0.4f, 1f)
+                0.00f at 360 using CubicBezierEasing(0.65f, 0f, 0.92f, 0.35f)
+            }
         } else {
             spring(dampingRatio = 0.52f, stiffness = 190f)
         },
@@ -298,7 +305,7 @@ fun EdgeGlowOverlay(
     val masterAlpha by animateFloatAsState(
         targetValue = if (entered && !shouldDismiss) 1f else 0f,
         animationSpec = if (shouldDismiss) {
-            tween(durationMillis = 320, easing = RetractEase)
+            tween(durationMillis = 250, delayMillis = 100, easing = RetractEase)
         } else {
             tween(durationMillis = 260, easing = LiquidDropEase)
         },

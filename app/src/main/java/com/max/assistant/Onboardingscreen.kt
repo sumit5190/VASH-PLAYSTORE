@@ -388,15 +388,33 @@ private fun DarkConversationalInputField(
         animationSpec = tween(220),
         label = "border_c"
     )
+    val fieldShape = RoundedCornerShape(16.dp)
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(DarkTokens.InputSurface, RoundedCornerShape(16.dp))
+            .liquidGlassElastic(
+                shape = fieldShape,
+                intensity = LiquidGlassElasticIntensity.LARGE,
+                glowColor = DarkTokens.AccentPurple
+            )
+            .clip(fieldShape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0x26FFFFFF), Color(0x16141926), Color(0x240C1018))
+                ),
+                fieldShape
+            )
             .border(
-                width = if (isFocused) 1.5.dp else 1.dp,
-                color = borderColor,
-                shape = RoundedCornerShape(16.dp)
+                width = if (isFocused) 1.3.dp else 1.dp,
+                brush = Brush.verticalGradient(
+                    listOf(
+                        if (isFocused) Color(0xFFFFF3C2).copy(alpha = 0.85f) else Color.White.copy(alpha = 0.38f),
+                        borderColor,
+                        Color.White.copy(alpha = 0.08f)
+                    )
+                ),
+                shape = fieldShape
             )
             .padding(horizontal = 20.dp, vertical = 18.dp)
     ) {
@@ -484,12 +502,33 @@ private fun DarkConversationalLanguageCard(
     val currentLangObj = INDIAN_LANGUAGES.find { it.name.equals(selectedLanguage, ignoreCase = true) }
         ?: LanguageInfo(selectedLanguage.ifBlank { "English" }, "English", "Universal")
 
+    val cardShape = RoundedCornerShape(16.dp)
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(DarkTokens.CardSurface, RoundedCornerShape(16.dp))
-            .border(1.dp, DarkTokens.BorderCard, RoundedCornerShape(16.dp))
-            .clip(RoundedCornerShape(16.dp))
+            .liquidGlassElastic(
+                shape = cardShape,
+                intensity = LiquidGlassElasticIntensity.LARGE,
+                glowColor = DarkTokens.AccentPurple
+            )
+            .clip(cardShape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0x28FFFFFF), Color(0x16151B28), Color(0x220D1119))
+                ),
+                cardShape
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.42f),
+                        DarkTokens.AccentPurple.copy(alpha = 0.28f),
+                        Color.White.copy(alpha = 0.08f)
+                    )
+                ),
+                shape = cardShape
+            )
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
@@ -838,11 +877,33 @@ private fun RealTimeMicrophoneTestSection(
         }
     }
 
+    val micShape = RoundedCornerShape(18.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(DarkTokens.CardSurface, RoundedCornerShape(18.dp))
-            .border(1.dp, DarkTokens.BorderCard, RoundedCornerShape(18.dp))
+            .liquidGlassElastic(
+                shape = micShape,
+                intensity = LiquidGlassElasticIntensity.LARGE,
+                glowColor = DarkTokens.AccentPurple
+            )
+            .clip(micShape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0x26FFFFFF), Color(0x16151B28), Color(0x220D1119))
+                ),
+                micShape
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.42f),
+                        DarkTokens.AccentPurple.copy(alpha = 0.26f),
+                        Color.White.copy(alpha = 0.08f)
+                    )
+                ),
+                shape = micShape
+            )
             .padding(22.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -979,6 +1040,7 @@ private fun DarkPrimaryButton(
     label: String,
     enabled: Boolean = true,
     isLoading: Boolean = false,
+    loadingLabel: String = "Verifying…",
     leadingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     trailingIcon: androidx.compose.ui.graphics.vector.ImageVector? = Icons.AutoMirrored.Outlined.ArrowForward,
     onClick: () -> Unit
@@ -987,8 +1049,8 @@ private fun DarkPrimaryButton(
     val isPressed by interactionSource.collectIsPressedAsState()
 
     val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.97f else 1.0f,
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        targetValue = if (isPressed) 1.035f else 1.0f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = 360f),
         label = "btn_scale"
     )
 
@@ -1014,6 +1076,10 @@ private fun DarkPrimaryButton(
             .fillMaxWidth()
             .scale(scale)
             .alpha(alpha)
+            .then(
+                if (enabled && !isLoading) Modifier.novaInteractiveTouch { onClick() }
+                else Modifier
+            )
             .shadow(
                 elevation = if (enabled && !isLoading) 14.dp else 0.dp,
                 shape = RoundedCornerShape(100.dp),
@@ -1029,12 +1095,7 @@ private fun DarkPrimaryButton(
                 width = 1.dp,
                 color = Color.White.copy(alpha = 0.45f),
                 shape = RoundedCornerShape(100.dp)
-            )
-            .then(
-                if (enabled && !isLoading) Modifier.novaInteractiveTouch { onClick() }
-                else Modifier
-            )
-            .padding(vertical = 16.dp, horizontal = 24.dp),
+            ),
         contentAlignment = Alignment.Center
     ) {
         if (enabled && !isLoading) {
@@ -1051,6 +1112,7 @@ private fun DarkPrimaryButton(
         }
         if (isLoading) {
             Row(
+                modifier = Modifier.padding(vertical = 16.dp, horizontal = 24.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -1060,7 +1122,7 @@ private fun DarkPrimaryButton(
                     strokeWidth = 2.dp
                 )
                 Text(
-                    text = "Verifying…",
+                    text = loadingLabel,
                     fontSize = 15.sp,
                     fontFamily = AppFontFamily,
                     fontWeight = FontWeight.Bold,
@@ -1069,6 +1131,7 @@ private fun DarkPrimaryButton(
             }
         } else {
             Row(
+                modifier = Modifier.padding(vertical = 16.dp, horizontal = 24.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
             ) {
@@ -1152,7 +1215,10 @@ private fun DarkStepIndicator(currentScene: OnboardingScene) {
 
 @SuppressLint("RememberInComposition")
 @Composable
-fun OnboardingScreen(onComplete: () -> Unit) {
+fun OnboardingScreen(
+    onBackToPlans: (() -> Unit)? = null,
+    onComplete: () -> Unit
+) {
     val context = LocalContext.current
     val prefs = remember { AppPreferences(context) }
     val audioSystem = remember { OnboardingAudioSystem() }
@@ -1373,6 +1439,7 @@ fun OnboardingScreen(onComplete: () -> Unit) {
         modifier = Modifier
             .fillMaxSize()
             .background(DarkTokens.BgDeep)
+            .touchGoldenGlow(glowColor = DarkTokens.AccentPurple)
     ) {
         // Minimal, quiet atmospheric ambient glow at top
         Box(
@@ -1433,6 +1500,7 @@ fun OnboardingScreen(onComplete: () -> Unit) {
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .rubberStretchScrollFeedback()
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.Top
             ) {
@@ -1789,13 +1857,25 @@ fun OnboardingScreen(onComplete: () -> Unit) {
 
                                 Spacer(Modifier.height(16.dp))
 
-                                // Purchase key button (Dark card, clean vector icon, ZERO emoji)
+                                // Purchase key button (Liquid Glass card)
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(DarkTokens.CardSurface, RoundedCornerShape(14.dp))
-                                        .border(1.dp, DarkTokens.BorderCard, RoundedCornerShape(14.dp))
+                                        .liquidGlassElastic(
+                                            shape = RoundedCornerShape(14.dp),
+                                            intensity = LiquidGlassElasticIntensity.MEDIUM,
+                                            glowColor = DarkTokens.AccentPurple
+                                        )
                                         .clip(RoundedCornerShape(14.dp))
+                                        .background(
+                                            Brush.verticalGradient(listOf(Color(0x26FFFFFF), Color(0x16151B28), Color(0x220D1119))),
+                                            RoundedCornerShape(14.dp)
+                                        )
+                                        .border(
+                                            1.dp,
+                                            Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.40f), DarkTokens.BorderCard, Color.White.copy(alpha = 0.08f))),
+                                            RoundedCornerShape(14.dp)
+                                        )
                                         .clickable(
                                             interactionSource = remember { MutableInteractionSource() },
                                             indication = null
@@ -1919,9 +1999,21 @@ fun OnboardingScreen(onComplete: () -> Unit) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(DarkTokens.CardSurface, RoundedCornerShape(14.dp))
-                                        .border(1.dp, DarkTokens.BorderCard, RoundedCornerShape(14.dp))
+                                        .liquidGlassElastic(
+                                            shape = RoundedCornerShape(14.dp),
+                                            intensity = LiquidGlassElasticIntensity.MEDIUM,
+                                            glowColor = DarkTokens.AccentPurple
+                                        )
                                         .clip(RoundedCornerShape(14.dp))
+                                        .background(
+                                            Brush.verticalGradient(listOf(Color(0x26FFFFFF), Color(0x16151B28), Color(0x220D1119))),
+                                            RoundedCornerShape(14.dp)
+                                        )
+                                        .border(
+                                            1.dp,
+                                            Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.40f), DarkTokens.BorderCard, Color.White.copy(alpha = 0.08f))),
+                                            RoundedCornerShape(14.dp)
+                                        )
                                         .clickable(
                                             interactionSource = remember { MutableInteractionSource() },
                                             indication = null
@@ -2040,9 +2132,21 @@ fun OnboardingScreen(onComplete: () -> Unit) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(DarkTokens.CardSurface, RoundedCornerShape(14.dp))
-                                        .border(1.dp, DarkTokens.BorderCard, RoundedCornerShape(14.dp))
+                                        .liquidGlassElastic(
+                                            shape = RoundedCornerShape(14.dp),
+                                            intensity = LiquidGlassElasticIntensity.MEDIUM,
+                                            glowColor = DarkTokens.AccentPurple
+                                        )
                                         .clip(RoundedCornerShape(14.dp))
+                                        .background(
+                                            Brush.verticalGradient(listOf(Color(0x26FFFFFF), Color(0x16151B28), Color(0x220D1119))),
+                                            RoundedCornerShape(14.dp)
+                                        )
+                                        .border(
+                                            1.dp,
+                                            Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.40f), DarkTokens.BorderCard, Color.White.copy(alpha = 0.08f))),
+                                            RoundedCornerShape(14.dp)
+                                        )
                                         .clickable(
                                             interactionSource = remember { MutableInteractionSource() },
                                             indication = null
@@ -2138,8 +2242,21 @@ fun OnboardingScreen(onComplete: () -> Unit) {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(DarkTokens.CardSurface, RoundedCornerShape(18.dp))
-                                        .border(1.dp, DarkTokens.BorderCard, RoundedCornerShape(18.dp))
+                                        .liquidGlassElastic(
+                                            shape = RoundedCornerShape(18.dp),
+                                            intensity = LiquidGlassElasticIntensity.LARGE,
+                                            glowColor = DarkTokens.AccentPurple
+                                        )
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(
+                                            Brush.verticalGradient(listOf(Color(0x28FFFFFF), Color(0x16151B28), Color(0x220D1119))),
+                                            RoundedCornerShape(18.dp)
+                                        )
+                                        .border(
+                                            1.dp,
+                                            Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.44f), DarkTokens.AccentPurple.copy(alpha = 0.28f), Color.White.copy(alpha = 0.08f))),
+                                            RoundedCornerShape(18.dp)
+                                        )
                                         .padding(20.dp),
                                     verticalArrangement = Arrangement.spacedBy(13.dp)
                                 ) {
@@ -2186,8 +2303,21 @@ fun OnboardingScreen(onComplete: () -> Unit) {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .background(DarkTokens.CardSurface, RoundedCornerShape(18.dp))
-                                        .border(1.dp, DarkTokens.BorderCard, RoundedCornerShape(18.dp))
+                                        .liquidGlassElastic(
+                                            shape = RoundedCornerShape(18.dp),
+                                            intensity = LiquidGlassElasticIntensity.LARGE,
+                                            glowColor = DarkTokens.AccentPurple
+                                        )
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(
+                                            Brush.verticalGradient(listOf(Color(0x28FFFFFF), Color(0x16151B28), Color(0x220D1119))),
+                                            RoundedCornerShape(18.dp)
+                                        )
+                                        .border(
+                                            1.dp,
+                                            Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.44f), DarkTokens.AccentPurple.copy(alpha = 0.28f), Color.White.copy(alpha = 0.08f))),
+                                            RoundedCornerShape(18.dp)
+                                        )
                                         .padding(18.dp),
                                     verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
@@ -2241,11 +2371,17 @@ fun OnboardingScreen(onComplete: () -> Unit) {
 
                                 Spacer(Modifier.height(24.dp))
 
+                                var isLaunching by remember { mutableStateOf(false) }
                                 DarkPrimaryButton(
                                     label = "Begin with Max",
+                                    enabled = !isLaunching,
+                                    isLoading = isLaunching,
+                                    loadingLabel = "Launching Max…",
                                     leadingIcon = Icons.Outlined.AutoAwesome,
                                     trailingIcon = Icons.AutoMirrored.Outlined.ArrowForward,
                                     onClick = {
+                                        if (isLaunching) return@DarkPrimaryButton
+                                        isLaunching = true
                                         audioSystem.playButtonClick()
                                         audioSystem.playAscent()
 
@@ -2266,12 +2402,17 @@ fun OnboardingScreen(onComplete: () -> Unit) {
                                         prefs.clearOnboardingCache()
 
                                         coroutineScope.launch {
-                                            OnboardingSyncManager.syncStepAndAwait(
-                                                context = context,
-                                                progress = finalProgress,
-                                                completedStepName = OnboardingScene.READY.name
-                                            )
-                                            onComplete()
+                                            try {
+                                                OnboardingSyncManager.syncStepAndAwait(
+                                                    context = context,
+                                                    progress = finalProgress,
+                                                    completedStepName = OnboardingScene.READY.name
+                                                )
+                                                onComplete()
+                                            } catch (_: Exception) {
+                                                isLaunching = false
+                                                onComplete()
+                                            }
                                         }
                                     }
                                 )
@@ -2281,7 +2422,28 @@ fun OnboardingScreen(onComplete: () -> Unit) {
                 }
             }
 
-            // Bottom Navigation Row
+            // Bottom Navigation Row (Back available on EVERY step all the way to Choose Plan / Sign-In)
+            val handleStepBack: () -> Unit = {
+                audioSystem.playButtonClick()
+                when (scene) {
+                    OnboardingScene.ARRIVAL -> onBackToPlans?.invoke()
+                    OnboardingScene.INTRODUCTION -> scene = OnboardingScene.ARRIVAL
+                    OnboardingScene.NAME_SETUP -> scene = OnboardingScene.INTRODUCTION
+                    OnboardingScene.LANGUAGE_SELECT -> scene = OnboardingScene.NAME_SETUP
+                    OnboardingScene.CALL_NAME_SETUP -> scene = OnboardingScene.LANGUAGE_SELECT
+                    OnboardingScene.GOOGLE_API_SETUP -> scene = OnboardingScene.CALL_NAME_SETUP
+                    OnboardingScene.ACCESS_KEY_SETUP -> scene = OnboardingScene.CALL_NAME_SETUP
+                    OnboardingScene.OPENROUTER_API_SETUP -> scene = OnboardingScene.GOOGLE_API_SETUP
+                    OnboardingScene.MICROPHONE_TEST -> scene = OnboardingScene.GOOGLE_API_SETUP
+                    OnboardingScene.CONFIRMATION -> scene = if (isMaxPlan) OnboardingScene.MICROPHONE_TEST else OnboardingScene.GOOGLE_API_SETUP
+                    OnboardingScene.READY -> scene = if (isMaxPlan) OnboardingScene.MICROPHONE_TEST else OnboardingScene.GOOGLE_API_SETUP
+                }
+            }
+
+            androidx.activity.compose.BackHandler(enabled = scene != OnboardingScene.ARRIVAL || onBackToPlans != null) {
+                handleStepBack()
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2289,41 +2451,47 @@ fun OnboardingScreen(onComplete: () -> Unit) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (scene.stepIndex >= 2 && scene != OnboardingScene.READY) {
+                if (scene != OnboardingScene.ARRIVAL || onBackToPlans != null) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .liquidGlassElastic(
+                                shape = RoundedCornerShape(100.dp),
+                                intensity = LiquidGlassElasticIntensity.SMALL,
+                                glowColor = DarkTokens.AccentPurple
+                            )
+                            .clip(RoundedCornerShape(100.dp))
+                            .background(
+                                Brush.verticalGradient(listOf(Color(0x22FFFFFF), Color(0x14141926))),
+                                RoundedCornerShape(100.dp)
+                            )
+                            .border(
+                                0.9.dp,
+                                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.36f), Color.White.copy(alpha = 0.10f))),
+                                RoundedCornerShape(100.dp)
+                            )
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
                             ) {
-                                audioSystem.playButtonClick()
-                                scene = when (scene) {
-                                    OnboardingScene.NAME_SETUP -> OnboardingScene.INTRODUCTION
-                                    OnboardingScene.LANGUAGE_SELECT -> OnboardingScene.NAME_SETUP
-                                    OnboardingScene.CALL_NAME_SETUP -> OnboardingScene.LANGUAGE_SELECT
-                                    OnboardingScene.GOOGLE_API_SETUP -> OnboardingScene.CALL_NAME_SETUP
-                                    OnboardingScene.MICROPHONE_TEST -> OnboardingScene.GOOGLE_API_SETUP
-                                    OnboardingScene.READY -> if (isMaxPlan) OnboardingScene.MICROPHONE_TEST else OnboardingScene.GOOGLE_API_SETUP
-                                    else -> OnboardingScene.ARRIVAL
-                                }
+                                SoftSwitchSound.playTap(context)
+                                handleStepBack()
                             }
-                            .padding(horizontal = 6.dp, vertical = 6.dp)
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                             contentDescription = "Back",
-                            tint = DarkTokens.TextSecondary,
-                            modifier = Modifier.size(16.dp)
+                            tint = DarkTokens.TextPrimary,
+                            modifier = Modifier.size(15.dp)
                         )
                         Text(
-                            text = "Back",
-                            fontSize = 13.sp,
+                            text = if (scene == OnboardingScene.ARRIVAL) "Plans" else "Back",
+                            fontSize = 12.5.sp,
                             fontFamily = AppFontFamily,
                             fontWeight = FontWeight.Medium,
-                            color = DarkTokens.TextSecondary
+                            color = DarkTokens.TextPrimary
                         )
                     }
                 } else {

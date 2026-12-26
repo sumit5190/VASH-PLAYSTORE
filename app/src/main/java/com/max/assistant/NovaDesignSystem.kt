@@ -20,6 +20,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -382,21 +383,21 @@ fun Modifier.novaInteractiveTouch(
     val stretchY = remember { Animatable(0f) }
     val stretchGlow = remember { Animatable(0f) }
 
-    // Authentic iOS Liquid Glass jelly physics (squash + elastic snap-back)
+    // Authentic jelly physics: soft swell on press + bouncy wobble snap-back on release
     val jellySpring = remember {
-        spring<Float>(dampingRatio = 0.44f, stiffness = 420f)
+        spring<Float>(dampingRatio = 0.38f, stiffness = 360f)
     }
     val snapSpring = remember {
-        spring<Float>(dampingRatio = 0.42f, stiffness = 340f)
+        spring<Float>(dampingRatio = 0.36f, stiffness = 280f)
     }
 
     val scaleX by animateFloatAsState(
-        targetValue = if (pressed) 0.965f else 1f,
+        targetValue = if (pressed) 1.045f else 1f,
         animationSpec = jellySpring,
         label = "ios_liquid_sx"
     )
     val scaleY by animateFloatAsState(
-        targetValue = if (pressed) 0.915f else 1f,
+        targetValue = if (pressed) 1.038f else 1f,
         animationSpec = jellySpring,
         label = "ios_liquid_sy"
     )
@@ -425,25 +426,31 @@ fun Modifier.novaInteractiveTouch(
     this
         .onSizeChanged { componentSize = it }
         .graphicsLayer {
+            val w = componentSize.width.toFloat().coerceAtLeast(1f)
+            val h = componentSize.height.toFloat().coerceAtLeast(1f)
             val ex = stretchX.value
             val ey = stretchY.value
-            val safeMax = maxDragPx.coerceAtLeast(1f)
-            val nx = (abs(ex) / safeMax).coerceIn(0f, 1f)
-            val ny = (abs(ey) / safeMax).coerceIn(0f, 1f)
 
-            val wDp = with(density) { componentSize.width.toDp().value }
-            val hDp = with(density) { componentSize.height.toDp().value }
-            val isSmall = max(wDp, hDp) <= 170f && min(wDp, hDp) <= 110f
-            val maxStretchFactor = if (isSmall) 0.16f else 0.055f
-            val maxSquashFactor = if (isSmall) 0.09f else 0.032f
+            // Anchored subtle jelly stretch: card stays pinned in place (translation = 0),
+            // only the side being pulled stretches gently toward the finger with asymptotic
+            // resistance — no matter how far you drag across the screen, it stays tasteful!
+            val pullScalePx = with(density) { 135.dp.toPx() }.coerceAtLeast(1f)
+            val extraX = 0.075f * tanh((abs(ex) / pullScalePx).toDouble()).toFloat()
+            val extraY = 0.085f * tanh((abs(ey) / pullScalePx).toDouble()).toFloat()
+            val squashX = extraY * 0.24f
+            val squashY = extraX * 0.24f
 
-            val dynamicSx = 1f + nx * maxStretchFactor - ny * maxSquashFactor
-            val dynamicSy = 1f + ny * maxStretchFactor - nx * maxSquashFactor
+            // Smooth continuous pivot via tanh — eliminates all shaking/teleporting when
+            // dragging near the center axis while still pinning the opposite edge on pull!
+            val pivotFadePx = with(density) { 22.dp.toPx() }.coerceAtLeast(1f)
+            val pivotX = 0.5f - 0.5f * tanh((ex / pivotFadePx).toDouble()).toFloat()
+            val pivotY = 0.5f - 0.5f * tanh((ey / pivotFadePx).toDouble()).toFloat()
 
-            this.scaleX = scaleX * dynamicSx
-            this.scaleY = scaleY * dynamicSy
-            translationX = ex
-            translationY = ey
+            transformOrigin = TransformOrigin(pivotX, pivotY)
+            this.scaleX = (scaleX + extraX - squashX).coerceAtLeast(0.75f)
+            this.scaleY = (scaleY + extraY - squashY).coerceAtLeast(0.75f)
+            translationX = 0f
+            translationY = 0f
         }
         .drawWithContent {
             drawContent()
@@ -530,7 +537,8 @@ fun Modifier.novaInteractiveTouch(
                 }
 
                 val touchSlop = viewConfiguration.touchSlop * 1.6f
-                val resistanceFactor = (maxDragPx * 2.1f).coerceAtLeast(1f)
+                val soundThresholdPx = with(density) { 28.dp.toPx() }
+                val soundStrongPx = with(density) { 78.dp.toPx() }
 
                 while (true) {
                     val event = awaitPointerEvent(pass = PointerEventPass.Main)
@@ -538,8 +546,8 @@ fun Modifier.novaInteractiveTouch(
 
                     if (change == null || !change.pressed) {
                         holdJob.cancel()
-                        val wasTap = change != null && !draggedBeyondSlop && !stretchedSignificantly && !snappedBack
-                        if (stretchedSignificantly && !snappedBack) {
+                        val wasTap = change != null && !draggedBeyondSlop && !stretchedSignificantly
+                        if (stretchedSignificantly) {
                             SoftSwitchSound.playRubberSnap(context)
                         }
                         snapToOrigin()
@@ -570,37 +578,22 @@ fun Modifier.novaInteractiveTouch(
                     // Hold-to-stretch is locked: consume drag so parent screen does NOT scroll!
                     change.consume()
 
-                    if (snappedBack) {
-                        // Already auto-snapped back at limit; wait for finger release
-                        continue
-                    }
-
                     if (rawDist > touchSlop * 0.7f) {
                         stretchedSignificantly = true
                     }
 
-                    if (rawDist >= snapLimitPx) {
-                        // Reached elastic limit: auto-snap back into original shape!
-                        snappedBack = true
-                        if (enableHaptic) {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        }
-                        SoftSwitchSound.playRubberSnap(context)
-                        snapToOrigin()
-                        continue
-                    }
+                    // No hard snap limit — keep stretching smoothly like jelly as long as user pulls!
+                    val targetX = dx * 0.42f
+                    val targetY = dy * 0.42f
+                    val pullRatio = (rawDist / soundStrongPx).coerceIn(0f, 1f)
 
-                    val targetX = maxDragPx * tanh((dx / resistanceFactor).toDouble()).toFloat()
-                    val targetY = maxDragPx * tanh((dy / resistanceFactor).toDouble()).toFloat()
-                    val pullRatio = (rawDist / snapLimitPx).coerceIn(0f, 1f)
-
-                    if (pullRatio > 0.25f && !playedStretchSound) {
+                    if (rawDist > soundThresholdPx && !playedStretchSound) {
                         playedStretchSound = true
                         if (enableHaptic) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         }
                         SoftSwitchSound.playRubberStretch(context, intensity = pullRatio)
-                    } else if (pullRatio > 0.68f) {
+                    } else if (rawDist > soundStrongPx) {
                         SoftSwitchSound.playRubberStretch(context, intensity = pullRatio)
                     }
 

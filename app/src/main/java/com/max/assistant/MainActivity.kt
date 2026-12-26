@@ -412,7 +412,6 @@ class MainActivity : ComponentActivity() {
 
     private fun handleStartStop() {
         if (isRunningState.value) {
-            WakeWordService.activeInstance?.stopSelf()
             stopService(Intent(this, WakeWordService::class.java))
             isRunningState.value   = false
             prefs.isServiceEnabled = false
@@ -701,19 +700,38 @@ fun AppRoot(
             .fillMaxSize()
             .background(LocalAppColors.current.bgDeep)
     ) {
+        val reduceMotion = Motion.isReduceMotion()
+        fun screenOrder(s: AppScreen): Int = when (s) {
+            AppScreen.SPLASH -> 0
+            AppScreen.LOGIN -> 1
+            AppScreen.CHOOSE_PLAN -> 2
+            AppScreen.ONBOARDING -> 3
+            AppScreen.MAIN -> 4
+        }
+
         AnimatedContent(
             targetState = screen,
             modifier = Modifier.then(if (isGateBlocked) Modifier.blur(16.dp) else Modifier),
             transitionSpec = {
-                when {
-                    initialState == AppScreen.SPLASH ->
-                        fadeIn(tween(300)) togetherWith fadeOut(tween(250))
-
-                    initialState == AppScreen.LOGIN || initialState == AppScreen.ONBOARDING || initialState == AppScreen.CHOOSE_PLAN ->
-                        (fadeIn(tween(350)) + slideInVertically(tween(350, easing = EaseOutCubic)) { it / 6 }) togetherWith
-                                 (fadeOut(tween(250)) + slideOutVertically(tween(250)) { -it / 6 })
-
-                    else -> fadeIn(tween(300)) togetherWith fadeOut(tween(250))
+                if (reduceMotion) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else if (initialState == AppScreen.SPLASH) {
+                    fadeIn(Motion.FadeSpec) togetherWith fadeOut(Motion.FadeSpec)
+                } else {
+                    val isForward = screenOrder(targetState) >= screenOrder(initialState)
+                    if (isForward) {
+                        // Forward: new screen slides in from right + slight fade; previous moves slightly left
+                        (slideInHorizontally(Motion.MoveOffsetSpring) { fullW -> fullW / 3 } +
+                            fadeIn(Motion.FadeSpec)) togetherWith
+                            (slideOutHorizontally(Motion.MoveOffsetSpring) { fullW -> -fullW / 5 } +
+                                fadeOut(Motion.FadeSpec))
+                    } else {
+                        // Back: exact reverse
+                        (slideInHorizontally(Motion.MoveOffsetSpring) { fullW -> -fullW / 5 } +
+                            fadeIn(Motion.FadeSpec)) togetherWith
+                            (slideOutHorizontally(Motion.MoveOffsetSpring) { fullW -> fullW / 3 } +
+                                fadeOut(Motion.FadeSpec))
+                    }
                 }
             },
             label = "root_nav"
@@ -737,19 +755,24 @@ fun AppRoot(
             }
 
             AppScreen.CHOOSE_PLAN -> {
-                BackHandler {
+                val goBackToLogin = {
                     onStopServiceOnLogout()
                     AuthManager.signOut(context)
                     screen = AppScreen.LOGIN
                 }
-                ChoosePlanScreen {
-                    screen = if (isOnboardingComplete(context)) AppScreen.MAIN else AppScreen.ONBOARDING
-                }
+                BackHandler { goBackToLogin() }
+                ChoosePlanScreen(
+                    onBackClick = goBackToLogin,
+                    onPlanSelectedAndReady = {
+                        screen = if (isOnboardingComplete(context)) AppScreen.MAIN else AppScreen.ONBOARDING
+                    }
+                )
             }
 
-            AppScreen.ONBOARDING -> OnboardingScreen {
-                screen = AppScreen.MAIN
-            }
+            AppScreen.ONBOARDING -> OnboardingScreen(
+                onBackToPlans = { screen = AppScreen.CHOOSE_PLAN },
+                onComplete = { screen = AppScreen.MAIN }
+            )
 
             AppScreen.MAIN -> MainShell(
                 messages       = messages,
@@ -985,11 +1008,18 @@ fun MainShell(
                     tabBackStack.add(pagerState.currentPage)
                 }
             }
+            val dist = kotlin.math.abs(clamped - pagerState.currentPage)
             navScope.launch {
-                pagerState.animateScrollToPage(
-                    page = clamped,
-                    animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
-                )
+                if (dist > 1) {
+                    // Non-adjacent tab jump (e.g. Home <-> Profile): jump directly
+                    // so intermediate tabs (Chat/Settings) never flash or compose unnecessarily!
+                    pagerState.scrollToPage(clamped)
+                } else {
+                    pagerState.animateScrollToPage(
+                        page = clamped,
+                        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing)
+                    )
+                }
             }
         }
     }
@@ -1000,19 +1030,23 @@ fun MainShell(
             tabBackStack.isNotEmpty() -> {
                 val previous = tabBackStack.removeAt(tabBackStack.lastIndex).coerceIn(0, 3)
                 if (previous != 2) highlightGeminiGuide = false
+                val dist = kotlin.math.abs(previous - pagerState.currentPage)
                 navScope.launch {
-                    pagerState.animateScrollToPage(
+                    if (dist > 1) pagerState.scrollToPage(previous)
+                    else pagerState.animateScrollToPage(
                         page = previous,
-                        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing)
+                        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
                     )
                 }
             }
             pagerState.currentPage != 0 -> {
                 highlightGeminiGuide = false
+                val dist = kotlin.math.abs(pagerState.currentPage)
                 navScope.launch {
-                    pagerState.animateScrollToPage(
+                    if (dist > 1) pagerState.scrollToPage(0)
+                    else pagerState.animateScrollToPage(
                         page = 0,
-                        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing)
+                        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
                     )
                 }
             }
@@ -1088,7 +1122,7 @@ fun MainShell(
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.fillMaxSize(),
-                beyondViewportPageCount = 1,
+                beyondViewportPageCount = 0,
                 userScrollEnabled = !anyModalVisible
             ) { tab ->
                 when (tab) {
@@ -1561,32 +1595,42 @@ fun BottomNav(
         label = "center_scl"
     )
 
+    val navContext = LocalContext.current
     fun triggerRipple(normX: Float) {
         rippleOriginX = normX
+        SoftSwitchSound.vibrateTick(navContext)
         scope.launch {
             rippleProgress.snapTo(0f)
             rippleProgress.animateTo(1f, tween(680, easing = FastOutSlowInEasing))
         }
     }
 
+    // Measure real system navigation bar height once so layout is identical on
+    // gesture-nav (16-24dp), 3-button nav (~48dp), and edgeless (0dp) phones.
+    val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val iconRowHeight = 60.dp
+    val waveCrestZone = 42.dp
+    val waveBoxHeight = iconRowHeight + waveCrestZone + navBarInset
+    val outerHeight = waveBoxHeight + 10.dp
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(126.dp),
+            .height(outerHeight),
         contentAlignment = Alignment.BottomCenter
     ) {
         // Zero-Allocation Organic Liquid Wave Canvas
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(114.dp)
+                .height(waveBoxHeight)
                 .align(Alignment.BottomCenter)
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
-                val baseTop = 25.dp.toPx()
-                val centerRise = 20.dp.toPx()
+                val baseTop = 26.dp.toPx()
+                val centerRise = 18.dp.toPx()
                 val activeNormX = (travellingSlot + 0.5f) / 5f
                 val waveAmp = (2.6f + 1.8f * activeGlow).dp.toPx()
                 val twoPi = (2.0 * Math.PI).toFloat()
@@ -1733,12 +1777,13 @@ fun BottomNav(
                 )
             }
 
-            // 5-Slot Navigation Row
+            // 5-Slot Navigation Row — fixed 64dp height pinned cleanly ABOVE system nav bar
             Row(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding()
-                    .padding(top = 24.dp, bottom = 6.dp),
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = navBarInset)
+                    .height(iconRowHeight),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -1793,11 +1838,11 @@ fun BottomNav(
             }
         }
 
-        // Seamless Liquid-Integrated Center Waveform (NO separate circle border — melts into the wave crest)
+        // Seamless Liquid-Integrated Center Waveform (always centered above system nav bar)
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 18.dp)
+                .padding(bottom = 14.dp + navBarInset)
                 .size(width = 76.dp, height = 64.dp)
                 .graphicsLayer {
                     val breath = 1f + 0.035f * kotlin.math.sin(masterPhase * 4f)

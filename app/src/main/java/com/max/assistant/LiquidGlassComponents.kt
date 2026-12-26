@@ -406,18 +406,18 @@ fun LiquidRow(
     val pressed by interactionSource.collectIsPressedAsState()
 
     val scaleX by animateFloatAsState(
-        targetValue = if (pressed) 0.965f else 1f,
+        targetValue = if (pressed) 1.035f else 1f,
         animationSpec = spring(
-            dampingRatio = if (pressed) 0.7f else 0.48f,
-            stiffness = if (pressed) 680f else 380f
+            dampingRatio = if (pressed) 0.7f else 0.42f,
+            stiffness = if (pressed) 680f else 340f
         ),
         label = "row_scale_x"
     )
     val scaleY by animateFloatAsState(
-        targetValue = if (pressed) 0.94f else 1f,
+        targetValue = if (pressed) 1.045f else 1f,
         animationSpec = spring(
-            dampingRatio = if (pressed) 0.7f else 0.48f,
-            stiffness = if (pressed) 680f else 380f
+            dampingRatio = if (pressed) 0.7f else 0.42f,
+            stiffness = if (pressed) 680f else 340f
         ),
         label = "row_scale_y"
     )
@@ -696,18 +696,18 @@ fun LiquidButton(
     val pressed by interactionSource.collectIsPressedAsState()
 
     val scaleX by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.965f else 1f,
+        targetValue = if (pressed && enabled) 1.035f else 1f,
         animationSpec = spring(
-            dampingRatio = if (pressed) 0.7f else 0.48f,
-            stiffness = if (pressed) 680f else 380f
+            dampingRatio = if (pressed) 0.7f else 0.42f,
+            stiffness = if (pressed) 680f else 340f
         ),
         label = "btn_scale_x"
     )
     val scaleY by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.94f else 1f,
+        targetValue = if (pressed && enabled) 1.045f else 1f,
         animationSpec = spring(
-            dampingRatio = if (pressed) 0.7f else 0.48f,
-            stiffness = if (pressed) 680f else 380f
+            dampingRatio = if (pressed) 0.7f else 0.42f,
+            stiffness = if (pressed) 680f else 340f
         ),
         label = "btn_scale_y"
     )

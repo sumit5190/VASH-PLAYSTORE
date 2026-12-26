@@ -1,9 +1,11 @@
 package com.max.assistant
 
 import android.app.Activity
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -20,13 +22,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import com.max.assistant.theme.LocalAppColors
 import kotlinx.coroutines.launch
 
@@ -64,42 +70,83 @@ fun SubscriptionPaywallDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        val isBlurSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        DisposableEffect(dialogWindow) {
+            dialogWindow?.let { win ->
+                if (isBlurSupported) {
+                    win.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                    win.attributes = win.attributes.apply {
+                        blurBehindRadius = 44
+                    }
+                    win.setDimAmount(0.45f)
+                } else {
+                    win.setDimAmount(0.74f)
+                }
+            }
+            onDispose {}
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.74f))
-                .clickable { onDismiss() }
+                .background(if (isBlurSupported) Color.Black.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.30f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { onDismiss() }
                 .padding(horizontal = 16.dp, vertical = 24.dp),
             contentAlignment = Alignment.Center
         ) {
-            val dialogShape = RoundedCornerShape(30.dp)
-            Column(
+            val dialogShape = RoundedCornerShape(28.dp)
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(dialogShape)
                     .background(
                         Brush.verticalGradient(
-                            if (isDark) listOf(Color(0xFF141822), Color(0xFF0B0E14))
-                            else listOf(Color(0xFFFFFFFF), Color(0xFFFFF8EA))
+                            if (isDark) listOf(Color(0xDC1B202C), Color(0xD40F131B), Color(0xDC0A0D14))
+                            else listOf(Color(0xEEFFFFFF), Color(0xE8FFF8EA))
                         ),
                         dialogShape
                     )
                     .border(
                         1.dp,
-                        Brush.linearGradient(
+                        Brush.verticalGradient(
                             listOf(
-                                goldAccent.copy(alpha = 0.65f),
-                                champagneAccent.copy(alpha = 0.35f),
-                                Color.White.copy(alpha = if (isDark) 0.14f else 0.7f)
+                                Color.White.copy(alpha = if (isDark) 0.45f else 0.90f),
+                                goldAccent.copy(alpha = 0.48f),
+                                Color.White.copy(alpha = if (isDark) 0.10f else 0.55f)
                             )
                         ),
                         dialogShape
                     )
-                    .clickable(enabled = false) {}
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 18.dp, vertical = 22.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {}
             ) {
+                // Soft top glass highlight sheen
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(32.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.White.copy(alpha = if (isDark) 0.14f else 0.40f), Color.Transparent)
+                            )
+                        )
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .rubberStretchScrollFeedback()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 18.dp, vertical = 22.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
                 // ── Header ──────────────────────────────────────
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -143,10 +190,26 @@ fun SubscriptionPaywallDialog(
 
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(34.dp)
+                            .liquidGlassElastic(
+                                shape = CircleShape,
+                                intensity = LiquidGlassElasticIntensity.SMALL,
+                                glowColor = goldAccent
+                            )
                             .clip(CircleShape)
-                            .background(colors.inputBg)
-                            .clickable { onDismiss() },
+                            .background(
+                                Brush.verticalGradient(listOf(Color(0x28FFFFFF), Color(0x14141926))),
+                                CircleShape
+                            )
+                            .border(
+                                0.9.dp,
+                                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.36f), Color.White.copy(alpha = 0.10f))),
+                                CircleShape
+                            )
+                            .clickable {
+                                SoftSwitchSound.playTap(context)
+                                onDismiss()
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -262,6 +325,7 @@ fun SubscriptionPaywallDialog(
                         )
                     }
                 }
+                }
             }
         }
     }
@@ -307,106 +371,104 @@ private fun PaywallPlanCard(
     isLoading: Boolean,
     onContinueClick: () -> Unit
 ) {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val colors = LocalAppColors.current
     val shape = RoundedCornerShape(22.dp)
-    val borderColor = when {
-        isCurrent -> proGreen
-        plan == PlanTier.STANDARD -> accent
-        else -> colors.lineCol
+    val cardBorder = when {
+        isCurrent -> Brush.verticalGradient(
+            listOf(Color(0xFFFFF5C8).copy(alpha = 0.85f), proGreen.copy(alpha = 0.70f), proGreen.copy(alpha = 0.25f))
+        )
+        plan == PlanTier.STANDARD -> Brush.verticalGradient(
+            listOf(Color(0xFFFFF5C8).copy(alpha = 0.75f), accent.copy(alpha = 0.60f), accent.copy(alpha = 0.20f))
+        )
+        else -> Brush.verticalGradient(
+            listOf(Color.White.copy(alpha = if (isDark) 0.38f else 0.90f), accent.copy(alpha = 0.24f), Color.White.copy(alpha = if (isDark) 0.08f else 0.45f))
+        )
     }
-    val bgColor = when {
-        isCurrent && isDark -> proGreen.copy(alpha = 0.10f)
-        plan == PlanTier.STANDARD && isDark -> accent.copy(alpha = 0.12f)
-        isDark -> Color(0xFF1A1F2B).copy(alpha = 0.65f)
-        else -> Color.White.copy(alpha = 0.85f)
+    val cardBg = when {
+        isCurrent && isDark -> Brush.verticalGradient(listOf(Color(0x2EF3C64F), Color(0x1A261E0A), Color(0x220E1118)))
+        plan == PlanTier.STANDARD && isDark -> Brush.verticalGradient(listOf(Color(0x2CF3C64F), Color(0x18251E0A), Color(0x200E1118)))
+        isDark -> Brush.verticalGradient(listOf(Color(0x24FFFFFF), Color(0x14171D29), Color(0x200C1018)))
+        else -> Brush.verticalGradient(listOf(Color(0xD8FFFFFF), Color(0xC8F7F4EE)))
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
+            .liquidGlassElastic(
+                shape = shape,
+                intensity = LiquidGlassElasticIntensity.LARGE,
+                glowColor = accent
+            )
             .clip(shape)
-            .background(bgColor, shape)
-            .border(if (isCurrent || plan == PlanTier.STANDARD) 1.4.dp else 0.9.dp, borderColor, shape)
-            .padding(horizontal = 15.dp, vertical = 15.dp),
-        verticalArrangement = Arrangement.spacedBy(11.dp)
+            .background(cardBg, shape)
+            .border(if (isCurrent || plan == PlanTier.STANDARD) 1.2.dp else 1.dp, cardBorder, shape)
     ) {
-        if (plan.badge != null || isCurrent) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (plan.badge != null) {
-                    Box(
-                        modifier = Modifier
-                            .background(accent.copy(alpha = 0.20f), RoundedCornerShape(8.dp))
-                            .border(0.6.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                    ) {
-                        Text(
-                            text = plan.badge,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = accent,
-                            letterSpacing = 0.7.sp
-                        )
-                    }
-                }
-                // Clear per-card billing & auto-renewal schedule (Google Play Subscriptions Policy)
+        // Soft top glass sheen highlight
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(22.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = if (isDark) 0.14f else 0.45f), Color.Transparent)
+                    )
+                )
+        )
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(if (isDark) Color(0xFF0E131D) else Color(0xFFF6F2E8))
-                .border(0.7.dp, colors.lineCol, RoundedCornerShape(12.dp))
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+                .padding(horizontal = 15.dp, vertical = 15.dp),
+            verticalArrangement = Arrangement.spacedBy(11.dp)
         ) {
-            if (plan == PlanTier.FREE) {
-                Text(
-                    text = "₹0 • Forever Free • No Card Required",
-                    fontSize = 10.2.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = accent
-                )
-                Text(
-                    text = "No subscription required to use Vash AI. Credits reset daily at 12:00 AM IST.",
-                    fontSize = 9.5.sp,
-                    lineHeight = 13.5.sp,
-                    color = colors.textMuted
-                )
-            } else {
-                Text(
-                    text = "Auto-Billing Schedule • Monthly in INR (₹)",
-                    fontSize = 10.2.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = accent
-                )
-                Text(
-                    text = "• Charged today: ₹$effectiveAmount, then ₹$effectiveAmount every month on the same date.\n" +
-                        "• Ongoing monthly plan until you cancel (no lock-in, no fixed years).\n" +
-                        "• Cancel anytime before renewal date — keep access until period ends.",
-                    fontSize = 9.5.sp,
-                    lineHeight = 13.5.sp,
-                    color = colors.textMuted
-                )
-            }
-        }
+            if (plan.badge != null || isCurrent) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (plan.badge != null) {
+                        Box(
+                            modifier = Modifier
+                                .background(accent.copy(alpha = 0.18f), RoundedCornerShape(100.dp))
+                                .border(0.7.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(100.dp))
+                                .padding(horizontal = 9.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = plan.badge,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = accent,
+                                letterSpacing = 0.8.sp,
+                                maxLines = 1
+                            )
+                        }
+                    } else {
+                        Spacer(Modifier.width(1.dp))
+                    }
 
-        if (isCurrent) {
-                    Box(
-                        modifier = Modifier
-                            .background(proGreen.copy(alpha = 0.18f), RoundedCornerShape(8.dp))
-                            .border(0.6.dp, proGreen.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                    ) {
-                        Text(
-                            text = "ACTIVE PLAN",
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = proGreen,
-                            letterSpacing = 0.7.sp
-                        )
+                    if (isCurrent) {
+                        Box(
+                            modifier = Modifier
+                                .background(proGreen.copy(alpha = 0.18f), RoundedCornerShape(100.dp))
+                                .border(0.7.dp, proGreen.copy(alpha = 0.65f), RoundedCornerShape(100.dp))
+                                .padding(horizontal = 9.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = "ACTIVE PLAN",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = proGreen,
+                                letterSpacing = 0.8.sp,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
-        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -536,10 +598,22 @@ private fun PaywallPlanCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(42.dp)
-                    .clip(RoundedCornerShape(13.dp))
-                    .background(proGreen.copy(alpha = 0.16f))
-                    .border(0.9.dp, proGreen.copy(alpha = 0.65f), RoundedCornerShape(13.dp)),
+                    .height(44.dp)
+                    .liquidGlassElastic(
+                        shape = RoundedCornerShape(100.dp),
+                        intensity = LiquidGlassElasticIntensity.MEDIUM,
+                        glowColor = proGreen
+                    )
+                    .clip(RoundedCornerShape(100.dp))
+                    .background(
+                        Brush.verticalGradient(listOf(proGreen.copy(alpha = 0.24f), proGreen.copy(alpha = 0.12f))),
+                        RoundedCornerShape(100.dp)
+                    )
+                    .border(
+                        1.dp,
+                        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.42f), proGreen.copy(alpha = 0.65f))),
+                        RoundedCornerShape(100.dp)
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -553,16 +627,46 @@ private fun PaywallPlanCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(44.dp)
-                    .clip(RoundedCornerShape(13.dp))
-                    .background(
-                        if (plan == PlanTier.FREE) Brush.horizontalGradient(listOf(Color(0xFF222938), Color(0xFF1A202D)))
-                        else Brush.horizontalGradient(listOf(accent, accent.copy(alpha = 0.85f))),
-                        RoundedCornerShape(13.dp)
+                    .height(46.dp)
+                    .liquidGlassElastic(
+                        shape = RoundedCornerShape(100.dp),
+                        intensity = LiquidGlassElasticIntensity.MEDIUM,
+                        glowColor = accent
                     )
-                    .clickable(enabled = !isLoading) { onContinueClick() },
+                    .clip(RoundedCornerShape(100.dp))
+                    .background(
+                        if (plan == PlanTier.FREE) Brush.verticalGradient(listOf(Color(0x28FFFFFF), Color(0x16171D29)))
+                        else Brush.horizontalGradient(listOf(Color(0xFFC4921D), accent, Color(0xFFFFEBA8), accent)),
+                        RoundedCornerShape(100.dp)
+                    )
+                    .border(
+                        1.dp,
+                        if (plan == PlanTier.FREE) {
+                            Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.36f), Color.White.copy(alpha = 0.12f)))
+                        } else {
+                            Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.78f), accent))
+                        },
+                        RoundedCornerShape(100.dp)
+                    )
+                    .clickable(enabled = !isLoading) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        SoftSwitchSound.playTap(context)
+                        onContinueClick()
+                    },
                 contentAlignment = Alignment.Center
             ) {
+                // Soft glossy top reflection
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(18.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.White.copy(alpha = if (plan == PlanTier.FREE) 0.16f else 0.34f), Color.Transparent)
+                            )
+                        )
+                )
                 if (isLoading && plan.isPaid) {
                     CircularProgressIndicator(
                         color = Color(0xFF0A0B10),
@@ -590,6 +694,7 @@ private fun PaywallPlanCard(
                     }
                 }
             }
+        }
         }
     }
 }

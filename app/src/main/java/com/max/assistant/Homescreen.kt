@@ -1,5 +1,9 @@
 package com.max.assistant
 
+import androidx.compose.ui.draw.shadow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
 import android.Manifest
 import android.app.ActivityManager
 import android.content.Context
@@ -463,21 +467,6 @@ fun HomeContent(
         }
 
         // ── 2. SCROLLABLE FLOATING ARC REACTOR + V-ORB HERO ────
-        val reactorPower by animateFloatAsState(
-            targetValue = if (isRunning) 1f else 0f,
-            animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
-            label = "home_reactor_power"
-        )
-        val reactorPulseInf = rememberInfiniteTransition(label = "home_reactor_pulse")
-        val reactorPulse by reactorPulseInf.animateFloat(
-            initialValue = 0.86f,
-            targetValue = 1.0f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "home_reactor_breath"
-        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -825,98 +814,339 @@ fun FreePlanUpgradePromptModal(
     onContinueFree: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val colors = LocalAppColors.current
-    DynamicGlassModal(accent = goldAccent, onDismiss = onDismiss) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val reduceMotion = rememberIsReduceMotionEnabled()
+    val cardShape = RoundedCornerShape(28.dp)
+    val modalGold = Color(0xFFD4AF37)
+    val brightGold = Color(0xFFF3C64F)
+
+    var visible by remember { mutableStateOf(reduceMotion) }
+    var exiting by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        if (!reduceMotion) visible = true
+    }
+
+    fun dismissWithExit(after: () -> Unit) {
+        if (reduceMotion) {
+            after()
+            return
+        }
+        if (exiting) return
+        exiting = true
+        visible = false
+        scope.launch {
+            delay(130L)
+            after()
+        }
+    }
+
+    Dialog(
+        onDismissRequest = { dismissWithExit(onDismiss) },
+        properties = DialogProperties(
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true,
+            usePlatformDefaultWidth = false
+        )
+    ) {
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        val isBlurSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        DisposableEffect(dialogWindow) {
+            dialogWindow?.let { win ->
+                if (isBlurSupported) {
+                    win.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                    win.attributes = win.attributes.apply {
+                        blurBehindRadius = 48
+                    }
+                    win.setDimAmount(0.45f)
+                } else {
+                    win.setDimAmount(0.72f)
+                }
+            }
+            onDispose {}
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(if (isBlurSupported) Color.Black.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.32f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { dismissWithExit(onDismiss) }
+                .padding(horizontal = 20.dp, vertical = 24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            AnimatedVisibility(
+                visible = visible,
+                enter = if (reduceMotion) {
+                    EnterTransition.None
+                } else {
+                    fadeIn(tween(180)) + scaleIn(
+                        initialScale = 0.92f,
+                        animationSpec = spring(dampingRatio = 0.68f, stiffness = 380f)
+                    )
+                },
+                exit = if (reduceMotion) ExitTransition.None else fadeOut(tween(120))
             ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
-                        .background(goldAccent.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
-                        .border(0.8.dp, goldAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .shadow(
+                            elevation = 24.dp,
+                            shape = cardShape,
+                            ambientColor = modalGold.copy(alpha = 0.28f),
+                            spotColor = modalGold.copy(alpha = 0.22f)
+                        )
+                        .clip(cardShape)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color(0xDC1B1F29),
+                                    Color(0xD410131B),
+                                    Color(0xDC0B0D14)
+                                )
+                            ),
+                            cardShape
+                        )
+                        .border(
+                            width = 1.dp,
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.48f),
+                                    brightGold.copy(alpha = 0.45f),
+                                    Color.White.copy(alpha = 0.10f)
+                                )
+                            ),
+                            shape = cardShape
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {}
                 ) {
-                    Icon(Icons.Outlined.WorkspacePremium, null, tint = goldAccent, modifier = Modifier.size(22.dp))
-                }
-                Column {
-                    Text(
-                        text = "Currently Using Free Plan",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = goldAccent,
-                        letterSpacing = 0.8.sp
+                    // Soft top glass sheen highlight
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(32.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.White.copy(alpha = 0.15f), Color.Transparent)
+                                )
+                            )
                     )
-                    Text(
-                        text = "Unlock Max's Full Power",
-                        fontSize = 17.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = colors.textDark
-                    )
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(RoundedCornerShape(13.dp))
+                                    .background(modalGold.copy(alpha = 0.16f))
+                                    .border(0.9.dp, brightGold.copy(alpha = 0.50f), RoundedCornerShape(13.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.WorkspacePremium,
+                                    contentDescription = null,
+                                    tint = brightGold,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "CURRENTLY ON FREE PLAN",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = brightGold,
+                                    letterSpacing = 1.0.sp
+                                )
+                                Text(
+                                    text = "Unlock Max's Full Power",
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFFF8F6F1)
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "Aap abhi Free Plan par ho ($freeRemaining/$freeLimit credits left). Paid plan par upgrade karke Max ke saare super-features unlock karein:",
+                            fontSize = 12.5.sp,
+                            lineHeight = 18.sp,
+                            color = Color(0xFFD1D5DB)
+                        )
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color(0x18FFFFFF), Color(0x14D4AF37))
+                                    )
+                                )
+                                .border(
+                                    0.8.dp,
+                                    Brush.verticalGradient(
+                                        listOf(Color.White.copy(alpha = 0.24f), modalGold.copy(alpha = 0.22f))
+                                    ),
+                                    RoundedCornerShape(16.dp)
+                                )
+                                .padding(horizontal = 13.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(9.dp)
+                        ) {
+                            UpgradeFeatureRow(Icons.Outlined.Bolt, "Unlimited Voice & Text Talk", brightGold)
+                            UpgradeFeatureRow(Icons.Outlined.PhoneAndroid, "WhatsApp, Calls, Apps & Spotify", brightGold)
+                            UpgradeFeatureRow(Icons.Outlined.Visibility, "Live Camera, Translate & Search", brightGold)
+                        }
+
+                        // Primary Gold Glass Pill Button
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .liquidGlassElastic(
+                                    shape = RoundedCornerShape(100.dp),
+                                    intensity = LiquidGlassElasticIntensity.MEDIUM,
+                                    glowColor = brightGold
+                                )
+                                .shadow(
+                                    elevation = 10.dp,
+                                    shape = RoundedCornerShape(100.dp),
+                                    ambientColor = modalGold.copy(alpha = 0.45f),
+                                    spotColor = brightGold.copy(alpha = 0.40f)
+                                )
+                                .clip(RoundedCornerShape(100.dp))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(Color(0xFFC4921D), brightGold, Color(0xFFFFEBA8), modalGold)
+                                    ),
+                                    RoundedCornerShape(100.dp)
+                                )
+                                .border(
+                                    1.dp,
+                                    Brush.verticalGradient(
+                                        listOf(Color.White.copy(alpha = 0.78f), modalGold)
+                                    ),
+                                    RoundedCornerShape(100.dp)
+                                )
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    SoftSwitchSound.playTap(context)
+                                    dismissWithExit(onUpgradeClick)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .fillMaxWidth()
+                                    .height(20.dp)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(Color.White.copy(alpha = 0.36f), Color.Transparent)
+                                        )
+                                    )
+                            )
+                            Text(
+                                text = "Unlock Power of Max (From ₹59/mo)",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFF0A0803),
+                                maxLines = 1
+                            )
+                        }
+
+                        // Secondary Clear Glass Pill Button
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp)
+                                .liquidGlassElastic(
+                                    shape = RoundedCornerShape(100.dp),
+                                    intensity = LiquidGlassElasticIntensity.MEDIUM,
+                                    glowColor = Color.White
+                                )
+                                .clip(RoundedCornerShape(100.dp))
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color(0x22FFFFFF), Color(0x0DFFFFFF))
+                                    ),
+                                    RoundedCornerShape(100.dp)
+                                )
+                                .border(
+                                    1.dp,
+                                    Brush.verticalGradient(
+                                        listOf(Color.White.copy(alpha = 0.36f), Color.White.copy(alpha = 0.12f))
+                                    ),
+                                    RoundedCornerShape(100.dp)
+                                )
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    SoftSwitchSound.playTap(context)
+                                    dismissWithExit(onContinueFree)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Continue with Free Plan",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFE5E7EB),
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
-            }
-
-            Text(
-                text = "Aap abhi Free Plan par ho ($freeRemaining/$freeLimit credits left, Calls + Torch + Search). Paid plan par upgrade karke Max ke saare super-features unlock karein:",
-                fontSize = 12.5.sp,
-                lineHeight = 18.sp,
-                color = colors.textMuted
-            )
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(goldAccent.copy(alpha = 0.08f))
-                    .border(0.7.dp, goldAccent.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text("⚡ Unlimited Voice & Text Talk (No Daily Cap)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.textDark)
-                Text("📱 WhatsApp, Phone Calls, Apps, Spotify & Controls", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.textDark)
-                Text("👁️ Live Camera Vision, 2-Way Translate & Shopping", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.textDark)
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(46.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .novaInteractiveTouch { onUpgradeClick() }
-                    .background(
-                        Brush.horizontalGradient(listOf(goldAccent, Color(0xFFFDE68A), Color(0xFFE5A93C))),
-                        RoundedCornerShape(14.dp)
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "Unlock Power of Max (From 59/mo)",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color(0xFF0A0B10)
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(42.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .novaInteractiveTouch { onContinueFree() }
-                    .background(colors.inputBg, RoundedCornerShape(14.dp))
-                    .border(0.8.dp, colors.lineCol, RoundedCornerShape(14.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "Continue with Free Plan",
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.textMuted
-                )
             }
         }
+    }
+}
+
+@Composable
+private fun UpgradeFeatureRow(
+    icon: ImageVector,
+    text: String,
+    accent: Color
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = accent,
+            modifier = Modifier.size(16.dp)
+        )
+        Text(
+            text = text,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color(0xFFF3F4F6),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -1387,8 +1617,6 @@ fun VoiceInteractionButton(
     onClick: () -> Unit
 ) {
     val colors = LocalAppColors.current
-    val interactionSource = remember { MutableInteractionSource() }
-    val fingerDown by interactionSource.collectIsPressedAsState()
 
     // OFF = completely static clean glass pill; ON = whole button morphs/wobbles like real water!
     val energy by animateFloatAsState(
@@ -1396,32 +1624,27 @@ fun VoiceInteractionButton(
         animationSpec = spring(dampingRatio = 0.62f, stiffness = 240f),
         label = "water_energy"
     )
-    val tapScale by animateFloatAsState(
-        targetValue = if (fingerDown) 0.94f else 1.0f,
-        animationSpec = spring(dampingRatio = 0.54f, stiffness = 420f),
-        label = "water_tap_scale"
-    )
 
-    val infiniteTransition = rememberInfiniteTransition(label = "water_btn_loop")
-    val timeSec by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * Math.PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "water_time"
-    )
+    val timeSec = if (isListening) {
+        val infiniteTransition = rememberInfiniteTransition(label = "water_btn_loop")
+        val t by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2f * Math.PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 3200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "water_time"
+        )
+        t
+    } else 0f
 
     val isDark = colors.isDark
     val textColor = if (isListening) Color(0xFFFFE599) else if (isDark) Color(0xFFF1F5F9) else Color(0xFF0F172A)
 
     Box(
         modifier = Modifier
-            .graphicsLayer {
-                scaleX = tapScale
-                scaleY = tapScale
-            }
+            .novaInteractiveTouch { onClick() }
             .drawBehind {
                 val w = size.width
                 val h = size.height
@@ -1547,11 +1770,6 @@ fun VoiceInteractionButton(
                     style = Stroke(width = 1.6.dp.toPx())
                 )
             }
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick
-            )
             .padding(horizontal = 32.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center
     ) {

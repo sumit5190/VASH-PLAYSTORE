@@ -98,6 +98,7 @@ object SoftSwitchSound {
     }
 
     fun play(context: Context, turnedOn: Boolean) {
+        vibrateTick(context, strong = turnedOn)
         playPcm(context, if (turnedOn) onPcm else offPcm, sleepMs = 60L)
     }
 
@@ -105,7 +106,45 @@ object SoftSwitchSound {
         val now = SystemClock.uptimeMillis()
         if (now - lastTapMs < 35L) return
         lastTapMs = now
+        vibrateTick(context, strong = false)
         playPcm(context, tapPcm, sleepMs = 45L)
+    }
+
+    /** Crisp, ultra-light haptic tick for taps & toggles (respects Silent mode). */
+    fun vibrateTick(context: Context, strong: Boolean = false) {
+        runCatching {
+            val appCtx = context.applicationContext
+            val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            if (am?.ringerMode == AudioManager.RINGER_MODE_SILENT) return@runCatching
+
+            val vibrator = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                (appCtx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? android.os.VibratorManager)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                appCtx.getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+            } ?: return@runCatching
+
+            if (!vibrator.hasVibrator()) return@runCatching
+
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                val effectId = if (strong) {
+                    android.os.VibrationEffect.EFFECT_CLICK
+                } else {
+                    android.os.VibrationEffect.EFFECT_TICK
+                }
+                vibrator.vibrate(android.os.VibrationEffect.createPredefined(effectId))
+            } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                vibrator.vibrate(
+                    android.os.VibrationEffect.createOneShot(
+                        if (strong) 14L else 10L,
+                        if (strong) 130 else 85
+                    )
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(if (strong) 14L else 10L)
+            }
+        }
     }
 
     fun playRubberStretch(context: Context, intensity: Float = 0.5f) {

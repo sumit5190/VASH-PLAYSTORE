@@ -1,5 +1,7 @@
 package com.max.assistant
 
+import androidx.compose.ui.draw.shadow
+
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Image
@@ -199,37 +201,13 @@ private fun ChatGlassBubble(msg: Message, goldAccent: Color) {
                     intensity = LiquidGlassElasticIntensity.MEDIUM,
                     glowColor = if (isUser) Color(0xFFF3D98B) else Color.White
                 )
+                .shadow(
+                    elevation = if (isDark) 6.dp else 3.dp,
+                    shape = bubbleShape,
+                    ambientColor = Color.Black.copy(alpha = if (isDark) 0.28f else 0.10f),
+                    spotColor = Color.Black.copy(alpha = if (isDark) 0.28f else 0.10f)
+                )
                 .drawBehind {
-                    val radii = floatArrayOf(
-                        topStartDp.toPx(), topStartDp.toPx(),
-                        topEndDp.toPx(), topEndDp.toPx(),
-                        bottomEndDp.toPx(), bottomEndDp.toPx(),
-                        bottomStartDp.toPx(), bottomStartDp.toPx()
-                    )
-
-                    // Light, floating glass shadow (subtle so glass stays airy)
-                    drawIntoCanvas { canvas ->
-                        val dropPath = android.graphics.Path().apply {
-                            addRoundRect(
-                                android.graphics.RectF(
-                                    0f,
-                                    4.dp.toPx(),
-                                    size.width,
-                                    size.height + 4.dp.toPx()
-                                ),
-                                radii,
-                                android.graphics.Path.Direction.CW
-                            )
-                        }
-                        shadowPaint.color = Color.Black.copy(alpha = if (isDark) 0.22f else 0.08f).toArgb()
-                        shadowPaint.maskFilter = android.graphics.BlurMaskFilter(
-                            10.dp.toPx(),
-                            android.graphics.BlurMaskFilter.Blur.NORMAL
-                        )
-                        canvas.nativeCanvas.drawPath(dropPath, shadowPaint)
-                        shadowPaint.maskFilter = null
-                    }
-
                     // Crystal-clear low-opacity glass fill so background visibly shines through
                     val (start, end) = gradientEndpoints155(size)
                     val cardBrush = if (isUser) {
@@ -563,8 +541,19 @@ fun HistoryScreen(
 ) {
     val colors = LocalAppColors.current
     val goldAccent = if (colors.isDark) Color(0xFFD4AF37) else colors.glowColor
+    val reduceMotion = Motion.isReduceMotion()
     val listState = rememberLazyListState()
     var hasInitialScrolled by remember { mutableStateOf(false) }
+    val initialMessageCount = remember { messages.size }
+
+    // Only auto-scroll smoothly when the user is already near the bottom
+    val isNearBottom by remember {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            info.totalItemsCount == 0 || lastVisible >= info.totalItemsCount - 3
+        }
+    }
 
     LaunchedEffect(messages.size, isProcessing) {
         if (messages.isNotEmpty()) {
@@ -573,8 +562,9 @@ fun HistoryScreen(
             if (!hasInitialScrolled) {
                 listState.scrollToItem(targetIdx)
                 hasInitialScrolled = true
-            } else {
-                listState.animateScrollToItem(targetIdx)
+            } else if (isNearBottom) {
+                if (reduceMotion) listState.scrollToItem(targetIdx)
+                else listState.animateScrollToItem(targetIdx)
             }
         }
     }
@@ -685,7 +675,7 @@ fun HistoryScreen(
             }
 
             if (messages.isEmpty() && !isProcessing) {
-                item(key = "chat_empty") {
+                item(key = "chat_empty", contentType = "empty") {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -699,19 +689,36 @@ fun HistoryScreen(
                     }
                 }
             } else {
-                item(key = "chat_date_divider") {
+                item(key = "chat_date_divider", contentType = "divider") {
                     DateDivider("TODAY".localize(), goldAccent = goldAccent)
                 }
 
                 items(
-                    items = messages,
-                    key = { msg -> if (msg.id > 0L) "msg_${msg.id}" else "live_${msg.role}_${msg.id}_${msg.content.hashCode()}" }
-                ) { msg ->
-                    ChatGlassBubble(msg = msg, goldAccent = goldAccent)
+                    count = messages.size,
+                    key = { idx ->
+                        val msg = messages[idx]
+                        if (msg.id > 0L) "msg_${msg.id}" else "live_${msg.role}_${idx}_${msg.content.hashCode()}"
+                    },
+                    contentType = { idx -> messages[idx].role }
+                ) { idx ->
+                    val msg = messages[idx]
+                    val isNewMessage = idx >= initialMessageCount && !reduceMotion
+                    if (isNewMessage) {
+                        var shown by remember { mutableStateOf(false) }
+                        LaunchedEffect(Unit) { shown = true }
+                        AnimatedVisibility(
+                            visible = shown,
+                            enter = fadeIn(Motion.FadeSpec) + slideInVertically(Motion.MoveOffsetSpring) { it / 3 }
+                        ) {
+                            ChatGlassBubble(msg = msg, goldAccent = goldAccent)
+                        }
+                    } else {
+                        ChatGlassBubble(msg = msg, goldAccent = goldAccent)
+                    }
                 }
 
                 if (isProcessing) {
-                    item(key = "chat_thinking") {
+                    item(key = "chat_thinking", contentType = "thinking") {
                         ThinkingIndicatorBubble(goldAccent = goldAccent)
                     }
                 }

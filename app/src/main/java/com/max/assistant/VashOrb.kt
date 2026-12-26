@@ -13,6 +13,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -23,9 +25,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.sin
 
 /** Ring + live orb. energy: 0 = idle (dim steel ring), 1 = active (illuminated outer & inner coil glow). */
@@ -33,14 +43,37 @@ import kotlin.math.sin
 fun VashReactorHero(energy: Float, onClick: () -> Unit) {
     val power by animateFloatAsState(energy.coerceIn(0f, 1f), tween(700), label = "ring_power")
     var coilPhase by remember { mutableFloatStateOf(0f) }
+    var ringAngleDeg by remember { mutableFloatStateOf(0f) }
+    var ringVelDegPerSec by remember { mutableFloatStateOf(0f) }
+    var isDraggingRing by remember { mutableStateOf(false) }
     val latestPower by rememberUpdatedState(power)
+    val latestOnClick by rememberUpdatedState(onClick)
+    val haptic = LocalHapticFeedback.current
 
     LaunchedEffect(Unit) {
         var last = withFrameNanos { it }
         while (true) {
             withFrameNanos { now ->
-                coilPhase += (now - last) / 1e9f * (0.25f + 1.15f * latestPower)
+                val dt = ((now - last) / 1e9f).coerceIn(0f, 0.05f)
                 last = now
+                coilPhase += dt * (0.25f + 1.15f * latestPower)
+
+                if (!isDraggingRing) {
+                    if (latestPower > 0.08f) {
+                        // ON state: ultra-calm slow rotation (6 deg/sec)
+                        val targetVel = 6f * latestPower
+                        ringVelDegPerSec += (targetVel - ringVelDegPerSec) * (dt * 2.5f).coerceAtMost(1f)
+                        ringAngleDeg += ringVelDegPerSec * dt
+                    } else {
+                        // OFF state: free momentum spin that smoothly slows down to a stop
+                        if (abs(ringVelDegPerSec) > 0.4f) {
+                            ringAngleDeg += ringVelDegPerSec * dt
+                            ringVelDegPerSec *= exp(-dt * 1.45f)
+                        } else {
+                            ringVelDegPerSec = 0f
+                        }
+                    }
+                }
             }
         }
     }
@@ -114,13 +147,80 @@ fun VashReactorHero(energy: Float, onClick: () -> Unit) {
                     )
                 }
             }
-            .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onClick),
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val cx = size.width * 0.5f
+                    val cy = size.height * 0.5f
+                    val startX = down.position.x
+                    val startY = down.position.y
+                    val distFromCenter = hypot((startX - cx).toDouble(), (startY - cy).toDouble()).toFloat()
+                    // Outer ring spin zone (outside the 139dp inner orb radius)
+                    val innerOrbRadiusPx = size.width * 0.24f
+                    val canSpin = (latestPower <= 0.08f) && (distFromCenter > innerOrbRadiusPx)
+
+                    var prevAngle = atan2((startY - cy).toDouble(), (startX - cx).toDouble()) * (180.0 / PI)
+                    var prevTimeMs = down.uptimeMillis
+                    var spun = false
+                    var tickAccum = 0f
+                    var totalMove = 0f
+                    val touchSlop = viewConfiguration.touchSlop
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                        if (change == null || !change.pressed) {
+                            isDraggingRing = false
+                            if (!spun && change != null && totalMove <= touchSlop * 1.6f) {
+                                latestOnClick()
+                            }
+                            break
+                        }
+
+                        val dx = change.position.x - startX
+                        val dy = change.position.y - startY
+                        totalMove = hypot(dx.toDouble(), dy.toDouble()).toFloat()
+
+                        if (canSpin && (spun || totalMove > touchSlop * 0.8f)) {
+                            spun = true
+                            isDraggingRing = true
+                            change.consume()
+
+                            val curAngle = atan2(
+                                (change.position.y - cy).toDouble(),
+                                (change.position.x - cx).toDouble()
+                            ) * (180.0 / PI)
+                            var delta = (curAngle - prevAngle).toFloat()
+                            if (delta > 180f) delta -= 360f
+                            if (delta < -180f) delta += 360f
+                            prevAngle = curAngle
+
+                            val dtMs = (change.uptimeMillis - prevTimeMs).coerceAtLeast(1L)
+                            prevTimeMs = change.uptimeMillis
+
+                            ringAngleDeg += delta
+                            // Smooth angular velocity for buttery momentum flick
+                            val instVel = (delta / (dtMs / 1000f)).coerceIn(-900f, 900f)
+                            ringVelDegPerSec = ringVelDegPerSec * 0.55f + instVel * 0.45f
+
+                            // Subtle mechanical dial tick every 32 degrees while spinning
+                            tickAccum += abs(delta)
+                            if (tickAccum >= 32f) {
+                                tickAccum = 0f
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        }
+                    }
+                }
+            },
         contentAlignment = Alignment.Center
     ) {
         Image(
             painterResource(R.drawable.vash_ring_glow),
             "Vash AI Reactor",
-            Modifier.fillMaxSize(),
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer { rotationZ = ringAngleDeg },
             // Low fade when idle (0.48f) so active power-up glow pops dramatically (1.0f)
             alpha = 0.48f + 0.52f * power
         )

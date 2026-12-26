@@ -2893,7 +2893,8 @@ object ToolHandler {
         if (!callName.equals("Boss", ignoreCase = true) && callName.isNotBlank()) {
             text = text.replace(Regex("(?i)\\bBoss\\b"), callName)
         }
-        val sanitized = FeminineGrammarEnforcer.enforceFemininePersona(text)
+        val isNova = WakeWordService.activeInstance?.isNovaActiveNow() == true
+        val sanitized = if (isNova) text else FeminineGrammarEnforcer.enforceFemininePersona(text)
         return if (userLang.lowercase() == "hinglish" || userLang.lowercase() == "hindi") {
             sanitized
         } else {

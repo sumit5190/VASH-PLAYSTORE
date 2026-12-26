@@ -169,7 +169,7 @@ fun Modifier.iosBubblePress(
     val colors = LocalAppColors.current
     var pressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.962f else 1f,
+        targetValue = if (pressed) 1.038f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMedium

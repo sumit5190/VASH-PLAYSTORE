@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -211,18 +212,17 @@ fun Modifier.liquidGlassElastic(
                     glowAlpha.animateTo(profile.glowAlpha, tween(durationMillis = 90))
                 }
 
-                val resistanceFactor = (profile.maxDragPx * 2.2f).coerceAtLeast(1f)
-                val snapLimitPx = with(density) { 105.dp.toPx() }
+                val soundThresholdPx = with(density) { 28.dp.toPx() }
+                val soundStrongPx = with(density) { 78.dp.toPx() }
                 val touchSlop = viewConfiguration.touchSlop * 1.6f
                 val pointerId = down.id
                 var stretchLocked = false
                 var stretchedOnce = false
-                var snappedBack = false
                 var cancelledByScroll = false
 
                 val holdJob = scope.launch {
                     delay(130L)
-                    if (!cancelledByScroll && !snappedBack) {
+                    if (!cancelledByScroll) {
                         stretchLocked = true
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     }
@@ -234,7 +234,7 @@ fun Modifier.liquidGlassElastic(
 
                     if (mainChange == null || !mainChange.pressed) {
                         holdJob.cancel()
-                        if (stretchedOnce && !snappedBack) {
+                        if (stretchedOnce) {
                             SoftSwitchSound.playRubberSnap(context)
                         }
                         releaseSpring(profile)
@@ -259,29 +259,16 @@ fun Modifier.liquidGlassElastic(
                     // Hold-to-stretch locked: consume so parent screen does NOT scroll
                     mainChange.consume()
 
-                    if (snappedBack) {
-                        continue
-                    }
+                    // No hard snap limit — keep stretching smoothly like jelly as long as user pulls!
+                    val targetX = dx * 0.42f
+                    val targetY = dy * 0.42f
 
-                    if (rawDist >= snapLimitPx) {
-                        snappedBack = true
-                        holdJob.cancel()
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        SoftSwitchSound.playRubberSnap(context)
-                        releaseSpring(profile)
-                        continue
-                    }
-
-                    // Rubber-band curve: smooth follow near center, strong resistance far away, hard max
-                    val targetX = profile.maxDragPx * tanh((dx / resistanceFactor).toDouble()).toFloat()
-                    val targetY = profile.maxDragPx * tanh((dy / resistanceFactor).toDouble()).toFloat()
-
-                    val pullRatio = (rawDist / snapLimitPx).coerceIn(0f, 1f)
-                    if (pullRatio > 0.25f && !stretchedOnce) {
+                    val pullRatio = (rawDist / soundStrongPx).coerceIn(0f, 1f)
+                    if (rawDist > soundThresholdPx && !stretchedOnce) {
                         stretchedOnce = true
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         SoftSwitchSound.playRubberStretch(context, intensity = pullRatio)
-                    } else if (pullRatio > 0.68f) {
+                    } else if (rawDist > soundStrongPx) {
                         SoftSwitchSound.playRubberStretch(context, intensity = pullRatio)
                     }
 
@@ -292,23 +279,32 @@ fun Modifier.liquidGlassElastic(
             }
         }
         .graphicsLayer {
-            val profile = resolveProfile()
-            val maxDrag = profile.maxDragPx.coerceAtLeast(1f)
+            val w = componentSize.width.toFloat().coerceAtLeast(1f)
+            val h = componentSize.height.toFloat().coerceAtLeast(1f)
             val ex = dragX.value
             val ey = dragY.value
-            val nx = (abs(ex) / maxDrag).coerceIn(0f, 1f)
-            val ny = (abs(ey) / maxDrag).coerceIn(0f, 1f)
-
-            val stretchX = nx * profile.maxStretch
-            val squashX = -ny * profile.maxSquash
-            val stretchY = ny * profile.maxStretch
-            val squashY = -nx * profile.maxSquash
             val swellV = swell.value
 
-            scaleX = 1f + swellV + stretchX + squashX
-            scaleY = 1f + swellV + stretchY + squashY
-            translationX = ex
-            translationY = ey
+            // Anchored subtle jelly stretch: stays pinned in place (translation = 0),
+            // only the side being pulled stretches gently toward the finger with asymptotic
+            // resistance — no matter how far you drag across the screen, it stays tasteful!
+            val pullScalePx = with(density) { 135.dp.toPx() }.coerceAtLeast(1f)
+            val extraX = 0.075f * tanh((abs(ex) / pullScalePx).toDouble()).toFloat()
+            val extraY = 0.085f * tanh((abs(ey) / pullScalePx).toDouble()).toFloat()
+            val squashX = extraY * 0.24f
+            val squashY = extraX * 0.24f
+
+            // Smooth continuous pivot via tanh — eliminates all shaking/teleporting when
+            // dragging near the center axis while still pinning the opposite edge on pull!
+            val pivotFadePx = with(density) { 22.dp.toPx() }.coerceAtLeast(1f)
+            val pivotX = 0.5f - 0.5f * tanh((ex / pivotFadePx).toDouble()).toFloat()
+            val pivotY = 0.5f - 0.5f * tanh((ey / pivotFadePx).toDouble()).toFloat()
+
+            transformOrigin = TransformOrigin(pivotX, pivotY)
+            scaleX = (1f + swellV + extraX - squashX).coerceAtLeast(0.75f)
+            scaleY = (1f + swellV + extraY - squashY).coerceAtLeast(0.75f)
+            translationX = 0f
+            translationY = 0f
         }
         .drawWithContent {
             drawContent()
@@ -398,4 +394,60 @@ fun Modifier.rubberStretchScrollFeedback(enabled: Boolean = true): Modifier = co
     }
 
     this.nestedScroll(connection)
+}
+
+/**
+ * Ambient finger-tracking warm golden glow overlay for full screens.
+ * Observes pointer events passively on [PointerEventPass.Initial] without
+ * consuming anything, so buttons, cards, and scrolling keep working identically.
+ */
+fun Modifier.touchGoldenGlow(
+    glowColor: Color = Color(0xFFF3C64F),
+    enabled: Boolean = true
+): Modifier = composed {
+    if (!enabled) return@composed this
+
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    var touchPos by remember { mutableStateOf(Offset.Unspecified) }
+    val glowAlpha = remember { Animatable(0f) }
+
+    this
+        .pointerInput(enabled) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                touchPos = down.position
+                scope.launch { glowAlpha.animateTo(1f, tween(durationMillis = 120)) }
+
+                val pointerId = down.id
+                while (true) {
+                    val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == pointerId }
+                    if (change == null || !change.pressed) {
+                        scope.launch { glowAlpha.animateTo(0f, tween(durationMillis = 360)) }
+                        break
+                    }
+                    touchPos = change.position
+                }
+            }
+        }
+        .drawWithContent {
+            drawContent()
+            val a = glowAlpha.value
+            val p = touchPos
+            if (a > 0.01f && p != Offset.Unspecified) {
+                val outerR = with(density) { 155.dp.toPx() }
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        0.0f to glowColor.copy(alpha = 0.22f * a),
+                        0.42f to glowColor.copy(alpha = 0.09f * a),
+                        1.0f to Color.Transparent,
+                        center = p,
+                        radius = outerR
+                    ),
+                    radius = outerR,
+                    center = p
+                )
+            }
+        }
 }

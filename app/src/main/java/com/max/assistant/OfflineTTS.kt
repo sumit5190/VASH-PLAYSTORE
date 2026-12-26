@@ -271,7 +271,8 @@ object OfflineTTS {
             onDone?.invoke()
             return
         }
-        val sanitizedText = FeminineGrammarEnforcer.enforceFemininePersona(text, context)
+        val isNova = runCatching { AppPreferences.getInstance(context).isNovaActive }.getOrDefault(false)
+        val sanitizedText = if (isNova) text else FeminineGrammarEnforcer.enforceFemininePersona(text, context)
         try {
             tts?.setSpeechRate(AppPreferences(context).offlineTtsSpeed)
             requestFocus(context)

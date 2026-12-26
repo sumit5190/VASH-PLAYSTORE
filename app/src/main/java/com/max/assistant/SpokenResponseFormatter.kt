@@ -1,4 +1,4 @@
-﻿package com.max.assistant
+package com.max.assistant
 
 import android.util.Log
 
@@ -82,8 +82,9 @@ object SpokenResponseFormatter {
             text = text.replace(Regex("(?i)\\bBoss\\b"), nick)
         }
 
-        // 9. Enforce strictly feminine Hindi/Hinglish self-references for MAX
-        return FeminineGrammarEnforcer.enforceFemininePersona(text)
+        // 9. Enforce strictly feminine Hindi/Hinglish self-references ONLY for MAX (never Nova!)
+        val isNova = WakeWordService.activeInstance?.isNovaActiveNow() == true
+        return if (isNova) text else FeminineGrammarEnforcer.enforceFemininePersona(text)
     }
 
     /**
@@ -100,7 +101,8 @@ object SpokenResponseFormatter {
             cleaned = cleaned.replace(Regex("(?i)\\bBoss\\b"), nick)
         }
 
-        return FeminineGrammarEnforcer.enforceFemininePersona(cleaned)
+        val isNova = WakeWordService.activeInstance?.isNovaActiveNow() == true
+        return if (isNova) cleaned else FeminineGrammarEnforcer.enforceFemininePersona(cleaned)
     }
 
     /**

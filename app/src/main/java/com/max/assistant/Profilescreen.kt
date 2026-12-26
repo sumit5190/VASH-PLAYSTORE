@@ -1,5 +1,22 @@
 package com.max.assistant
 
+import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
+import kotlinx.coroutines.delay
+
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.widget.Toast
@@ -1343,38 +1360,301 @@ private fun ProfileLogoutDialog(
     onLoggedOut: () -> Unit
 ) {
     val context = LocalContext.current
-    val colors = LocalAppColors.current
+    val haptic = LocalHapticFeedback.current
+    val reduceMotion = rememberIsReduceMotionEnabled()
     val logoutScope = rememberCoroutineScope()
     var isLoggingOut by remember { mutableStateOf(false) }
 
-    AlertDialog(
-        onDismissRequest = { if (!isLoggingOut) onDismiss() },
-        containerColor = if (isDark) Color(0xFF12141C) else Color.White,
-        title = { Text("Sign Out?", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = colors.textDark) },
-        text = { Text("Are you sure you want to log out of your Vash AI account?", fontSize = 13.sp, color = colors.textMuted) },
-        confirmButton = {
-            Button(
-                enabled = !isLoggingOut,
-                onClick = {
-                    isLoggingOut = true
-                    logoutScope.launch {
-                        AuthManager.signOutAndAwait(context)
-                        isLoggingOut = false
-                        onDismiss()
-                        onLoggedOut()
+    val cardShape = RoundedCornerShape(28.dp)
+    val goldAccent = if (isDark) Color(0xFFD4AF37) else Color(0xFFB5891C)
+    val crimson = Color(0xFFEF4444)
+
+    var visible by remember { mutableStateOf(reduceMotion) }
+    var exiting by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        if (!reduceMotion) visible = true
+    }
+
+    fun dismissWithExit(after: () -> Unit) {
+        if (isLoggingOut) return
+        if (reduceMotion) {
+            after()
+            return
+        }
+        if (exiting) return
+        exiting = true
+        visible = false
+        logoutScope.launch {
+            delay(130L)
+            after()
+        }
+    }
+
+    Dialog(
+        onDismissRequest = { dismissWithExit(onDismiss) },
+        properties = DialogProperties(
+            dismissOnBackPress = !isLoggingOut,
+            dismissOnClickOutside = !isLoggingOut,
+            usePlatformDefaultWidth = false
+        )
+    ) {
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        val isBlurSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        DisposableEffect(dialogWindow) {
+            dialogWindow?.let { win ->
+                if (isBlurSupported) {
+                    win.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                    win.attributes = win.attributes.apply {
+                        blurBehindRadius = 44
                     }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444))
-            ) {
-                Text(if (isLoggingOut) "Signing Out..." else "Sign Out", color = Color.White, fontWeight = FontWeight.Bold)
+                    win.setDimAmount(0.45f)
+                } else {
+                    win.setDimAmount(0.72f)
+                }
             }
-        },
-        dismissButton = {
-            TextButton(enabled = !isLoggingOut, onClick = onDismiss) {
-                Text("Cancel", color = colors.textMuted)
+            onDispose {}
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(if (isBlurSupported) Color.Black.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.30f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { dismissWithExit(onDismiss) }
+                .padding(horizontal = 24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            AnimatedVisibility(
+                visible = visible,
+                enter = if (reduceMotion) {
+                    EnterTransition.None
+                } else {
+                    fadeIn(tween(180)) + scaleIn(
+                        initialScale = 0.92f,
+                        animationSpec = spring(dampingRatio = 0.68f, stiffness = 380f)
+                    )
+                },
+                exit = if (reduceMotion) ExitTransition.None else fadeOut(tween(120))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .shadow(
+                            elevation = 24.dp,
+                            shape = cardShape,
+                            ambientColor = goldAccent.copy(alpha = 0.24f),
+                            spotColor = Color.Black.copy(alpha = 0.40f)
+                        )
+                        .clip(cardShape)
+                        .background(
+                            Brush.verticalGradient(
+                                if (isDark) listOf(Color(0xDC1B1F29), Color(0xD410131B), Color(0xDC0B0D14))
+                                else listOf(Color(0xF0FFFFFF), Color(0xE8F8F6F0))
+                            ),
+                            cardShape
+                        )
+                        .border(
+                            width = 1.dp,
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = if (isDark) 0.48f else 0.92f),
+                                    goldAccent.copy(alpha = 0.42f),
+                                    Color.White.copy(alpha = if (isDark) 0.10f else 0.45f)
+                                )
+                            ),
+                            shape = cardShape
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {}
+                ) {
+                    // Soft top glass sheen highlight
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(28.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.White.copy(alpha = if (isDark) 0.15f else 0.45f), Color.Transparent)
+                                )
+                            )
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 22.dp, vertical = 22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        // Glass Icon Badge
+                        Box(
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(crimson.copy(alpha = 0.24f), crimson.copy(alpha = 0.10f))
+                                    ),
+                                    RoundedCornerShape(16.dp)
+                                )
+                                .border(
+                                    1.dp,
+                                    Brush.verticalGradient(
+                                        listOf(Color.White.copy(alpha = 0.36f), crimson.copy(alpha = 0.55f))
+                                    ),
+                                    RoundedCornerShape(16.dp)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.Logout,
+                                contentDescription = null,
+                                tint = crimson,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = "Sign Out?",
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isDark) Color(0xFFF8F6F1) else Color(0xFF0F172A)
+                            )
+                            Text(
+                                text = "Are you sure you want to log out of your Vash AI account on this device?",
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                                textAlign = TextAlign.Center,
+                                color = if (isDark) Color(0xFFB8C0CC) else Color(0xFF475569)
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            // Cancel — clear glass pill
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(46.dp)
+                                    .liquidGlassElastic(
+                                        shape = RoundedCornerShape(100.dp),
+                                        intensity = LiquidGlassElasticIntensity.MEDIUM,
+                                        glowColor = Color.White
+                                    )
+                                    .clip(RoundedCornerShape(100.dp))
+                                    .background(
+                                        Brush.verticalGradient(
+                                            if (isDark) listOf(Color(0x24FFFFFF), Color(0x10FFFFFF))
+                                            else listOf(Color(0xCCFFFFFF), Color(0x99ECEFF4))
+                                        ),
+                                        RoundedCornerShape(100.dp)
+                                    )
+                                    .border(
+                                        1.dp,
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                Color.White.copy(alpha = if (isDark) 0.36f else 0.90f),
+                                                Color.White.copy(alpha = if (isDark) 0.12f else 0.45f)
+                                            )
+                                        ),
+                                        RoundedCornerShape(100.dp)
+                                    )
+                                    .clickable(enabled = !isLoggingOut) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        SoftSwitchSound.playTap(context)
+                                        dismissWithExit(onDismiss)
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Cancel",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isDark) Color(0xFFE5E7EB) else Color(0xFF334155)
+                                )
+                            }
+
+                            // Sign Out — glossy crimson glass pill
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(46.dp)
+                                    .liquidGlassElastic(
+                                        shape = RoundedCornerShape(100.dp),
+                                        intensity = LiquidGlassElasticIntensity.MEDIUM,
+                                        glowColor = crimson
+                                    )
+                                    .clip(RoundedCornerShape(100.dp))
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(Color(0xFFF87171), Color(0xFFDC2626), Color(0xFF991B1B))
+                                        ),
+                                        RoundedCornerShape(100.dp)
+                                    )
+                                    .border(
+                                        1.dp,
+                                        Brush.verticalGradient(
+                                            listOf(Color.White.copy(alpha = 0.55f), crimson.copy(alpha = 0.65f))
+                                        ),
+                                        RoundedCornerShape(100.dp)
+                                    )
+                                    .clickable(enabled = !isLoggingOut) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        SoftSwitchSound.playTap(context)
+                                        isLoggingOut = true
+                                        logoutScope.launch {
+                                            AuthManager.signOutAndAwait(context)
+                                            isLoggingOut = false
+                                            onDismiss()
+                                            onLoggedOut()
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .fillMaxWidth()
+                                        .height(18.dp)
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(Color.White.copy(alpha = 0.28f), Color.Transparent)
+                                            )
+                                        )
+                                )
+                                if (isLoggingOut) {
+                                    CircularProgressIndicator(
+                                        color = Color.White,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                } else {
+                                    Text(
+                                        text = "Sign Out",
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
-    )
+    }
 }
 
 @Composable
