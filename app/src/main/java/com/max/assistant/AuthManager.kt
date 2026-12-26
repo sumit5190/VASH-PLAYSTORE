@@ -59,11 +59,15 @@ object AuthManager {
         val appCtx = context.applicationContext
         _forcedLogoutReason.value = null
 
+        val currentVersion = ServerApiClient.getAppVersion(appCtx)
+        val currentVersionCode = ServerApiClient.getAppVersionCode(appCtx)
+
         val body = JSONObject().apply {
             put("id_token", idToken)
             put("device_id", ServerApiClient.getDeviceId(appCtx))
             put("device_model", ServerApiClient.getDeviceModel())
-            put("app_version", ServerApiClient.getAppVersion(appCtx))
+            put("app_version", currentVersion)
+            put("app_version_code", currentVersionCode)
             put("force_switch_device", forceSwitchDevice)
         }
 
@@ -79,6 +83,8 @@ object AuthManager {
             val prefs = AppPreferences(appCtx)
             prefs.serverSessionToken = json.optString("sessionToken", "")
             prefs.authProvider = "google"
+            prefs.lastSyncedAppVersion = currentVersion
+            prefs.lastSyncedAppVersionCode = currentVersionCode
 
             val snapshot = json.optJSONObject("snapshot")
             val appConfig = json.optJSONObject("appConfig")
@@ -126,9 +132,22 @@ object AuthManager {
         if (!prefs.isLoggedIn || prefs.serverSessionToken.isBlank()) return@withContext
 
         registerRevocationHandler(appCtx)
+        val currentVersion = ServerApiClient.getAppVersion(appCtx)
+        val currentVersionCode = ServerApiClient.getAppVersionCode(appCtx)
+        val versionChanged = prefs.lastSyncedAppVersion != currentVersion ||
+            prefs.lastSyncedAppVersionCode != currentVersionCode
+
+        val sessionBody = JSONObject().apply {
+            put("app_version", currentVersion)
+            put("app_version_code", currentVersionCode)
+            put("device_id", ServerApiClient.getDeviceId(appCtx))
+            put("device_model", ServerApiClient.getDeviceModel())
+        }
+
         val resp = ServerApiClient.post(
             context = appCtx,
             path = "/api/playstore/auth/session",
+            body = sessionBody,
             authenticated = true
         )
         if (resp.ok && resp.json != null) {
@@ -138,6 +157,15 @@ object AuthManager {
                 appConfig = resp.json.optJSONObject("appConfig")
             )
             AppControlManager.applyAppControlJson(appCtx, resp.json.optJSONObject("appControl"))
+
+            // If app version changed since last sync, push updated version in user/sync payload too
+            if (versionChanged) {
+                Log.i(TAG, "App version change detected (${prefs.lastSyncedAppVersion}/${prefs.lastSyncedAppVersionCode} -> $currentVersion/$currentVersionCode), syncing to server")
+                OnboardingSyncManager.syncAllUserDetailsToRtdb(appCtx)
+            }
+
+            // Fetch broadcasts & automatic 3-day subscription expiry reminders
+            ServerNotificationManager.syncFromServer(appCtx, force = true)
         }
     }
 
@@ -181,6 +209,7 @@ object AuthManager {
                         snapshot = resp.json.optJSONObject("snapshot"),
                         appConfig = resp.json.optJSONObject("appConfig")
                     )
+                    ServerNotificationManager.syncFromServer(appCtx)
                 }
             }
         }

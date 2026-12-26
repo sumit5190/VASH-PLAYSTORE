@@ -161,31 +161,44 @@ private fun gradientEndpoints155(size: Size): Pair<Offset, Offset> {
 
 @Composable
 private fun ChatGlassBubble(msg: Message, goldAccent: Color) {
+    val colors = LocalAppColors.current
+    val isDark = colors.isDark
     val isUser = msg.role == "user"
-    val topStartDp = 18.dp
-    val topEndDp = 18.dp
-    val bottomStartDp = if (isUser) 18.dp else 5.dp
-    val bottomEndDp = if (isUser) 5.dp else 18.dp
+    val topStartDp = 22.dp
+    val topEndDp = 22.dp
+    val bottomStartDp = if (isUser) 22.dp else 7.dp
+    val bottomEndDp = if (isUser) 7.dp else 22.dp
+    val bubbleShape = RoundedCornerShape(
+        topStart = topStartDp,
+        topEnd = topEndDp,
+        bottomEnd = bottomEndDp,
+        bottomStart = bottomStartDp
+    )
 
-    val accentColor = if (isUser) Color(0xFFFFD873) else Color(0xFFE6BD5C)
+    // Light, airy real-glass look:
+    // User -> champagne-gold clear frosted glass | Vash AI -> crystal pearl-white clear glass
+    val accentColor = if (isUser) Color(0xFFD4AF37) else if (isDark) Color(0xFFE2E8F0) else Color(0xFF475569)
     val senderLabel = if (isUser) "You".localize() else "Vash AI".localize()
+    val bodyTextColor = if (isDark) Color(0xFFFFFFFF) else Color(0xFF0F172A)
 
     val shadowPaint = remember {
-        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-    }
-    val glowPaint = remember {
         android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
     }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 3.dp),
+            .padding(vertical = 4.dp),
         contentAlignment = if (isUser) Alignment.CenterEnd else Alignment.CenterStart
     ) {
         Box(
             modifier = Modifier
-                .widthIn(max = 268.dp)
+                .widthIn(max = 278.dp)
+                .liquidGlassElastic(
+                    shape = bubbleShape,
+                    intensity = LiquidGlassElasticIntensity.MEDIUM,
+                    glowColor = if (isUser) Color(0xFFF3D98B) else Color.White
+                )
                 .drawBehind {
                     val radii = floatArrayOf(
                         topStartDp.toPx(), topStartDp.toPx(),
@@ -194,66 +207,67 @@ private fun ChatGlassBubble(msg: Message, goldAccent: Color) {
                         bottomStartDp.toPx(), bottomStartDp.toPx()
                     )
 
-                    // Subtle depth shadow (API 26+)
+                    // Light, floating glass shadow (subtle so glass stays airy)
                     drawIntoCanvas { canvas ->
-                        val nativeCanvas = canvas.nativeCanvas
                         val dropPath = android.graphics.Path().apply {
                             addRoundRect(
                                 android.graphics.RectF(
                                     0f,
-                                    6.dp.toPx(),
+                                    4.dp.toPx(),
                                     size.width,
-                                    size.height + 6.dp.toPx()
+                                    size.height + 4.dp.toPx()
                                 ),
                                 radii,
                                 android.graphics.Path.Direction.CW
                             )
                         }
-                        shadowPaint.color = Color.Black.copy(alpha = 0.45f).toArgb()
+                        shadowPaint.color = Color.Black.copy(alpha = if (isDark) 0.22f else 0.08f).toArgb()
                         shadowPaint.maskFilter = android.graphics.BlurMaskFilter(
-                            14.dp.toPx(),
+                            10.dp.toPx(),
                             android.graphics.BlurMaskFilter.Blur.NORMAL
                         )
-                        nativeCanvas.drawPath(dropPath, shadowPaint)
+                        canvas.nativeCanvas.drawPath(dropPath, shadowPaint)
                         shadowPaint.maskFilter = null
-
-                        // Soft outer gold glow for user card
-                        if (isUser) {
-                            val glowPath = android.graphics.Path().apply {
-                                addRoundRect(
-                                    android.graphics.RectF(0f, 0f, size.width, size.height),
-                                    radii,
-                                    android.graphics.Path.Direction.CW
-                                )
-                            }
-                            glowPaint.color = Color(0xFFE6B43C).copy(alpha = 0.14f).toArgb()
-                            glowPaint.maskFilter = android.graphics.BlurMaskFilter(
-                                12.dp.toPx(),
-                                android.graphics.BlurMaskFilter.Blur.NORMAL
-                            )
-                            nativeCanvas.drawPath(glowPath, glowPaint)
-                            glowPaint.maskFilter = null
-                        }
                     }
 
-                    // 155-degree card fill gradient (borderless premium surface)
+                    // Crystal-clear low-opacity glass fill so background visibly shines through
                     val (start, end) = gradientEndpoints155(size)
                     val cardBrush = if (isUser) {
-                        Brush.linearGradient(
-                            0.0f to Color(0xFF4A3A10),
-                            0.55f to Color(0xFF2A2108),
-                            1.0f to Color(0xFF1D1706),
-                            start = start,
-                            end = end
-                        )
+                        if (isDark) {
+                            Brush.linearGradient(
+                                0.0f to Color(0x4DF7E3A8),   // airy champagne highlight
+                                0.45f to Color(0x2CD4AF37),  // sheer metallic gold tint
+                                1.0f to Color(0x1EFFFFFF),   // clear glass tail
+                                start = start,
+                                end = end
+                            )
+                        } else {
+                            Brush.linearGradient(
+                                0.0f to Color(0x78FFFDF4),
+                                0.50f to Color(0x52F6E4B0),
+                                1.0f to Color(0x44FFF8E6),
+                                start = start,
+                                end = end
+                            )
+                        }
                     } else {
-                        Brush.linearGradient(
-                            0.0f to Color(0xFF1D1D24),
-                            0.60f to Color(0xFF101015),
-                            1.0f to Color(0xFF0B0B0F),
-                            start = start,
-                            end = end
-                        )
+                        if (isDark) {
+                            Brush.linearGradient(
+                                0.0f to Color(0x38FFFFFF),   // pure frosted white top
+                                0.50f to Color(0x1EFFFFFF),  // ultra-clear glass middle
+                                1.0f to Color(0x14E2E8F0),   // faint crystal base
+                                start = start,
+                                end = end
+                            )
+                        } else {
+                            Brush.linearGradient(
+                                0.0f to Color(0x88FFFFFF),
+                                0.50f to Color(0x58F8FAFC),
+                                1.0f to Color(0x48EEF2F6),
+                                start = start,
+                                end = end
+                            )
+                        }
                     }
 
                     val shapePath = Path().apply {
@@ -289,36 +303,78 @@ private fun ChatGlassBubble(msg: Message, goldAccent: Color) {
                     }
 
                     clipPath(shapePath) {
-                        // Soft inner shade at the bottom: black 26%
+                        // Curved top glass sheen / glare — key cue for real Liquid Glass
                         drawRect(
                             brush = Brush.verticalGradient(
-                                0.0f to Color.Transparent,
-                                0.65f to Color.Transparent,
-                                1.0f to Color.Black.copy(alpha = 0.26f)
+                                0.0f to Color.White.copy(alpha = if (isDark) 0.30f else 0.65f),
+                                0.38f to Color.White.copy(alpha = if (isDark) 0.08f else 0.18f),
+                                0.48f to Color.Transparent,
+                                1.0f to Color.Transparent
                             )
+                        )
+                        // Diagonal refractive light streak across the glass pane
+                        drawRect(
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color.White.copy(alpha = if (isDark) 0.12f else 0.32f),
+                                    Color.Transparent
+                                ),
+                                start = Offset(0f, 0f),
+                                end = Offset(size.width * 0.75f, size.height)
+                            )
+                        )
+                        // Crisp bottom inner rim reflection
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                listOf(
+                                    Color.Transparent,
+                                    (if (isUser) Color(0xFFF3D98B) else Color.White).copy(alpha = if (isDark) 0.24f else 0.45f),
+                                    Color.Transparent
+                                )
+                            ),
+                            topLeft = Offset(0f, size.height - 1.2.dp.toPx()),
+                            size = Size(size.width, 1.2.dp.toPx())
                         )
                     }
 
                     this@drawWithContent.drawContent()
                 }
-                .padding(start = 13.dp, end = 13.dp, top = 8.dp, bottom = 9.dp)
+                // Crisp luminous glass edge border (bright top-left, delicate tinted sides)
+                .border(
+                    width = 1.dp,
+                    brush = Brush.linearGradient(
+                        0.0f to Color.White.copy(alpha = if (isDark) 0.72f else 0.96f),
+                        0.38f to (if (isUser) Color(0xFFF0D483) else Color.White).copy(alpha = if (isDark) 0.42f else 0.70f),
+                        0.72f to accentColor.copy(alpha = if (isDark) 0.18f else 0.26f),
+                        1.0f to Color.White.copy(alpha = if (isDark) 0.48f else 0.80f)
+                    ),
+                    shape = bubbleShape
+                )
+                .padding(start = 15.dp, end = 15.dp, top = 10.dp, bottom = 11.dp)
         ) {
             Column {
                 Text(
                     text = senderLabel,
                     fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = accentColor.copy(alpha = 0.85f),
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isUser) {
+                        if (isDark) Color(0xFFF5DF9A) else Color(0xFF9A7200)
+                    } else {
+                        if (isDark) Color.White.copy(alpha = 0.78f) else Color(0xFF475569)
+                    },
+                    letterSpacing = 0.5.sp,
                     maxLines = 1
                 )
 
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(3.dp))
 
                 Text(
                     text = msg.content,
                     fontSize = 13.5.sp,
-                    lineHeight = 19.sp,
-                    color = Color(0xFFF7F3EA)
+                    lineHeight = 19.5.sp,
+                    fontWeight = FontWeight.Normal,
+                    color = bodyTextColor
                 )
             }
         }
@@ -351,6 +407,11 @@ private fun ThinkingIndicatorBubble(goldAccent: Color) {
         Spacer(Modifier.width(8.dp))
         Row(
             modifier = Modifier
+                .liquidGlassElastic(
+                    shape = RoundedCornerShape(18.dp),
+                    intensity = LiquidGlassElasticIntensity.MEDIUM,
+                    glowColor = goldAccent
+                )
                 .novaSmokedGlass(radius = 18.dp, accent = goldAccent)
                 .padding(horizontal = 14.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -501,7 +562,7 @@ fun HistoryScreen(
     isProcessing: Boolean = false
 ) {
     val colors = LocalAppColors.current
-    val goldAccent = if (colors.isDark) Color(0xFFF3C64F) else colors.glowColor
+    val goldAccent = if (colors.isDark) Color(0xFFD4AF37) else colors.glowColor
     val listState = rememberLazyListState()
     var hasInitialScrolled by remember { mutableStateOf(false) }
 
@@ -526,7 +587,8 @@ fun HistoryScreen(
             state = listState,
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth(),
+                .fillMaxWidth()
+                .rubberStretchScrollFeedback(),
             verticalArrangement = Arrangement.spacedBy(4.dp),
             contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 18.dp)
         ) {
@@ -675,7 +737,7 @@ fun HistoryChatInputBar(
 ) {
     var inputText by remember { mutableStateOf("") }
     val colors = LocalAppColors.current
-    val goldAccent = if (colors.isDark) Color(0xFFF3C64F) else colors.glowColor
+    val goldAccent = if (colors.isDark) Color(0xFFD4AF37) else colors.glowColor
     val canSend = inputText.isNotBlank() && !isProcessing
 
     val isKeyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -767,6 +829,11 @@ fun HistoryChatInputBar(
         Box(
             modifier = Modifier
                 .size(46.dp)
+                .liquidGlassElastic(
+                    shape = CircleShape,
+                    intensity = LiquidGlassElasticIntensity.SMALL,
+                    glowColor = goldAccent
+                )
                 .clip(CircleShape)
                 .background(
                     if (canSend) {

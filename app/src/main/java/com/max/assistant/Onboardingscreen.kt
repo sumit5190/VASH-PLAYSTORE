@@ -154,7 +154,6 @@ object AccessKeyVerifier {
                 val body = json.toString().toRequestBody(mediaType)
                 val request = Request.Builder()
                     .url("$SERVER_URL/api/verify")
-                    .addHeader("ngrok-skip-browser-warning", "true")
                     .post(body)
                     .build()
 
@@ -198,7 +197,6 @@ object AccessKeyVerifier {
         val body = json.toString().toRequestBody(mediaType)
         val request = Request.Builder()
             .url("$SERVER_URL/api/verify")
-            .addHeader("ngrok-skip-browser-warning", "true")
             .post(body)
             .build()
 
@@ -250,7 +248,6 @@ object AccessKeyVerifier {
         val body = json.toString().toRequestBody(mediaType)
         val request = Request.Builder()
             .url("$SERVER_URL/api/verify")
-            .addHeader("ngrok-skip-browser-warning", "true")
             .post(body)
             .build()
 
@@ -286,7 +283,35 @@ object AccessKeyVerifier {
     }
 
     private fun getAppSignatureSHA256(context: Context): String {
-        return "1A46EB3F1F953508C81AAEE885AC7E899F0A054FE9B390B96ED3409BE588C255"
+        return try {
+            val pm = context.packageManager
+            val certBytes = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                val info = pm.getPackageInfo(
+                    context.packageName,
+                    android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+                )
+                val signingInfo = info.signingInfo ?: return ""
+                val sigs = if (signingInfo.hasMultipleSigners()) {
+                    signingInfo.apkContentsSigners
+                } else {
+                    signingInfo.signingCertificateHistory
+                }
+                sigs.firstOrNull()?.toByteArray() ?: return ""
+            } else {
+                @Suppress("DEPRECATION")
+                val info = pm.getPackageInfo(
+                    context.packageName,
+                    android.content.pm.PackageManager.GET_SIGNATURES
+                )
+                @Suppress("DEPRECATION")
+                info.signatures?.firstOrNull()?.toByteArray() ?: return ""
+            }
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(certBytes)
+            digest.joinToString("") { "%02X".format(it) }
+        } catch (e: Exception) {
+            android.util.Log.w("AccessKeyVerifier", "Failed to compute app signature: ${e.message}")
+            ""
+        }
     }
 }
 

@@ -32,6 +32,21 @@ class RazorpayCheckoutActivity : ComponentActivity() {
         const val EXTRA_CHECKOUT_URL = "extra_checkout_url"
         const val EXTRA_PLAN_TITLE = "extra_plan_title"
         private const val TAG = "RazorpayCheckoutAct"
+        private val ALLOWED_PAYMENT_SCHEMES = setOf("upi", "tez", "phonepe", "paytmmp", "paytm", "bhim", "credpay", "intent")
+        private val ALLOWED_WEB_HOST_SUFFIXES = listOf(
+            "novavoiceassistant.com",
+            "razorpay.com"
+        )
+
+        private fun isAllowedHttpsUrl(rawUrl: String?): Boolean {
+            if (rawUrl.isNullOrBlank()) return false
+            val uri = runCatching { Uri.parse(rawUrl.trim()) }.getOrNull() ?: return false
+            if (!uri.scheme.equals("https", ignoreCase = true)) return false
+            val host = uri.host?.lowercase().orEmpty()
+            return host.isNotBlank() && ALLOWED_WEB_HOST_SUFFIXES.any { suffix ->
+                host == suffix || host.endsWith(".$suffix")
+            }
+        }
     }
 
     private lateinit var webView: WebView
@@ -43,8 +58,9 @@ class RazorpayCheckoutActivity : ComponentActivity() {
 
         val checkoutUrl = intent.getStringExtra(EXTRA_CHECKOUT_URL).orEmpty()
         val planTitle = intent.getStringExtra(EXTRA_PLAN_TITLE).orEmpty().ifBlank { "Vash AI Checkout" }
-        if (checkoutUrl.isBlank()) {
-            SubscriptionManager.onLiveCheckoutFailed("Missing checkout URL.")
+        if (checkoutUrl.isBlank() || !isAllowedHttpsUrl(checkoutUrl)) {
+            Log.e(TAG, "Blocked invalid or untrusted checkout URL")
+            SubscriptionManager.onLiveCheckoutFailed("Invalid checkout URL.")
             finish()
             return
         }
@@ -121,7 +137,7 @@ class RazorpayCheckoutActivity : ComponentActivity() {
             settings.allowUniversalAccessFromFileURLs = false
             settings.javaScriptCanOpenWindowsAutomatically = true
             settings.setSupportMultipleWindows(false)
-            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 
@@ -176,8 +192,16 @@ class RazorpayCheckoutActivity : ComponentActivity() {
 
     private fun handleCustomScheme(uri: Uri): Boolean {
         val scheme = uri.scheme?.lowercase().orEmpty()
-        if (scheme == "http" || scheme == "https" || scheme == "about" || scheme == "data" || scheme == "blob") {
+        if (scheme == "https" || scheme == "about" || scheme == "data" || scheme == "blob") {
             return false
+        }
+        if (scheme == "http") {
+            Log.w(TAG, "Blocked cleartext HTTP navigation inside checkout WebView")
+            return true
+        }
+        if (scheme !in ALLOWED_PAYMENT_SCHEMES) {
+            Log.w(TAG, "Blocked disallowed URL scheme inside checkout WebView: $scheme")
+            return true
         }
 
         var fallbackUrl: String? = null
@@ -190,13 +214,15 @@ class RazorpayCheckoutActivity : ComponentActivity() {
                     it.selector = null
                 }
             } else {
-                Intent(Intent.ACTION_VIEW, uri)
+                Intent(Intent.ACTION_VIEW, uri).apply {
+                    addCategory(Intent.CATEGORY_BROWSABLE)
+                }
             }
             startActivity(intent)
             true
         } catch (e: Exception) {
-            Log.w(TAG, "Unable to launch external payment URI ($uri): ${e.message}")
-            if (!fallbackUrl.isNullOrBlank()) {
+            Log.w(TAG, "Unable to launch external payment URI ($scheme): ${e.message}")
+            if (isAllowedHttpsUrl(fallbackUrl)) {
                 runCatching { webView.loadUrl(fallbackUrl!!) }
             }
             true

@@ -98,7 +98,7 @@ object PaytmManager {
         val searchQuery = resolved.searchQuery
         val displayName = resolved.displayName
         val phone10 = resolved.phone10
-        Log.i(TAG, "💸 Paytm Pay: input='$payeeInput', display='$displayName', search='$searchQuery', amount='$cleanAmount'")
+        Log.i(TAG, "💸 Paytm Pay: hasPhone10=${phone10 != null}, hasAmount=${cleanAmount.isNotBlank()}")
 
         if (TaskCancellationManager.isCancelled(taskId)) {
             return@withContext "Paytm payment cancel kar diya Boss."

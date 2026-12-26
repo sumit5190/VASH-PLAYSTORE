@@ -29,6 +29,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
@@ -36,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.max.assistant.theme.LightGoldNeon
 import com.max.assistant.theme.LocalAppColors
 
 /**
@@ -398,6 +400,7 @@ fun LiquidRow(
 ) {
     val colors = LocalAppColors.current
     val isDark = colors.isDark
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
@@ -423,6 +426,11 @@ fun LiquidRow(
         modifier = modifier
             .fillMaxWidth()
             .height(56.dp)
+            .liquidGlassElastic(
+                shape = RoundedCornerShape(28.dp),
+                intensity = LiquidGlassElasticIntensity.LARGE,
+                glowColor = iconColor
+            )
             .graphicsLayer {
                 this.scaleX = scaleX
                 this.scaleY = scaleY
@@ -432,6 +440,7 @@ fun LiquidRow(
                 indication = null
             ) {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                SoftSwitchSound.playTap(context)
                 onClick()
             },
         cornerRadius = 28.dp,
@@ -510,76 +519,159 @@ fun LiquidRow(
 }
 
 /**
- * Reusable liquid glass toggle switch whose thumb stretches while pressed
- * and springs across smoothly.
+ * Unique Liquid Glass toggle switch with:
+ * - Glowing glass track + sliding droplet thumb
+ * - Elastic thumb stretch while pressed & spring bounce across
+ * - Inner status dot (gold when ON, muted slate when OFF)
+ * - Soft synthesized glass-tick sound (ON slightly brighter, OFF softer)
  */
 @Composable
 fun LiquidSwitch(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    activeColor: Color = Color(0xFFEEBD45)
+    activeColor: Color = LightGoldNeon
 ) {
+    val context = LocalContext.current
     val isDark = LocalAppColors.current.isDark
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
 
     val thumbWidth by animateDpAsState(
-        targetValue = if (pressed) 30.dp else 24.dp,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
+        targetValue = if (pressed) 31.dp else 24.dp,
+        animationSpec = spring(dampingRatio = 0.50f, stiffness = 520f),
         label = "switch_thumb_w"
     )
-    val trackWidth = 52.dp
+    val trackWidth = 54.dp
     val trackPadding = 3.dp
     val maxOffset = trackWidth - trackPadding * 2 - thumbWidth
     val thumbOffset by animateDpAsState(
         targetValue = if (checked) maxOffset else 0.dp,
-        animationSpec = spring(dampingRatio = 0.62f, stiffness = 460f),
+        animationSpec = spring(dampingRatio = 0.54f, stiffness = 460f),
         label = "switch_thumb_offset"
     )
     val trackColor by animateColorAsState(
-        targetValue = if (checked) activeColor else if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.12f),
+        targetValue = if (checked) {
+            activeColor.copy(alpha = if (isDark) 0.92f else 0.96f)
+        } else {
+            if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.10f)
+        },
         animationSpec = tween(220),
         label = "switch_track_color"
+    )
+    val glowAlpha by animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = tween(220),
+        label = "switch_glow_alpha"
+    )
+    val dotColor by animateColorAsState(
+        targetValue = if (checked) activeColor else if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B),
+        animationSpec = tween(200),
+        label = "switch_dot_color"
+    )
+    val dotScale by animateFloatAsState(
+        targetValue = if (pressed) 1.25f else if (checked) 1.0f else 0.72f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 480f),
+        label = "switch_dot_scale"
     )
 
     Box(
         modifier = modifier
             .size(width = trackWidth, height = 30.dp)
+            .shadow(
+                elevation = if (checked) 8.dp else 2.dp,
+                shape = CircleShape,
+                ambientColor = if (checked) activeColor.copy(alpha = 0.45f) else Color.Black.copy(alpha = 0.25f),
+                spotColor = if (checked) activeColor.copy(alpha = 0.55f) else Color.Black.copy(alpha = 0.30f)
+            )
             .clip(CircleShape)
+            .background(
+                brush = Brush.verticalGradient(
+                    if (checked) {
+                        listOf(
+                            Color.White.copy(alpha = 0.22f),
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.10f)
+                        )
+                    } else {
+                        listOf(
+                            Color.Black.copy(alpha = if (isDark) 0.18f else 0.05f),
+                            Color.White.copy(alpha = if (isDark) 0.06f else 0.22f)
+                        )
+                    }
+                ),
+                shape = CircleShape
+            )
             .background(trackColor, CircleShape)
             .border(
-                width = 0.8.dp,
-                color = if (checked) Color.White.copy(alpha = 0.35f) else if (isDark) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.08f),
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    listOf(
+                        Color.White.copy(alpha = if (checked) 0.58f else if (isDark) 0.28f else 0.45f),
+                        Color.White.copy(alpha = if (checked) 0.22f else if (isDark) 0.10f else 0.12f)
+                    )
+                ),
                 shape = CircleShape
             )
             .clickable(
                 interactionSource = interactionSource,
                 indication = null
             ) {
+                val next = !checked
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onCheckedChange(!checked)
+                SoftSwitchSound.play(context, turnedOn = next)
+                onCheckedChange(next)
             }
             .padding(trackPadding),
         contentAlignment = Alignment.CenterStart
     ) {
+        // Subtle glowing trail dot on the opposite side of the track
+        Box(
+            modifier = Modifier
+                .align(if (checked) Alignment.CenterStart else Alignment.CenterEnd)
+                .padding(horizontal = 6.dp)
+                .size(if (checked) 5.dp else 4.dp)
+                .graphicsLayer { alpha = if (checked) 0.55f * glowAlpha else 0.28f }
+                .background(if (checked) Color.White else Color(0xFF94A3B8), CircleShape)
+        )
+
+        // Sliding Liquid Glass droplet thumb with inner indicator dot
         Box(
             modifier = Modifier
                 .offset(x = thumbOffset)
                 .size(width = thumbWidth, height = 24.dp)
                 .shadow(
-                    elevation = 4.dp,
+                    elevation = 5.dp,
                     shape = CircleShape,
-                    ambientColor = Color.Black.copy(alpha = 0.3f),
-                    spotColor = Color.Black.copy(alpha = 0.35f)
+                    ambientColor = Color.Black.copy(alpha = 0.30f),
+                    spotColor = Color.Black.copy(alpha = 0.38f)
                 )
                 .clip(CircleShape)
                 .background(
-                    Brush.verticalGradient(listOf(Color.White, Color(0xFFF2F2F7))),
+                    Brush.verticalGradient(
+                        listOf(Color.White, Color(0xFFF3F4F8), Color(0xFFE6E9F2))
+                    ),
                     CircleShape
                 )
-        )
+                .border(
+                    width = 0.7.dp,
+                    color = Color.White.copy(alpha = 0.9f),
+                    shape = CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .graphicsLayer {
+                        scaleX = dotScale
+                        scaleY = dotScale
+                    }
+                    .clip(CircleShape)
+                    .background(dotColor, CircleShape)
+            )
+        }
     }
 }
 
@@ -598,6 +690,7 @@ fun LiquidButton(
     content: @Composable RowScope.() -> Unit
 ) {
     val isDark = LocalAppColors.current.isDark
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
@@ -683,6 +776,7 @@ fun LiquidButton(
                 enabled = enabled
             ) {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                SoftSwitchSound.playTap(context)
                 onClick()
             }
             .padding(horizontal = 16.dp),
@@ -706,6 +800,7 @@ fun LiquidSubPageHeader(
 ) {
     val colors = LocalAppColors.current
     val isDark = colors.isDark
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
 
     Row(
@@ -721,6 +816,7 @@ fun LiquidSubPageHeader(
                 .size(40.dp)
                 .clickable {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    SoftSwitchSound.playTap(context)
                     onBack()
                 },
             cornerRadius = 20.dp,

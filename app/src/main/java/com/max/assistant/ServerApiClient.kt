@@ -57,6 +57,10 @@ object ServerApiClient {
         }.getOrDefault("1.0")
     }
 
+    fun getAppVersionCode(context: Context): Long {
+        return AppControlManager.getCurrentVersionInfo(context).first
+    }
+
     fun buildCheckoutUrl(context: Context, subscriptionId: String): String {
         val prefs = AppPreferences(context)
         val base = AppConfig.SERVER_BASE_URL.trimEnd('/')

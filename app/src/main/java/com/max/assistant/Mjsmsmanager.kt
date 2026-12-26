@@ -124,7 +124,7 @@ object MJSmsManager {
                         SmsManager.RESULT_ERROR_SHORT_CODE_NOT_ALLOWED -> "RESULT_ERROR_SHORT_CODE_NOT_ALLOWED"
                         else -> "CODE_$code"
                     }
-                    Log.i(TAG, "📨 [SMS_SENT_STATUS] to=$number status=$status")
+                    Log.i(TAG, "📨 [SMS_SENT_STATUS] status=$status")
                     try { context.applicationContext.unregisterReceiver(this) } catch (_: Exception) {}
                 }
             }

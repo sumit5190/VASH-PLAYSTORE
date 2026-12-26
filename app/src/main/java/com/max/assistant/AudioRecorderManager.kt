@@ -253,11 +253,12 @@ class AudioRecorderManager {
                                 bargeSumSq += (sample * sample).toDouble()
                             }
                             val bargeRms = if (sampleCount > 0) sqrt(bargeSumSq / sampleCount).toFloat() else 0f
-                            // High threshold + 5 frames (~250ms) prevents speaker echo from chopping AI voice
-                            val bargeThreshold = maxOf(adaptiveNoiseFloor * 4.5f, 2400.0f)
+                            // Higher threshold + 8 sustained frames (~400ms) prevents loudspeaker echo from chopping AI voice
+                            // (echo in logs measured ~2700-5115 RMS, so 5800 RMS filters self-echo while keeping deliberate barge-in)
+                            val bargeThreshold = maxOf(adaptiveNoiseFloor * 6.0f, 5800.0f)
                             if (bargeRms >= bargeThreshold) {
                                 consecutiveBargeInFrames++
-                                if (consecutiveBargeInFrames >= 5) {
+                                if (consecutiveBargeInFrames >= 8) {
                                     consecutiveBargeInFrames = 0
                                     isAssistantSpeaking = false
                                     lastAssistantSpeakingEndTime = 0L

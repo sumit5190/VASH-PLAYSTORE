@@ -572,7 +572,9 @@ fun FeaturesScreen(
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .rubberStretchScrollFeedback(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 20.dp)
         ) {
             // CLEAN EDITORIAL EXPLORE HEADER + COMPACT STATUS PILLS

@@ -89,7 +89,7 @@ class CallReceiver : BroadcastReceiver() {
                 pendingCallName = name
                 callHandled = true
                 lastAnnouncedTime = now
-                Log.d(TAG, "📞 Incoming (with number): '$name' ($rawNum)")
+                Log.d(TAG, "📞 Incoming (with number): resolved=${contactName != null}")
                 onIncomingCall?.invoke(name, rawNum)
             } else if (!callHandled) {
                 // If number is blank, wait 450ms in case the second broadcast/callback provides the number
@@ -134,7 +134,7 @@ class CallReceiver : BroadcastReceiver() {
         val state = intent.getStringExtra(TelephonyManager.EXTRA_STATE) ?: return
         val number = intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER) ?: ""
 
-        Log.d(TAG, "📞 State=$state number='$number' lastState=$lastState")
+        Log.d(TAG, "📞 State=$state hasNumber=${number.isNotBlank()} lastState=$lastState")
 
         when (state) {
             TelephonyManager.EXTRA_STATE_RINGING -> {

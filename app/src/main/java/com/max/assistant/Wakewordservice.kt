@@ -671,7 +671,7 @@ class WakeWordService : Service(),
                     val listener = object : android.telephony.PhoneStateListener() {
                         @Deprecated("Deprecated in Java")
                         override fun onCallStateChanged(state: Int, phoneNumber: String?) {
-                            Log.d(TAG, "📞 PhoneStateListener onCallStateChanged: state=$state number='$phoneNumber'")
+                            Log.d(TAG, "📞 PhoneStateListener onCallStateChanged: state=$state hasNumber=${!phoneNumber.isNullOrBlank()}")
                             when (state) {
                                 TelephonyManager.CALL_STATE_RINGING -> {
                                     CallReceiver.triggerIncomingCall(applicationContext, phoneNumber)
@@ -2678,6 +2678,12 @@ class WakeWordService : Service(),
             return
         }
 
+        // Prevent duplicate bars / waves on repeated triggers
+        if (overlayView != null || barOverlayView != null) {
+            Log.d(TAG, "showOverlay ignored: overlay already active or starting")
+            return
+        }
+
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
 
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
@@ -2777,7 +2783,11 @@ class WakeWordService : Service(),
         adaptiveBackdropJob = mainScope.launch {
             var attached = false
             fun attachNow() {
-                if (attached || overlayView !== view) return
+                if (attached || isServiceDestroyed || overlayView !== view || barOverlayView !== barView || shouldDismissState.value) {
+                    Log.d(TAG, "attachNow skipped: attached=$attached destroyed=$isServiceDestroyed sameView=${overlayView === view} sameBar=${barOverlayView === barView} dismiss=${shouldDismissState.value}")
+                    return
+                }
+                if (view.isAttachedToWindow || barView.isAttachedToWindow) return
                 attached = true
                 try {
                     windowManager?.addView(view, params)
@@ -2789,7 +2799,8 @@ class WakeWordService : Service(),
                 }
             }
 
-            // 1. Pre-capture untouched full screen BEFORE attaching the overlay
+            // 1. Pre-capture untouched full screen BEFORE attaching the wave or overlay
+            var waveBackdrop: Bitmap? = null
             val accessService = MJAccessibilityService.instance
             if (accessService != null && screenW > 0 && screenH > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val fullRect = LiquidGlassSampler.captureRectNormalized(screenW, screenH, density, cutoutTopPx)
@@ -2804,6 +2815,17 @@ class WakeWordService : Service(),
                 if (initialBitmap != null) {
                     val sample = withContext(Dispatchers.Default) {
                         try {
+                            // Keep a sharp full-screen ARGB_8888 copy for LiquidStartWave
+                            waveBackdrop = runCatching {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                                    initialBitmap.config == Bitmap.Config.HARDWARE
+                                ) {
+                                    initialBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                                } else {
+                                    initialBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                                }
+                            }.getOrNull()
+
                             LiquidGlassSampler.extractSample(
                                 initialBitmap,
                                 fullRect,
@@ -2824,8 +2846,26 @@ class WakeWordService : Service(),
                 }
             }
 
-            // 2. Attach overlay immediately so Liquid Spill animation plays over exact refracted glass
-            attachNow()
+            // If dismissed or destroyed before the wave starts, skip wave & bar and clean up
+            if (isServiceDestroyed || overlayView !== view || barOverlayView !== barView || shouldDismissState.value) {
+                waveBackdrop?.let { if (!it.isRecycled) it.recycle() }
+                return@launch
+            }
+
+            // 2. Play Siri-style rising water wave on the main thread, then attach the notch bar
+            val backdropForWave = waveBackdrop
+            LiquidStartWave.play(
+                context = this@WakeWordService,
+                backdrop = backdropForWave,
+                isNova = isNovaActiveState.value,
+                onReachTop = { attachNow() }
+            )
+            // Recycle wave backdrop after the wave animation completes (1500ms + safety buffer)
+            if (backdropForWave != null) {
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    runCatching { if (!backdropForWave.isRecycled) backdropForWave.recycle() }
+                }, 2200L)
+            }
 
             // 3. Gently refresh ambient palette from just BELOW the pill while overlay remains open
             if (accessService != null && screenW > 0 && screenH > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

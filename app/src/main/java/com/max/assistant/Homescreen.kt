@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -56,9 +57,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -247,6 +252,84 @@ fun HomeContent(
     var showCalendarModal by remember { mutableStateOf(false) }
     var showTelemetryModal by remember { mutableStateOf(false) }
     var showFreeUpgradePopup by remember { mutableStateOf(false) }
+    var showNotificationCard by remember { mutableStateOf(false) }
+
+    val appControl by AppControlManager.state.collectAsState()
+    val planExpiredName by SubscriptionManager.planExpiredNotice.collectAsState()
+    val serverNotifications by ServerNotificationManager.notifications.collectAsState()
+
+    val notifications = remember(appControl, planExpiredName, serverNotifications) {
+        buildList {
+            if (appControl.forceUpdateRequired || appControl.currentVersionCode < appControl.minVersionCode) {
+                add(
+                    HomeNotificationItem(
+                        icon = Icons.Outlined.SystemUpdate,
+                        title = appControl.updateTitle.ifBlank { "Update Available" },
+                        message = appControl.updateMessage.ifBlank {
+                            "New version v${appControl.minVersionName} is available on Play Store."
+                        },
+                        actionLabel = "Update",
+                        onAction = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(appControl.playStoreUrl))
+                                )
+                            }
+                        }
+                    )
+                )
+            }
+            if (appControl.maintenanceActive) {
+                add(
+                    HomeNotificationItem(
+                        icon = Icons.Outlined.Build,
+                        title = appControl.maintenanceTitle.ifBlank { "Maintenance" },
+                        message = appControl.maintenanceMessage.ifBlank {
+                            "Scheduled maintenance is in progress."
+                        }
+                    )
+                )
+            }
+            if (!planExpiredName.isNullOrBlank()) {
+                add(
+                    HomeNotificationItem(
+                        icon = Icons.Outlined.WorkspacePremium,
+                        title = "Plan Expired",
+                        message = "Your $planExpiredName has ended. Renew anytime to keep Pro features.",
+                        actionLabel = "Renew",
+                        onAction = { onOpenSubscription() }
+                    )
+                )
+            }
+            serverNotifications.forEach { sn ->
+                val icon = when (sn.type.lowercase()) {
+                    "expiry" -> Icons.Outlined.WorkspacePremium
+                    "update" -> Icons.Outlined.SystemUpdate
+                    "alert" -> Icons.Outlined.WarningAmber
+                    "promo" -> Icons.Outlined.AutoAwesome
+                    else -> Icons.Outlined.Campaign
+                }
+                val action: (() -> Unit)? = when {
+                    sn.type.equals("expiry", ignoreCase = true) -> ({ onOpenSubscription() })
+                    sn.actionUrl.startsWith("https://", ignoreCase = true) -> ({
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(sn.actionUrl)))
+                        }
+                    })
+                    else -> null
+                }
+                add(
+                    HomeNotificationItem(
+                        icon = icon,
+                        title = sn.title,
+                        message = sn.message,
+                        actionLabel = sn.actionLabel.takeIf { it.isNotBlank() && action != null },
+                        onAction = action
+                    )
+                )
+            }
+        }
+    }
 
     val handleOrbOrTalkTap: () -> Unit = {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -261,6 +344,7 @@ fun HomeContent(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Transparent)
+            .rubberStretchScrollFeedback()
             .verticalScroll(rememberScrollState())
             .statusBarsPadding()
             .padding(horizontal = NovaTokens.Spacing.ScreenHorizontal)
@@ -353,12 +437,23 @@ fun HomeContent(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                HeaderGlassCircleButton(
-                    icon = Icons.Outlined.Notifications,
-                    tint = colors.textDark,
-                    dotColor = goldAccent,
-                    onClick = { onNavigateTab(1) }
-                )
+                Box {
+                    HeaderGlassCircleButton(
+                        icon = Icons.Outlined.Notifications,
+                        tint = colors.textDark,
+                        dotColor = if (notifications.isNotEmpty()) goldAccent else null,
+                        useElasticDemo = true,
+                        onClick = { showNotificationCard = !showNotificationCard }
+                    )
+
+                    NotificationLiquidGlassPopup(
+                        visible = showNotificationCard,
+                        notifications = notifications,
+                        currentVersion = appControl.currentVersionName,
+                        goldAccent = goldAccent,
+                        onDismiss = { showNotificationCard = false }
+                    )
+                }
                 HeaderGlassCircleButton(
                     icon = Icons.Outlined.Settings,
                     tint = colors.textDark,
@@ -593,13 +688,19 @@ fun HomeContent(
                 }
             }
 
-            // Right: Monthly Calendar Card
+            // Right: Monthly Calendar Card (Demo: Liquid Glass Elastic)
             val planShape = RoundedCornerShape(topStart = 28.dp, topEnd = 14.dp, bottomStart = 14.dp, bottomEnd = 28.dp)
+            val calendarInteraction = remember { MutableInteractionSource() }
             MonthlyCalendarCard(
                 modifier = Modifier
                     .weight(0.61f)
                     .height(172.dp)
-                    .novaInteractiveTouch { showCalendarModal = true }
+                    .liquidGlassElastic(shape = planShape)
+                    .clickable(
+                        interactionSource = calendarInteraction,
+                        indication = null,
+                        onClick = { showCalendarModal = true }
+                    )
                     .clip(planShape)
                     .background(
                         Brush.verticalGradient(
@@ -1661,13 +1762,26 @@ private fun HeaderGlassCircleButton(
     icon: ImageVector,
     tint: Color,
     dotColor: Color? = null,
+    useElasticDemo: Boolean = false,
     onClick: () -> Unit
 ) {
     val colors = LocalAppColors.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val touchModifier = if (useElasticDemo) {
+        Modifier
+            .liquidGlassElastic(shape = CircleShape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+    } else {
+        Modifier.novaInteractiveTouch { onClick() }
+    }
     Box(
         modifier = Modifier
             .size(38.dp)
-            .novaInteractiveTouch { onClick() }
+            .then(touchModifier)
             .novaSmokedGlass(radius = 19.dp, accent = colors.glowColor),
         contentAlignment = Alignment.Center
     ) {
@@ -1869,6 +1983,235 @@ private fun MiniStatBar(label: String, value: String, progress: Float, barColor:
                     .fillMaxHeight()
                     .background(barColor, RoundedCornerShape(4.dp))
             )
+        }
+    }
+}
+
+private data class HomeNotificationItem(
+    val icon: ImageVector,
+    val title: String,
+    val message: String,
+    val actionLabel: String? = null,
+    val onAction: (() -> Unit)? = null
+)
+
+@Composable
+private fun NotificationLiquidGlassPopup(
+    visible: Boolean,
+    notifications: List<HomeNotificationItem>,
+    currentVersion: String,
+    goldAccent: Color,
+    onDismiss: () -> Unit
+) {
+    val colors = LocalAppColors.current
+    val isDark = colors.isDark
+    val density = LocalDensity.current
+    val transitionState = remember { MutableTransitionState(false) }
+    transitionState.targetState = visible
+
+    if (!transitionState.currentState && !transitionState.targetState) return
+
+    val offsetY = with(density) { 46.dp.roundToPx() }
+    val cardShape = RoundedCornerShape(22.dp)
+
+    Popup(
+        alignment = Alignment.TopEnd,
+        offset = IntOffset(x = 0, y = offsetY),
+        onDismissRequest = onDismiss,
+        properties = PopupProperties(focusable = true)
+    ) {
+        AnimatedVisibility(
+            visibleState = transitionState,
+            enter = fadeIn(animationSpec = tween(160)) +
+                scaleIn(
+                    initialScale = 0.22f,
+                    transformOrigin = TransformOrigin(0.88f, 0f),
+                    animationSpec = spring(
+                        dampingRatio = 0.62f,
+                        stiffness = 380f
+                    )
+                ),
+            exit = fadeOut(animationSpec = tween(140)) +
+                scaleOut(
+                    targetScale = 0.25f,
+                    transformOrigin = TransformOrigin(0.88f, 0f),
+                    animationSpec = tween(160, easing = FastOutSlowInEasing)
+                )
+        ) {
+            Column(
+                modifier = Modifier
+                    .width(276.dp)
+                    .liquidGlassElastic(shape = cardShape, intensity = LiquidGlassElasticIntensity.LARGE)
+                    .clip(cardShape)
+                    .background(
+                        Brush.verticalGradient(
+                            if (isDark) {
+                                listOf(Color(0xEB181C26), Color(0xE00E1118), Color(0xEB090B10))
+                            } else {
+                                listOf(Color(0xF5FFFFFF), Color(0xEEF7F8FC))
+                            }
+                        ),
+                        cardShape
+                    )
+                    .border(
+                        width = 1.dp,
+                        brush = Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = if (isDark) 0.34f else 0.95f),
+                                goldAccent.copy(alpha = if (isDark) 0.28f else 0.32f),
+                                Color.White.copy(alpha = if (isDark) 0.08f else 0.14f)
+                            )
+                        ),
+                        shape = cardShape
+                    )
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Notifications,
+                            contentDescription = null,
+                            tint = goldAccent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Notifications",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.textDark
+                        )
+                    }
+                    if (notifications.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(goldAccent.copy(alpha = 0.18f))
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "${notifications.size}",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = goldAccent
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(0.75.dp)
+                        .background(colors.lineCol)
+                )
+
+                if (notifications.isEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "All caught up",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.textDark
+                        )
+                        Text(
+                            text = "No new notifications • v$currentVersion",
+                            fontSize = 10.5.sp,
+                            color = colors.textMuted,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                } else {
+                    notifications.forEach { item ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    if (isDark) Color.White.copy(alpha = 0.06f)
+                                    else Color.Black.copy(alpha = 0.04f)
+                                )
+                                .border(
+                                    0.7.dp,
+                                    Color.White.copy(alpha = if (isDark) 0.12f else 0.35f),
+                                    RoundedCornerShape(14.dp)
+                                )
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(9.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(goldAccent.copy(alpha = 0.18f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = item.icon,
+                                    contentDescription = null,
+                                    tint = goldAccent,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = item.title,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.textDark,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = item.message,
+                                    fontSize = 10.5.sp,
+                                    color = colors.textMuted,
+                                    lineHeight = 14.sp,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (!item.actionLabel.isNullOrBlank() && item.onAction != null) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(top = 4.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(goldAccent)
+                                            .clickable {
+                                                onDismiss()
+                                                item.onAction.invoke()
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = item.actionLabel,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF0A0B10)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

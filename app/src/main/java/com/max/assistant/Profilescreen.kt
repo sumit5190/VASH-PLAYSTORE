@@ -208,6 +208,7 @@ private fun ProfileMainContent(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .rubberStretchScrollFeedback()
             .verticalScroll(rememberScrollState())
             .statusBarsPadding()
             .padding(horizontal = NovaTokens.Spacing.ScreenHorizontal)

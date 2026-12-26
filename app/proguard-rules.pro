@@ -31,3 +31,11 @@
 # ML Kit Barcode Scanning
 -keep class com.google.mlkit.** { *; }
 -dontwarn com.google.mlkit.**
+
+# Strip verbose/debug/info logs from release builds to prevent PII leakage
+-assumenosideeffects class android.util.Log {
+    public static boolean isLoggable(java.lang.String, int);
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}

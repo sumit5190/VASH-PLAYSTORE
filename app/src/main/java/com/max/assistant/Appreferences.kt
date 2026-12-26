@@ -18,6 +18,25 @@ class AppPreferences(context: Context) {
 
     private val prefs = context.getSharedPreferences("max_app_prefs", Context.MODE_PRIVATE)
 
+    private fun getEncryptedString(key: String): String {
+        val raw = prefs.getString(key, "") ?: ""
+        if (raw.isEmpty()) return ""
+        if (!raw.startsWith(SecurePrefsCipher.PREFIX)) {
+            val encrypted = SecurePrefsCipher.encrypt(raw)
+            if (encrypted.startsWith(SecurePrefsCipher.PREFIX)) {
+                prefs.edit().putString(key, encrypted).apply()
+            }
+            return raw
+        }
+        return SecurePrefsCipher.decrypt(raw)
+    }
+
+    private fun putEncryptedString(key: String, value: String, commit: Boolean = false) {
+        val encoded = if (value.isEmpty()) "" else SecurePrefsCipher.encrypt(value)
+        val editor = prefs.edit().putString(key, encoded)
+        if (commit) editor.commit() else editor.apply()
+    }
+
     init {
         val oldPrefs = context.getSharedPreferences("max_prefs", Context.MODE_PRIVATE)
         if (oldPrefs.contains("access_key") && !prefs.contains("access_key")) {
@@ -90,12 +109,12 @@ class AppPreferences(context: Context) {
         set(value) = prefs.edit().putString("onboarding_language", value).apply()
 
     var onboardingAccessKey: String
-        get() = prefs.getString("onboarding_access_key", "") ?: ""
-        set(value) = prefs.edit().putString("onboarding_access_key", value).apply()
+        get() = getEncryptedString("onboarding_access_key")
+        set(value) = putEncryptedString("onboarding_access_key", value)
 
     var onboardingGoogleApiKey: String
-        get() = prefs.getString("onboarding_google_api_key", "") ?: ""
-        set(value) = prefs.edit().putString("onboarding_google_api_key", value).apply()
+        get() = getEncryptedString("onboarding_google_api_key")
+        set(value) = putEncryptedString("onboarding_google_api_key", value)
 
     @Deprecated("Unified under Google Gemini in Phase 6")
     var onboardingOpenRouterApiKey: String
@@ -153,14 +172,14 @@ class AppPreferences(context: Context) {
         set(value) = prefs.edit().putString("language", value).apply()
 
     var accessKey: String
-        get()      = prefs.getString("access_key", "") ?: ""
-        set(value) = prefs.edit().putString("access_key", value).apply()
+        get()      = getEncryptedString("access_key")
+        set(value) = putEncryptedString("access_key", value)
 
     var googleApiKey: String
-        get()      = prefs.getString("google_api_key", "") ?: ""
+        get()      = getEncryptedString("google_api_key")
         set(value) {
             val sanitized = value.trim().replace(Regex("[^a-zA-Z0-9._-]"), "")
-            prefs.edit().putString("google_api_key", sanitized).commit()
+            putEncryptedString("google_api_key", sanitized, commit = true)
         }
 
     @Deprecated("Unified under googleApiKey in Phase 6")
@@ -177,8 +196,8 @@ class AppPreferences(context: Context) {
         set(value) = prefs.edit().putBoolean("tool_screen_reader", value).apply()
 
     var openWeatherApiKey: String
-        get() = prefs.getString("openweather_api_key", "") ?: ""
-        set(value) = prefs.edit().putString("openweather_api_key", value).apply()
+        get() = getEncryptedString("openweather_api_key")
+        set(value) = putEncryptedString("openweather_api_key", value)
 
     var weatherCity: String
         get() = prefs.getString("weather_city", "Ahmedabad,IN") ?: "Ahmedabad,IN"
@@ -636,12 +655,12 @@ class AppPreferences(context: Context) {
         set(value) = prefs.edit().putString("auth_user_uid", value).apply()
 
     var userEmail: String
-        get() = prefs.getString("auth_user_email", "") ?: ""
-        set(value) = prefs.edit().putString("auth_user_email", value).apply()
+        get() = getEncryptedString("auth_user_email")
+        set(value) = putEncryptedString("auth_user_email", value)
 
     var userPhone: String
-        get() = prefs.getString("profile_user_phone", "") ?: ""
-        set(value) = prefs.edit().putString("profile_user_phone", value).apply()
+        get() = getEncryptedString("profile_user_phone")
+        set(value) = putEncryptedString("profile_user_phone", value)
 
     var userPhotoPath: String
         get() = prefs.getString("profile_user_photo_path", "") ?: ""
@@ -692,8 +711,16 @@ class AppPreferences(context: Context) {
         set(value) = prefs.edit().putInt("free_talk_seconds_used", value.coerceAtLeast(0)).apply()
 
     var serverSessionToken: String
-        get() = prefs.getString("server_session_token", "") ?: ""
-        set(value) = prefs.edit().putString("server_session_token", value).apply()
+        get() = getEncryptedString("server_session_token")
+        set(value) = putEncryptedString("server_session_token", value)
+
+    var lastSyncedAppVersion: String
+        get() = prefs.getString("last_synced_app_version", "") ?: ""
+        set(value) = prefs.edit().putString("last_synced_app_version", value).apply()
+
+    var lastSyncedAppVersionCode: Long
+        get() = prefs.getLong("last_synced_app_version_code", -1L)
+        set(value) = prefs.edit().putLong("last_synced_app_version_code", value).apply()
 
     var freeCreditsLimit: Int
         get() = prefs.getInt("free_credits_limit", 100).coerceAtLeast(1)
@@ -767,6 +794,8 @@ class AppPreferences(context: Context) {
             .remove("free_talk_seconds_used")
             .remove("free_credits_limit")
             .remove("server_session_token")
+            .remove("last_synced_app_version")
+            .remove("last_synced_app_version_code")
             .remove("active_assistant_persona")
             .remove("sub_expired_notice_pending")
             .remove("sub_expired_prev_plan_name")

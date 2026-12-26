@@ -97,17 +97,17 @@ import kotlinx.coroutines.delay
 // ─────────────────────────────────────────────────────────────
 
 private val BgDeep: Color @Composable get() = LocalAppColors.current.bgDeep
-private val GlowPurple: Color @Composable get() = if (LocalAppColors.current.isDark) Color(0xFFF3C64F) else LocalAppColors.current.glowColor
+private val GlowPurple: Color @Composable get() = if (LocalAppColors.current.isDark) Color(0xFFD4AF37) else LocalAppColors.current.glowColor
 private val GlowBlue: Color @Composable get() = LocalAppColors.current.accentSecondary
-private val GlowPink: Color @Composable get() = if (LocalAppColors.current.isDark) Color(0xFFF3C64F) else LocalAppColors.current.glowColor
+private val GlowPink: Color @Composable get() = if (LocalAppColors.current.isDark) Color(0xFFD4AF37) else LocalAppColors.current.glowColor
 private val GlowGreen   = Color(0xFF34D399)
-private val HeroPurple: Color @Composable get() = if (LocalAppColors.current.isDark) Color(0xFFF3C64F) else LocalAppColors.current.glowColor
+private val HeroPurple: Color @Composable get() = if (LocalAppColors.current.isDark) Color(0xFFD4AF37) else LocalAppColors.current.glowColor
 private val HeroBlue: Color @Composable get() = LocalAppColors.current.accentSecondary
-private val HeroPink: Color @Composable get() = if (LocalAppColors.current.isDark) Color(0xFFF3C64F) else LocalAppColors.current.glowColor
+private val HeroPink: Color @Composable get() = if (LocalAppColors.current.isDark) Color(0xFFD4AF37) else LocalAppColors.current.glowColor
 private val HeroGreen   = Color(0xFF34D399)
-private val HeroOrange: Color @Composable get() = if (LocalAppColors.current.isDark) Color(0xFFF3C64F) else LocalAppColors.current.glowColor
-private val HeroYellow: Color @Composable get() = LocalAppColors.current.accentSecondary
-private val HeroCyan: Color @Composable get() = if (LocalAppColors.current.isDark) Color(0xFFF3C64F) else LocalAppColors.current.glowColor
+private val HeroOrange: Color @Composable get() = if (LocalAppColors.current.isDark) Color(0xFFD4AF37) else LocalAppColors.current.glowColor
+private val HeroYellow: Color @Composable get() = if (LocalAppColors.current.isDark) Color(0xFFD4AF37) else LocalAppColors.current.glowColor
+private val HeroCyan: Color @Composable get() = if (LocalAppColors.current.isDark) Color(0xFFD4AF37) else LocalAppColors.current.glowColor
 private val SavedGreen  = Color(0xFF34D399)
 private val W100: Color @Composable get() = LocalAppColors.current.textDark
 private val W30: Color @Composable get() = LocalAppColors.current.textMuted
@@ -276,7 +276,7 @@ private fun SaveButton(
     onClick: () -> Unit
 ) {
     val colors = LocalAppColors.current
-    val goldAccent = if (colors.isDark) Color(0xFFF3C64F) else colors.glowColor
+    val goldAccent = if (colors.isDark) Color(0xFFD4AF37) else colors.glowColor
     val textColor = if (saved) SavedGreen else W100
 
     Box(
@@ -333,6 +333,11 @@ private fun IconBox(icon: ImageVector, onClick: () -> Unit) {
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(50.dp)
+            .liquidGlassElastic(
+                shape = RoundedCornerShape(14.dp),
+                intensity = LiquidGlassElasticIntensity.SMALL,
+                glowColor = HeroPurple
+            )
             .neumorphicCard(14)
             .clip(RoundedCornerShape(14.dp))
             .clickable(remember { MutableInteractionSource() }, null) { onClick() }
@@ -360,6 +365,11 @@ private fun SettingsCard(
     Column(
         Modifier
             .fillMaxWidth()
+            .liquidGlassElastic(
+                shape = shape,
+                intensity = LiquidGlassElasticIntensity.LARGE,
+                glowColor = accentColor
+            )
             .clip(shape)
             .background(
                 Brush.horizontalGradient(
@@ -458,6 +468,11 @@ private fun LanguageChipRow(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .weight(1f)
+                            .liquidGlassElastic(
+                                shape = RoundedCornerShape(12.dp),
+                                intensity = LiquidGlassElasticIntensity.MEDIUM,
+                                glowColor = accentColor
+                            )
                             .drawBehind {
                                 val rPx = 12.dp.toPx()
                                 drawIntoCanvas { canvas ->
@@ -628,6 +643,11 @@ private fun ToolToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .liquidGlassElastic(
+                shape = RoundedCornerShape(12.dp),
+                intensity = LiquidGlassElasticIntensity.MEDIUM,
+                glowColor = accentColor
+            )
             .then(if (locked) Modifier.clickable { onLockedClick() } else Modifier),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
@@ -1719,7 +1739,9 @@ fun SettingsScreen(
 
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .rubberStretchScrollFeedback(),
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 136.dp),
                         verticalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
@@ -1832,7 +1854,9 @@ fun SettingsScreen(
                 } else {
                     LazyColumn(
                         state = rememberLazyListState(),
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .rubberStretchScrollFeedback(),
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 136.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -4186,7 +4210,7 @@ fun SettingsScreen(
                                         Text("Auto Brightness", fontSize = 13.sp, color = W100)
                                         Text("Adaptive screen brightness", fontSize = 11.sp, color = W25)
                                     }
-                                    Switch(
+                                    LiquidSwitch(
                                         checked = autoBrightness,
                                         onCheckedChange = { enabled ->
                                             if (!Settings.System.canWrite(context)) {
@@ -4204,7 +4228,7 @@ fun SettingsScreen(
                                                 )
                                             }
                                         },
-                                        colors = SwitchDefaults.colors(checkedThumbColor = HeroYellow, checkedTrackColor = HeroYellow.copy(alpha = 0.4f))
+                                        activeColor = HeroYellow
                                     )
                                 }
 
@@ -4416,7 +4440,7 @@ fun SettingsScreen(
                         privacyCameraPermLauncher.launch(android.Manifest.permission.CAMERA)
                     }
                 ) {
-                    Text("Allow Camera", color = Color(0xFFEEBD45), fontWeight = FontWeight.Bold)
+                    Text("Allow Camera", color = Color(0xFFD4AF37), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {

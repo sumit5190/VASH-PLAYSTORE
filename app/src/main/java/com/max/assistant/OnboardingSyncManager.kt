@@ -62,6 +62,8 @@ object OnboardingSyncManager {
         "free_talk_seconds_used",
         "free_credits_limit",
         "server_session_token",
+        "last_synced_app_version",
+        "last_synced_app_version_code",
         "service_enabled",
         "last_captured_photo_uri",
         "last_saved_latitude",
@@ -445,6 +447,9 @@ object OnboardingSyncManager {
         val prefs = AppPreferences(context)
         val effectiveCallName = resolveEffectiveCallName(context, prefs.userName)
 
+        val appVersion = ServerApiClient.getAppVersion(context)
+        val appVersionCode = ServerApiClient.getAppVersionCode(context)
+
         val profileJson = JSONObject().apply {
             put("fullName", prefs.fullName)
             put("accountName", prefs.accountName)
@@ -457,6 +462,8 @@ object OnboardingSyncManager {
             put("openWeatherApiKey", prefs.openWeatherApiKey)
             put("weatherCity", prefs.weatherCity)
             put("accessKey", prefs.accessKey)
+            put("appVersion", appVersion)
+            put("appVersionCode", appVersionCode)
         }
 
         val settingsJson = JSONObject().apply {
@@ -503,6 +510,8 @@ object OnboardingSyncManager {
 
         // Emergency & Favorite contacts stay strictly local on phone (not synced to server)
         return JSONObject().apply {
+            put("app_version", appVersion)
+            put("app_version_code", appVersionCode)
             put("profile", profileJson)
             put("settings", settingsJson)
         }
@@ -526,6 +535,8 @@ object OnboardingSyncManager {
             val payload = buildFullUserDetailsJson(context)
             val resp = ServerApiClient.post(context, "/api/playstore/user/sync", payload, authenticated = true)
             if (resp.ok && resp.json != null) {
+                prefs.lastSyncedAppVersion = ServerApiClient.getAppVersion(context)
+                prefs.lastSyncedAppVersionCode = ServerApiClient.getAppVersionCode(context)
                 applyServerPayload(context, resp.json.optJSONObject("snapshot"), resp.json.optJSONObject("appConfig"))
             }
         } finally {
