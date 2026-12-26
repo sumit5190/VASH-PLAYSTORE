@@ -2829,20 +2829,20 @@ class WakeWordService : Service(),
                             LiquidGlassSampler.extractSample(
                                 initialBitmap,
                                 fullRect,
-                                outWidth = 360,
-                                outHeight = (360f * screenH / screenW.coerceAtLeast(1)).toInt().coerceIn(480, 900),
-                                includeBlurredStrip = true
+                                outWidth = 180,
+                                outHeight = (180f * screenH / screenW.coerceAtLeast(1)).toInt().coerceIn(240, 420),
+                                includeBlurredStrip = false
                             )
                         } finally {
                             initialBitmap.recycle()
                         }
                     }
                     if (sample != null && overlayView === view) {
-                        replaceBackdropBitmap(sample.blurredStrip)
+                        // Keep the notch bar truly transparent (never stamp a frozen screenshot behind it)
+                        replaceBackdropBitmap(null)
                         adaptivePaletteState.value = sample.palette
-                    } else {
-                        sample?.blurredStrip?.recycle()
                     }
+                    sample?.blurredStrip?.recycle()
                 }
             }
 
@@ -3370,6 +3370,15 @@ class WakeWordService : Service(),
                 // Re-assert persona right before reconnecting so notch UI & voice stay 100% locked
                 prefs.activeAssistantPersona = normalized
                 isNovaActiveState.value = isNovaTarget
+                // Play the persona-colored liquid wave on live Max <-> Nova switch too
+                if (Settings.canDrawOverlays(this@WakeWordService) && !isServiceDestroyed) {
+                    LiquidStartWave.play(
+                        context = this@WakeWordService,
+                        backdrop = null,
+                        isNova = isNovaTarget,
+                        onReachTop = {}
+                    )
+                }
                 VoiceSessionController.transitionTo(
                     VoiceSessionState.CONNECTING_GEMINI,
                     caller = "switchAssistantPersona",

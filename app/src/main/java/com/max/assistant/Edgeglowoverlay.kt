@@ -214,9 +214,9 @@ private const val LIQUID_GLASS_NOTCH_AGSL = """
         col = mix(col, uPrimary, clamp(rimLine * (0.18 + (g1 + g2) * 0.38), 0.0, 1.0));
         col = mix(col, uHot, clamp(edge * (0.18 + (g1 + g2) * 0.48), 0.0, 1.0));
 
-        // With a screenshot the glass is solid; without one it stays see-through
+        // Always stay see-through translucent liquid glass (never paint a frozen opaque screenshot)
         float shine = clamp(edge * 0.9 + gloss * 0.38 + dot1 * 0.62, 0.0, 1.0);
-        float body = uHasBackdrop > 0.5 ? 0.98 : max(0.18 + 0.24 * lens, shine);
+        float body = max(0.18 + 0.24 * lens, shine);
         float glassA = body * inside;
         float fadeOut = fade * (1.0 - inside);
         float gaOut = clamp(glow, 0.0, 0.30) * fadeOut;

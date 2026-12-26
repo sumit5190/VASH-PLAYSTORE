@@ -27,6 +27,7 @@ object LiquidStartWave {
     uniform float2 uBmp;
     uniform float uDp;
     uniform float uP;
+    uniform float uIsNova;
 
     float sq(float x) { return x * x; }
 
@@ -56,23 +57,22 @@ object LiquidStartWave {
         float shade = max(-dot(n, float2(0.35, 0.94)), 0.0) * life;
         float body = clamp((abs(h) + length(n)) * 1.4, 0.0, 1.0) * life;
 
+        float3 tint = mix(float3(0.95, 0.82, 0.48), float3(0.76, 0.82, 0.90), uIsNova);
         if (uHasBackdrop > 0.5) {
             float3 col = back(p - n * 22.0 * uDp * life);
             col *= 1.0 - shade * 0.16;
-            // Subtle light champagne-golden tint on the water body & lit crests
-            float3 goldTint = float3(0.95, 0.82, 0.48);
-            col = mix(col, col * float3(1.04, 0.98, 0.86) + goldTint * 0.10, body * 0.45);
-            col += goldTint * spec * 0.32 + float3(spec * 0.28);
+            // Subtle light tint on the water body & lit crests (gold for Max, silver for Nova)
+            col = mix(col, col * float3(1.03, 1.00, 0.94) + tint * 0.10, body * 0.45);
+            col += tint * spec * 0.32 + float3(spec * 0.28);
             col = clamp(col, 0.0, 1.0);
             return half4(half3(col * body), half(body));
         }
 
-        // no screenshot: clear water with a subtle light golden shimmer
-        float3 gold = float3(0.96, 0.84, 0.52);
+        // no screenshot: clear water with a subtle shimmer (gold for Max, silver for Nova)
         float light = clamp(spec * 0.72 + max(h, 0.0) * 0.10 * life, 0.0, 0.85);
         float dark = clamp(shade * 0.24, 0.0, 0.3);
         float a = light + dark * (1.0 - light);
-        return half4(half3(mix(float3(light), gold * light, 0.55)), half(a));
+        return half4(half3(mix(float3(light), tint * light, 0.55)), half(a));
     }
     """
 
@@ -84,7 +84,7 @@ object LiquidStartWave {
     ) {
         if (running) return
         val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val view = WaveView(context, backdrop)
+        val view = WaveView(context, backdrop, isNova)
 
         @Suppress("DEPRECATION")
         val screen = Point().also { wm.defaultDisplay.getRealSize(it) }
@@ -145,7 +145,7 @@ object LiquidStartWave {
         }
     }
 
-    private class WaveView(context: Context, bmp: Bitmap?) : View(context) {
+    private class WaveView(context: Context, bmp: Bitmap?, private val isNova: Boolean) : View(context) {
         var progress = 0f
         private val dp = resources.displayMetrics.density
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -163,6 +163,7 @@ object LiquidStartWave {
                 s.setFloatUniform("uHasBackdrop", if (source != null) 1f else 0f)
                 s.setFloatUniform("uBmp", input.width.toFloat(), input.height.toFloat())
                 s.setFloatUniform("uDp", dp)
+                s.setFloatUniform("uIsNova", if (isNova) 1f else 0f)
                 paint.shader = s
             }
         }
@@ -187,7 +188,11 @@ object LiquidStartWave {
                 if (r <= 0f) continue
                 for (k in 3 downTo 1) {
                     paint.strokeWidth = k * 8 * dp
-                    paint.color = Color.argb((26 * fade).toInt(), 245, 214, 132)
+                    paint.color = if (isNova) {
+                        Color.argb((26 * fade).toInt(), 210, 218, 232)
+                    } else {
+                        Color.argb((26 * fade).toInt(), 245, 214, 132)
+                    }
                     canvas.drawCircle(w / 2, h + 40 * dp, r, paint)
                 }
             }
