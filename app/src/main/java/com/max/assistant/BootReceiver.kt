@@ -34,7 +34,14 @@ class BootReceiver : BroadcastReceiver() {
                 Log.e(TAG, "❌ Error restoring reminders on boot: ${e.message}")
             }
 
-            // 2. Do NOT start WakeWordService (microphone/camera FGS) from BOOT_COMPLETED.
+            // 2. Schedule periodic background sync for server notifications & idle reminders
+            try {
+                BackgroundNotificationJobService.schedule(context)
+            } catch (e: Exception) {
+                Log.w(TAG, "⚠️ Failed scheduling BackgroundNotificationJobService on boot: ${e.message}")
+            }
+
+            // 3. Do NOT start WakeWordService (microphone/camera FGS) from BOOT_COMPLETED.
             // Android 15+ (API 35+) forbids launching restricted foreground service types
             // (microphone, camera) from BOOT_COMPLETED broadcast receivers and throws
             // ForegroundServiceStartNotAllowedException. Reminders above are safely restored.

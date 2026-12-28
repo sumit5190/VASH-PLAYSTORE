@@ -944,14 +944,6 @@ private fun ProfileBottomSections(
             .padding(horizontal = 14.dp, vertical = 6.dp)
     ) {
         ProfileRowItem(
-            icon = Icons.Outlined.Key,
-            title = "Gemini API Key",
-            subtitle = if (hasApiKey) "Connected • Google Gemini" else "Not configured",
-            iconTint = if (hasApiKey) proGreen else warnAmber,
-            onClick = { InAppNavigator.navigate(context, "gemini_api") }
-        )
-        ProfileDivider()
-        ProfileRowItem(
             icon = Icons.Outlined.Restore,
             title = "Restore Purchase",
             subtitle = "Sync your Google Play Pro plan",
@@ -2096,89 +2088,48 @@ private fun ProfileSupportAndInfoDialogs(
     }
 
     if (showAboutUsDialog) {
-        AlertDialog(
-            onDismissRequest = onDismissAboutUs,
-            containerColor = if (isDark) Color(0xFF12141C) else Color.White,
-            icon = {
-                Icon(Icons.Outlined.AutoAwesome, null, tint = goldAccent, modifier = Modifier.size(28.dp))
-            },
-            title = {
-                Text("About Vash AI & Max", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = colors.textDark)
-            },
-            text = {
-                Text(
-                    "Vash AI aapka voice-first personal AI companion hai — jisme Max aur Nova milkar aapke roz ke kaam, calls, navigation, shopping, reminders aur smart automation ko aasaan banate hain.\n\nPowered by Google Gemini • 34+ Smart Tools\nApp Version: v$appVersion\nBuilt with care for fast, reliable voice assistance.",
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp,
-                    color = colors.textMuted
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = onDismissAboutUs,
-                    colors = ButtonDefaults.buttonColors(containerColor = goldAccent, contentColor = Color(0xFF0A0B10))
-                ) {
-                    Text("Close", fontWeight = FontWeight.Bold)
-                }
-            }
+        LiquidGlassDialog(
+            title = "About Vash AI & Max",
+            icon = Icons.Outlined.AutoAwesome,
+            accentColor = goldAccent,
+            message = "Vash AI aapka voice-first personal AI companion hai — jisme Max aur Nova milkar aapke roz ke kaam, calls, navigation, shopping, reminders aur smart automation ko aasaan banate hain.\n\nPowered by Google Gemini • 34+ Smart Tools\nApp Version: v$appVersion\nBuilt with care for fast, reliable voice assistance.",
+            confirmText = "Close",
+            onConfirm = onDismissAboutUs,
+            onDismiss = onDismissAboutUs
         )
     }
 
     if (showFaqDialog) {
-        AlertDialog(
-            onDismissRequest = onDismissFaq,
-            containerColor = if (isDark) Color(0xFF12141C) else Color.White,
-            icon = {
-                Icon(Icons.Outlined.Lightbulb, null, tint = goldAccent, modifier = Modifier.size(28.dp))
-            },
-            title = {
-                Text("FAQs & Quick Guide", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = colors.textDark)
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LiquidGlassDialog(
+            title = "FAQs & Quick Guide",
+            icon = Icons.Outlined.Lightbulb,
+            accentColor = goldAccent,
+            confirmText = "Got It",
+            onConfirm = onDismissFaq,
+            onDismiss = onDismissFaq,
+            bodyContent = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(top = 4.dp)
+                ) {
                     Text("1. Free Plan Credits: Roz 100 voice credits milte hain jo midnight par automatic reset hote hain. Paid plans par Unlimited talk milta hai.", fontSize = 12.sp, lineHeight = 17.sp, color = colors.textMuted)
-                    Text("2. Gemini API Key: Features Hub ya Onboarding se apni Google Gemini API key add karke Max & Nova ki full voice power chalayein.", fontSize = 12.sp, lineHeight = 17.sp, color = colors.textMuted)
+                    Text("2. Gemini API Key: Settings se apni Google Gemini API key add karke Max & Nova ki full voice power chalayein.", fontSize = 12.sp, lineHeight = 17.sp, color = colors.textMuted)
                     Text("3. Single-Device Login: Ek Google email ek time par 1 phone mein active rehta hai. Naye phone mein login karne par purana phone auto-logout ho jata hai.", fontSize = 12.sp, lineHeight = 17.sp, color = colors.textMuted)
                     Text("4. Koi aur help chahiye? Profile > Send a Help Request use karein, hamari team 24 hrs mein contact karegi.", fontSize = 12.sp, lineHeight = 17.sp, color = goldAccent)
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = onDismissFaq,
-                    colors = ButtonDefaults.buttonColors(containerColor = goldAccent, contentColor = Color(0xFF0A0B10))
-                ) {
-                    Text("Got It", fontWeight = FontWeight.Bold)
                 }
             }
         )
     }
 
     if (showSecurityInfoDialog) {
-        AlertDialog(
-            onDismissRequest = onDismissSecurityInfo,
-            containerColor = if (isDark) Color(0xFF12141C) else Color.White,
-            icon = {
-                Icon(Icons.Outlined.Security, null, tint = proGreen, modifier = Modifier.size(28.dp))
-            },
-            title = {
-                Text("Account & Device Protection", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = colors.textDark)
-            },
-            text = {
-                Text(
-                    "Aapka Vash AI account (${userEmail.ifBlank { "Google Account" }}) single-device protection ke saath secure hai.\n\nAgar aap kisi naye phone mein same email se login karte hain, toh aapko warning milegi aur confirm karne par purane phone se session automatically logout ho jayega.",
-                    fontSize = 12.5.sp,
-                    lineHeight = 18.sp,
-                    color = colors.textMuted
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = onDismissSecurityInfo,
-                    colors = ButtonDefaults.buttonColors(containerColor = goldAccent, contentColor = Color(0xFF0A0B10))
-                ) {
-                    Text("OK", fontWeight = FontWeight.Bold)
-                }
-            }
+        LiquidGlassDialog(
+            title = "Account & Device Protection",
+            icon = Icons.Outlined.Security,
+            accentColor = proGreen,
+            message = "Aapka Vash AI account (${userEmail.ifBlank { "Google Account" }}) single-device protection ke saath secure hai.\n\nAgar aap kisi naye phone mein same email se login karte hain, toh aapko warning milegi aur confirm karne par purane phone se session automatically logout ho jayega.",
+            confirmText = "OK",
+            onConfirm = onDismissSecurityInfo,
+            onDismiss = onDismissSecurityInfo
         )
     }
 }

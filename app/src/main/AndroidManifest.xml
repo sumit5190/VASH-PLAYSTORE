@@ -264,6 +264,11 @@
         </service>
 
         <service
+            android:name="com.max.assistant.BackgroundNotificationJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <service
             android:name="com.max.assistant.MJAccessibilityService"
             android:exported="true"
             android:label="Vash AI Voice Assistant"

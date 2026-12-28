@@ -1,4 +1,4 @@
-﻿package com.max.assistant
+package com.max.assistant
 
 import android.content.ContentValues
 import android.content.Context
@@ -383,6 +383,14 @@ class DatabaseHelper(context: Context) : SQLiteOpenHelper(
             })
         }
         return jsonArray
+    }
+
+    fun deleteMessages(ids: Collection<Long>) {
+        val validIds = ids.filter { it > 0L }
+        if (validIds.isEmpty()) return
+        val placeholders = validIds.joinToString(",") { "?" }
+        val args = validIds.map { it.toString() }.toTypedArray()
+        writableDatabase.execSQL("DELETE FROM messages WHERE id IN ($placeholders)", args)
     }
 
     fun clearAll() {

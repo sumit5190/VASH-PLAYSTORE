@@ -236,6 +236,9 @@ class MJNotificationListener : NotificationListenerService() {
         val key = sbn.key ?: return
         val pkg = sbn.packageName ?: return
 
+        // Never read or announce our own app's notifications (Max / Nova / server alerts / check-ins)
+        if (pkg == packageName) return
+
         // Intercept regular call notifications for instant accept/reject capability
         val isCallCategory = sbn.notification.category == Notification.CATEGORY_CALL
         val isDialerPkg = pkg in MJAccessibilityService.DIALER_PACKAGES

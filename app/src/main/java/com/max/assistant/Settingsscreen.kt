@@ -1274,6 +1274,8 @@ fun SettingsScreen(
     val yearlyPrice by SubscriptionManager.yearlyPrice.collectAsState()
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showClearOnboardingConfirm by remember { mutableStateOf(false) }
+    var showLogoutConfirm by remember { mutableStateOf(false) }
+    var isLoggingOutDirect by remember { mutableStateOf(false) }
     var showAccessibilityDisclosure by remember { mutableStateOf(false) }
     var isClearingOnboarding by remember { mutableStateOf(false) }
     var deleteError by remember { mutableStateOf<String?>(null) }
@@ -1344,6 +1346,7 @@ fun SettingsScreen(
     // Tool toggles
     var toolCallAnnounce by remember { mutableStateOf(prefs.toolCallAnnounce) }
     var toolNotifications by remember { mutableStateOf(prefs.toolNotifications) }
+    var notificationReadMode by remember { mutableStateOf(prefs.notificationReadMode) }
     var toolCamera by remember { mutableStateOf(prefs.toolCamera) }
     var toolFlashlight by remember { mutableStateOf(prefs.toolFlashlight) }
     var toolWhatsApp by remember { mutableStateOf(prefs.toolWhatsApp) }
@@ -1687,9 +1690,10 @@ fun SettingsScreen(
                     val group3 = listOf(
                         SettingsPage.SCREEN_AWARENESS,
                         SettingsPage.TOOLS_BEHAVIOR,
-                        SettingsPage.PHONE_CONTROL,
-                        SettingsPage.API_INTELLIGENCE
+                        SettingsPage.PHONE_CONTROL
                     ).filter(::matches)
+                    val showClearDataRow = q.isEmpty() || "clear data reset onboarding settings".contains(q)
+                    val showLogoutRow = q.isEmpty() || "logout sign out account".contains(q)
 
                     fun valueFor(page: SettingsPage): String? = when (page) {
                         SettingsPage.GEMINI_API -> if (prefs.googleApiKey.isNotBlank()) "Connected" else "Not set"
@@ -1732,31 +1736,6 @@ fun SettingsScreen(
                                 LiquidSearchBar(
                                     query = searchQuery,
                                     onQueryChange = { searchQuery = it }
-                                )
-
-                                LiquidSegmented(
-                                    selectedIndex = if (isMaxPlan && selectedPersona == "nova") 1 else 0,
-                                    leftLabel = "Max",
-                                    rightLabel = "Nova",
-                                    rightLocked = !isMaxPlan,
-                                    onSelect = { idx ->
-                                        if (idx == 0) {
-                                            selectedPersona = "max"
-                                            prefs.activeAssistantPersona = "max"
-                                            WakeWordService.activeInstance?.switchAssistantPersona("max", speakHandoff = true)
-                                            OnboardingSyncManager.saveFullUserDetailsBackground(context)
-                                        } else {
-                                            if (!isMaxPlan) {
-                                                Toast.makeText(context, "Nova is included in the Max plan", Toast.LENGTH_SHORT).show()
-                                                onOpenSubscription()
-                                            } else {
-                                                selectedPersona = "nova"
-                                                prefs.activeAssistantPersona = "nova"
-                                                WakeWordService.activeInstance?.switchAssistantPersona("nova", speakHandoff = true)
-                                                OnboardingSyncManager.saveFullUserDetailsBackground(context)
-                                            }
-                                        }
-                                    }
                                 )
                             }
                         }
@@ -1802,7 +1781,82 @@ fun SettingsScreen(
                             }
                         }
 
-                        if (group1.isEmpty() && group2.isEmpty() && group3.isEmpty()) {
+                        if (showClearDataRow || showLogoutRow) {
+                            item { Spacer(Modifier.height(9.dp)) }
+                            if (showClearDataRow) {
+                                item(key = "direct_clear_data") {
+                                    LiquidRow(
+                                        icon = Icons.Outlined.Delete,
+                                        iconColor = Color(0xFFD4AF37),
+                                        title = "Clear Data",
+                                        value = "Reset",
+                                        onClick = { showClearOnboardingConfirm = true }
+                                    )
+                                }
+                            }
+                            if (showLogoutRow) {
+                                item(key = "direct_logout") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 12.dp, bottom = 4.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .liquidGlassElastic(
+                                                    shape = RoundedCornerShape(100.dp),
+                                                    intensity = LiquidGlassElasticIntensity.MEDIUM,
+                                                    glowColor = Color(0xFFEF4444)
+                                                )
+                                                .clip(RoundedCornerShape(100.dp))
+                                                .background(
+                                                    Brush.verticalGradient(
+                                                        listOf(
+                                                            Color(0xFFEF4444).copy(alpha = 0.24f),
+                                                            Color(0xFFDC2626).copy(alpha = 0.12f)
+                                                        )
+                                                    ),
+                                                    RoundedCornerShape(100.dp)
+                                                )
+                                                .border(
+                                                    width = 1.dp,
+                                                    brush = Brush.verticalGradient(
+                                                        listOf(
+                                                            Color.White.copy(alpha = 0.36f),
+                                                            Color(0xFFEF4444).copy(alpha = 0.50f)
+                                                        )
+                                                    ),
+                                                    shape = RoundedCornerShape(100.dp)
+                                                )
+                                                .clickable {
+                                                    SoftSwitchSound.playTap(context)
+                                                    showLogoutConfirm = true
+                                                }
+                                                .padding(horizontal = 28.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Lock,
+                                                contentDescription = "Logout",
+                                                tint = Color(0xFFF87171),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "Log Out",
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFFF87171),
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (group1.isEmpty() && group2.isEmpty() && group3.isEmpty() && !showClearDataRow && !showLogoutRow) {
                             item {
                                 Box(
                                     modifier = Modifier
@@ -3497,6 +3551,68 @@ fun SettingsScreen(
                                     ToolToggleRow(Icons.Outlined.DirectionsCar, "Driving Mode", "Auto-reject calls & SMS reply", toolDrivingMode, { toolDrivingMode = it; prefs.toolDrivingMode = it }, HeroOrange, locked = !isProOrMax, lockBadge = "STANDARD+", onLockedClick = onOpenSubscription)
                                     ToolToggleRow(Icons.Outlined.Phone, "Call Announce", "Incoming calls notification", toolCallAnnounce, { toolCallAnnounce = it; prefs.toolCallAnnounce = it }, HeroGreen, locked = isFreePlan, lockBadge = "BASIC+", onLockedClick = onOpenSubscription)
                                     ToolToggleRow(Icons.Outlined.Notifications, "Notifications", "App notifications reader", toolNotifications, { toolNotifications = it; prefs.toolNotifications = it }, HeroPink, locked = isFreePlan, lockBadge = "BASIC+", onLockedClick = onOpenSubscription)
+                                    val notifColors = LocalAppColors.current
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "Notification Read Mode",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = notifColors.textDark
+                                        )
+                                        LiquidSegmented(
+                                            selectedIndex = if (notificationReadMode == "all") 1 else 0,
+                                            onSelect = { idx ->
+                                                val mode = if (idx == 1) "all" else "heading"
+                                                notificationReadMode = mode
+                                                prefs.notificationReadMode = mode
+                                            },
+                                            leftLabel = "Heading Only",
+                                            rightLabel = "Speak All",
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        Text(
+                                            text = if (notificationReadMode == "all") {
+                                                "Max/Nova notification ki heading aur andar ka poora message dono read karega."
+                                            } else {
+                                                "Max/Nova sirf notification ki heading (title) bolega — andar ka message nahi padhega."
+                                            },
+                                            fontSize = 11.sp,
+                                            color = notifColors.textMuted,
+                                            lineHeight = 15.sp
+                                        )
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(Color(0xFF10B981).copy(alpha = 0.08f))
+                                                .border(
+                                                    width = 0.8.dp,
+                                                    color = Color(0xFF10B981).copy(alpha = 0.28f),
+                                                    shape = RoundedCornerShape(10.dp)
+                                                )
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Lock,
+                                                contentDescription = null,
+                                                tint = Color(0xFF10B981),
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = "Privacy Note: Hum koi bhi notification store nahi karte. Aapka data kahin save nahi hota aur privacy fully secure rehti hai.",
+                                                fontSize = 10.5.sp,
+                                                color = notifColors.textMuted,
+                                                lineHeight = 14.sp
+                                            )
+                                        }
+                                    }
                                     ToolToggleRow(Icons.Outlined.CameraAlt, "Camera", "Camera & photo control", toolCamera, { toolCamera = it; prefs.toolCamera = it }, HeroBlue, locked = !isProOrMax, lockBadge = "STANDARD+", onLockedClick = onOpenSubscription)
                                     ToolToggleRow(Icons.Outlined.Lightbulb, "Flashlight", "Torch control", toolFlashlight, { toolFlashlight = it; prefs.toolFlashlight = it }, HeroPurple)
                                     ToolToggleRow(Icons.Outlined.Chat, "WhatsApp", "WhatsApp messages", toolWhatsApp, { toolWhatsApp = it; prefs.toolWhatsApp = it }, HeroGreen, locked = isFreePlan, lockBadge = "BASIC+", onLockedClick = onOpenSubscription)
@@ -4383,39 +4499,18 @@ fun SettingsScreen(
     }
 
     if (showPrivacyShieldDisclosure) {
-        val dialogColors = LocalAppColors.current
-        AlertDialog(
-            onDismissRequest = { showPrivacyShieldDisclosure = false },
-            containerColor = if (dialogColors.isDark) Color(0xFF14161D) else Color.White,
-            title = {
-                Text(
-                    "Camera Privacy Notice",
-                    fontWeight = FontWeight.Bold,
-                    color = dialogColors.textDark
-                )
+        LiquidGlassDialog(
+            title = "Camera Privacy Notice",
+            icon = Icons.Outlined.CameraAlt,
+            accentColor = Color(0xFFD4AF37),
+            message = "Look-Away Privacy Shield uses the front camera strictly on your device to detect head angle and eye state. No photos, videos, or frames are ever saved or uploaded.",
+            confirmText = "Allow Camera",
+            cancelText = "Not Now",
+            onConfirm = {
+                showPrivacyShieldDisclosure = false
+                privacyCameraPermLauncher.launch(android.Manifest.permission.CAMERA)
             },
-            text = {
-                Text(
-                    "Look-Away Privacy Shield uses the front camera strictly on your device to detect head angle and eye state. No photos, videos, or frames are ever saved or uploaded.",
-                    fontSize = 13.sp,
-                    color = dialogColors.textMuted
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showPrivacyShieldDisclosure = false
-                        privacyCameraPermLauncher.launch(android.Manifest.permission.CAMERA)
-                    }
-                ) {
-                    Text("Allow Camera", color = Color(0xFFD4AF37), fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showPrivacyShieldDisclosure = false }) {
-                    Text("Not Now", color = dialogColors.textMuted)
-                }
-            }
+            onDismiss = { showPrivacyShieldDisclosure = false }
         )
     }
 
@@ -4486,55 +4581,48 @@ fun SettingsScreen(
     }
 
     if (showClearOnboardingConfirm) {
-        val dialogColors = LocalAppColors.current
-        val dialogAccent = dialogColors.glowColor
-        AlertDialog(
-            onDismissRequest = { if (!isClearingOnboarding) showClearOnboardingConfirm = false },
-            containerColor = if (dialogColors.isDark) Color(0xFF12141C) else Color.White,
-            title = {
-                Text(
-                    text = "Clear Onboarding Data?",
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = dialogColors.textDark
-                )
-            },
-            text = {
-                Text(
-                    text = "Yeh sirf aapki onboarding details (name, language, call name aur setup steps) clear karega aur aapko wapas Onboarding par le jayega. Aapka active plan (${activePlan.title}) wahi rahega.",
-                    fontSize = 13.sp,
-                    color = dialogColors.textMuted
-                )
-            },
-            confirmButton = {
-                Button(
-                    enabled = !isClearingOnboarding,
-                    onClick = {
-                        isClearingOnboarding = true
-                        scope.launch {
-                            OnboardingSyncManager.clearOnboardingDataOnly(context)
-                            isClearingOnboarding = false
-                            showClearOnboardingConfirm = false
-                            onOnboardingCleared()
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = dialogAccent)
-                ) {
-                    Text(
-                        text = if (isClearingOnboarding) "Clearing..." else "Clear & Restart",
-                        color = dialogColors.onAccent,
-                        fontWeight = FontWeight.Bold
-                    )
+        LiquidGlassDialog(
+            title = "Clear Onboarding Data?",
+            icon = Icons.Outlined.Delete,
+            accentColor = Color(0xFFD4AF37),
+            message = "Yeh sirf aapki onboarding details (name, language, call name aur setup steps) clear karega aur aapko wapas Onboarding par le jayega. Aapka active plan (${activePlan.title}) wahi rahega.",
+            confirmText = "Clear & Restart",
+            cancelText = "Cancel",
+            isLoading = isClearingOnboarding,
+            onConfirm = {
+                isClearingOnboarding = true
+                scope.launch {
+                    OnboardingSyncManager.clearOnboardingDataOnly(context)
+                    isClearingOnboarding = false
+                    showClearOnboardingConfirm = false
+                    onOnboardingCleared()
                 }
             },
-            dismissButton = {
-                TextButton(
-                    enabled = !isClearingOnboarding,
-                    onClick = { showClearOnboardingConfirm = false }
-                ) {
-                    Text("Cancel", color = dialogColors.textMuted)
+            onDismiss = { if (!isClearingOnboarding) showClearOnboardingConfirm = false }
+        )
+    }
+
+    if (showLogoutConfirm) {
+        LiquidGlassDialog(
+            title = "Sign Out?",
+            icon = Icons.Outlined.Lock,
+            accentColor = Color(0xFFEF4444),
+            message = "Are you sure you want to log out of your Vash AI account on this device?",
+            confirmText = "Sign Out",
+            cancelText = "Cancel",
+            confirmGradient = listOf(Color(0xFFF87171), Color(0xFFDC2626), Color(0xFF991B1B)),
+            confirmTextColor = Color.White,
+            isLoading = isLoggingOutDirect,
+            onConfirm = {
+                isLoggingOutDirect = true
+                scope.launch {
+                    AuthManager.signOutAndAwait(context)
+                    isLoggingOutDirect = false
+                    showLogoutConfirm = false
+                    onLoggedOut()
                 }
-            }
+            },
+            onDismiss = { if (!isLoggingOutDirect) showLogoutConfirm = false }
         )
     }
 }

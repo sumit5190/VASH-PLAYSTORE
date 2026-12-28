@@ -292,94 +292,42 @@ fun LoginScreen(
         if (!pendingConflictIdToken.isNullOrBlank()) {
             val deviceLabel = conflictDeviceModel.ifBlank { "other phone" }
             val emailLabel = conflictEmail.ifBlank { "this account" }
-            AlertDialog(
-                onDismissRequest = {
+            LiquidGlassDialog(
+                title = "Already Logged In",
+                icon = Icons.Outlined.Lock,
+                accentColor = VashAuthColors.Gold,
+                message = "Is email ($emailLabel) se already ek phone ($deviceLabel) mein Max active hai.\n\nAgar aap yahan login karoge toh pichhle phone se logout ho jayega — aur jaise hi us phone mein Max open hoga, wo automatic logout ho jayega.",
+                confirmText = "Switch Device",
+                cancelText = "Cancel",
+                isLoading = isLoading,
+                onConfirm = {
+                    val token = pendingConflictIdToken ?: return@LiquidGlassDialog
+                    isLoading = true
+                    errorMsg = null
+                    infoMsg = null
+                    scope.launch {
+                        val res = AuthManager.signInWithGoogleIdToken(
+                            context = context,
+                            idToken = token,
+                            forceSwitchDevice = true
+                        )
+                        isLoading = false
+                        pendingConflictIdToken = null
+                        if (res.success) {
+                            if (pendingConflictPhotoUrl.isNotBlank()) {
+                                prefs.userPhotoUrl = pendingConflictPhotoUrl
+                            }
+                            pendingConflictPhotoUrl = ""
+                            onLoginSuccess()
+                        } else {
+                            errorMsg = res.errorMessage ?: "Unable to switch device. Please tap Continue with Google again."
+                        }
+                    }
+                },
+                onDismiss = {
                     if (!isLoading) {
                         pendingConflictIdToken = null
                         errorMsg = "Is email ($emailLabel) se already ek phone ($deviceLabel) mein login hai. Pehle wahan logout karo, phir yahan login kar sakte ho."
-                    }
-                },
-                containerColor = VashAuthColors.SheetSurface,
-                icon = {
-                    Icon(
-                        imageVector = Icons.Outlined.Lock,
-                        contentDescription = "Already Logged In",
-                        tint = VashAuthColors.Gold,
-                        modifier = Modifier.size(28.dp)
-                    )
-                },
-                title = {
-                    Text(
-                        text = "Already Logged In",
-                        fontFamily = AppFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp,
-                        color = VashAuthColors.Ivory
-                    )
-                },
-                text = {
-                    Text(
-                        text = "Is email ($emailLabel) se already ek phone ($deviceLabel) mein Max active hai.\n\nAgar aap yahan login karoge toh pichhle phone se logout ho jayega — aur jaise hi us phone mein Max open hoga, wo automatic logout ho jayega.",
-                        fontFamily = AppFontFamily,
-                        fontSize = 13.sp,
-                        lineHeight = 19.sp,
-                        color = VashAuthColors.SoftGrey
-                    )
-                },
-                confirmButton = {
-                    Button(
-                        enabled = !isLoading,
-                        onClick = {
-                            val token = pendingConflictIdToken ?: return@Button
-                            isLoading = true
-                            errorMsg = null
-                            infoMsg = null
-                            scope.launch {
-                                val res = AuthManager.signInWithGoogleIdToken(
-                                    context = context,
-                                    idToken = token,
-                                    forceSwitchDevice = true
-                                )
-                                isLoading = false
-                                pendingConflictIdToken = null
-                                if (res.success) {
-                                    if (pendingConflictPhotoUrl.isNotBlank()) {
-                                        prefs.userPhotoUrl = pendingConflictPhotoUrl
-                                    }
-                                    pendingConflictPhotoUrl = ""
-                                    onLoginSuccess()
-                                } else {
-                                    errorMsg = res.errorMessage ?: "Unable to switch device. Please tap Continue with Google again."
-                                }
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = VashAuthColors.Champagne,
-                            contentColor = VashAuthColors.PureBlack
-                        ),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text(
-                            text = if (isLoading) "Switching..." else "Last Phone Se Logout & Login",
-                            fontFamily = AppFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.5.sp
-                        )
-                    }
-                },
-                dismissButton = {
-                    TextButton(
-                        enabled = !isLoading,
-                        onClick = {
-                            pendingConflictIdToken = null
-                            errorMsg = "Is email ($emailLabel) se already ek phone ($deviceLabel) mein login hai. Pehle wahan logout karo, phir yahan login kar sakte ho."
-                        }
-                    ) {
-                        Text(
-                            text = "Cancel",
-                            fontFamily = AppFontFamily,
-                            color = VashAuthColors.SoftGrey
-                        )
                     }
                 }
             )

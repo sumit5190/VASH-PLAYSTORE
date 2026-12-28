@@ -1443,11 +1443,21 @@ class WakeWordService : Service(),
     }
 
     private suspend fun buildNotifMessage(appName: String, title: String, body: String): String {
-        val senderInfo = when {
-            title.isNotBlank() && body.isNotBlank() -> "$title ka message: \"$body\""
-            title.isNotBlank() -> "$title se notification aaya hai"
-            body.isNotBlank() -> "message aaya: \"$body\""
-            else -> "notification aaya hai"
+        val readMode = prefs.notificationReadMode.lowercase().trim()
+        val headingOnly = readMode != "all"
+
+        val senderInfo = if (headingOnly) {
+            when {
+                title.isNotBlank() -> "$title se notification aaya hai"
+                else -> "ek naya notification aaya hai"
+            }
+        } else {
+            when {
+                title.isNotBlank() && body.isNotBlank() -> "$title ka message: \"$body\""
+                title.isNotBlank() -> "$title se notification aaya hai"
+                body.isNotBlank() -> "message aaya: \"$body\""
+                else -> "notification aaya hai"
+            }
         }
         val callName = prefs.callName
         val hinglishMsg = "$callName, $appName pe $senderInfo."
@@ -2310,6 +2320,7 @@ class WakeWordService : Service(),
 
     fun resetUserInteractionTime() {
         lastUserSpokenOrInteractedTime = System.currentTimeMillis()
+        ProactiveIdleNotifier.recordInteraction(this)
     }
 
     private fun startProactiveIdleCheck() {

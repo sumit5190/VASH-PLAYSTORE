@@ -816,4 +816,29 @@ class AppPreferences(context: Context) {
     var privacyShieldSensitivity: String
         get() = prefs.getString("privacy_shield_sensitivity", "MEDIUM") ?: "MEDIUM"
         set(value) = prefs.edit().putString("privacy_shield_sensitivity", value).apply()
+
+    // ══════════════════════════════════════════════════════
+    // NOTIFICATION READING MODE & PROACTIVE IDLE REMINDERS
+    // ══════════════════════════════════════════════════════
+
+    /** "heading" = read only app name & title, "all" = read title + inner message body */
+    var notificationReadMode: String
+        get() = prefs.getString("notification_read_mode", "heading") ?: "heading"
+        set(value) = prefs.edit().putString("notification_read_mode", value).apply()
+
+    var lastUserTalkMs: Long
+        get() = prefs.getLong("last_user_talk_ms", 0L)
+        set(value) = prefs.edit().putLong("last_user_talk_ms", value).apply()
+
+    var proactiveNotifDate: String
+        get() = prefs.getString("proactive_notif_date", "") ?: ""
+        set(value) = prefs.edit().putString("proactive_notif_date", value).apply()
+
+    var proactiveNotifCount: Int
+        get() = prefs.getInt("proactive_notif_count", 0)
+        set(value) = prefs.edit().putInt("proactive_notif_count", value).apply()
+
+    var proactiveNotifLastSentMs: Long
+        get() = prefs.getLong("proactive_notif_last_sent_ms", 0L)
+        set(value) = prefs.edit().putLong("proactive_notif_last_sent_ms", value).apply()
 }

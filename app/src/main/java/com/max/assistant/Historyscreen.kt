@@ -1,5 +1,6 @@
 package com.max.assistant
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.draw.shadow
 
 import androidx.compose.animation.*
@@ -7,7 +8,9 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,9 +22,20 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -529,197 +543,791 @@ private fun ChatEmptyState(
 }
 
 // ─────────────────────────────────────────────────────────────
+//  DATE-WISE GROUPING HELPERS & LIQUID GLASS DATE CARD
+// ─────────────────────────────────────────────────────────────
+
+private data class ChatDayGroup(
+    val dateKey: String,
+    val dayNumber: String,
+    val monthShort: String,
+    val title: String,
+    val lastTimeLabel: String,
+    val lastPreview: String,
+    val lastRole: String,
+    val messages: List<Message>
+)
+
+private fun formatDateKey(timestamp: Long): String =
+    SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(timestamp))
+
+private fun groupMessagesByDate(messages: List<Message>): List<ChatDayGroup> {
+    if (messages.isEmpty()) return emptyList()
+    val keyFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+    val dayFmt = SimpleDateFormat("dd", Locale.US)
+    val monthFmt = SimpleDateFormat("MMM", Locale.US)
+    val fullFmt = SimpleDateFormat("d MMM yyyy", Locale.US)
+    val timeFmt = SimpleDateFormat("hh:mm a", Locale.US)
+
+    val cal = Calendar.getInstance()
+    val todayKey = keyFmt.format(cal.time)
+    cal.add(Calendar.DAY_OF_YEAR, -1)
+    val yesterdayKey = keyFmt.format(cal.time)
+
+    return messages
+        .groupBy { keyFmt.format(Date(if (it.timestamp > 0L) it.timestamp else System.currentTimeMillis())) }
+        .entries
+        .sortedByDescending { it.key }
+        .map { (dateKey, dayMsgs) ->
+            val sortedMsgs = dayMsgs.sortedBy { it.timestamp }
+            val refTs = sortedMsgs.last().timestamp.takeIf { it > 0L } ?: System.currentTimeMillis()
+            val refDate = Date(refTs)
+            val title = when (dateKey) {
+                todayKey -> "Today"
+                yesterdayKey -> "Yesterday"
+                else -> fullFmt.format(refDate)
+            }
+            val last = sortedMsgs.last()
+            val previewText = last.content.replace("\n", " ").trim().ifBlank { "Conversation" }
+            ChatDayGroup(
+                dateKey = dateKey,
+                dayNumber = dayFmt.format(refDate),
+                monthShort = monthFmt.format(refDate).uppercase(Locale.US),
+                title = title,
+                lastTimeLabel = timeFmt.format(refDate),
+                lastPreview = previewText,
+                lastRole = last.role,
+                messages = sortedMsgs
+            )
+        }
+}
+
+@Composable
+private fun DateGroupGlassCard(
+    group: ChatDayGroup,
+    goldAccent: Color,
+    onClick: () -> Unit
+) {
+    val colors = LocalAppColors.current
+    val isDark = colors.isDark
+    val cardShape = RoundedCornerShape(20.dp)
+    val titleColor = if (isDark) Color(0xFFFFFFFF) else Color(0xFF0F172A)
+    val prefix = if (group.lastRole == "user") "You: " else "Vash: "
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlassElastic(
+                shape = cardShape,
+                intensity = LiquidGlassElasticIntensity.MEDIUM,
+                glowColor = goldAccent
+            )
+            .shadow(
+                elevation = if (isDark) 5.dp else 2.dp,
+                shape = cardShape,
+                ambientColor = Color.Black.copy(alpha = if (isDark) 0.24f else 0.08f),
+                spotColor = Color.Black.copy(alpha = if (isDark) 0.24f else 0.08f)
+            )
+            .clip(cardShape)
+            .background(
+                Brush.linearGradient(
+                    if (isDark) {
+                        listOf(Color(0x30FFFFFF), Color(0x18FFFFFF), Color(0x14D4AF37))
+                    } else {
+                        listOf(Color(0x88FFFFFF), Color(0x55F8FAFC), Color(0x38F6E4B0))
+                    }
+                )
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = if (isDark) 0.65f else 0.95f),
+                        goldAccent.copy(alpha = if (isDark) 0.36f else 0.45f),
+                        Color.White.copy(alpha = if (isDark) 0.30f else 0.70f)
+                    )
+                ),
+                shape = cardShape
+            )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Date pill badge
+        Column(
+            modifier = Modifier
+                .size(width = 48.dp, height = 50.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            goldAccent.copy(alpha = if (isDark) 0.28f else 0.22f),
+                            goldAccent.copy(alpha = if (isDark) 0.08f else 0.08f)
+                        )
+                    )
+                )
+                .border(
+                    width = 0.8.dp,
+                    color = goldAccent.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(14.dp)
+                ),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = group.dayNumber,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = if (isDark) Color(0xFFF7E3A8) else Color(0xFF8A6500),
+                lineHeight = 18.sp
+            )
+            Text(
+                text = group.monthShort,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (isDark) Color.White.copy(alpha = 0.78f) else Color(0xFF64748B),
+                letterSpacing = 0.9.sp
+            )
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = group.title,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = titleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(goldAccent.copy(alpha = 0.16f))
+                        .border(0.6.dp, goldAccent.copy(alpha = 0.42f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "${group.messages.size} msgs",
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isDark) Color(0xFFF5DF9A) else Color(0xFF8A6500)
+                    )
+                }
+            }
+            Text(
+                text = "$prefix${group.lastPreview}",
+                fontSize = 12.sp,
+                color = colors.textMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = group.lastTimeLabel,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Medium,
+                color = colors.textMuted
+            )
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = "Open day chat",
+                tint = goldAccent.copy(alpha = 0.9f),
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────
 //  HISTORY / CHAT SCREEN
 // ─────────────────────────────────────────────────────────────
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HistoryScreen(
     messages: List<Message>,
     onClearHistory: () -> Unit,
+    onDeleteMessages: (List<Message>) -> Unit = {},
     onSendMessage: (String) -> Unit = {},
     isProcessing: Boolean = false
 ) {
     val colors = LocalAppColors.current
     val goldAccent = if (colors.isDark) Color(0xFFD4AF37) else colors.glowColor
     val reduceMotion = Motion.isReduceMotion()
-    val listState = rememberLazyListState()
-    var hasInitialScrolled by remember { mutableStateOf(false) }
-    val initialMessageCount = remember { messages.size }
+    val haptic = LocalHapticFeedback.current
+    val todayKey = remember { formatDateKey(System.currentTimeMillis()) }
 
-    // Only auto-scroll smoothly when the user is already near the bottom
-    val isNearBottom by remember {
-        derivedStateOf {
-            val info = listState.layoutInfo
-            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-            info.totalItemsCount == 0 || lastVisible >= info.totalItemsCount - 3
+    val dayGroups = remember(messages) { groupMessagesByDate(messages) }
+    var selectedDateKey by remember { mutableStateOf<String?>(null) }
+    var isSelectionMode by remember { mutableStateOf(false) }
+    var selectedMsgKeys by remember { mutableStateOf(setOf<String>()) }
+    var showClearAllConfirm by remember { mutableStateOf(false) }
+    var showDeleteSelectedConfirm by remember { mutableStateOf(false) }
+
+    fun messageStableKey(msg: Message, idx: Int): String =
+        if (msg.id > 0L) "msg_${msg.id}" else "live_${msg.role}_${idx}_${msg.content.hashCode()}"
+
+    // Exit selection mode when switching dates
+    LaunchedEffect(selectedDateKey) {
+        isSelectionMode = false
+        selectedMsgKeys = emptySet()
+    }
+
+    // If selected date disappears (e.g., after Clear), go back to date list
+    LaunchedEffect(dayGroups) {
+        if (selectedDateKey != null && dayGroups.none { it.dateKey == selectedDateKey } && !(selectedDateKey == todayKey && isProcessing)) {
+            selectedDateKey = null
         }
     }
 
-    LaunchedEffect(messages.size, isProcessing) {
-        if (messages.isNotEmpty()) {
-            // +1 for header item, +1 for DateDivider
-            val targetIdx = (messages.size + 1 + (if (isProcessing) 1 else 0)).coerceAtLeast(0)
-            if (!hasInitialScrolled) {
-                listState.scrollToItem(targetIdx)
-                hasInitialScrolled = true
-            } else if (isNearBottom) {
-                if (reduceMotion) listState.scrollToItem(targetIdx)
-                else listState.animateScrollToItem(targetIdx)
-            }
+    // Back button exits selection mode first, then returns from day chat to date list
+    BackHandler(enabled = selectedDateKey != null || isSelectionMode) {
+        if (isSelectionMode) {
+            isSelectionMode = false
+            selectedMsgKeys = emptySet()
+        } else {
+            selectedDateKey = null
         }
+    }
+
+    val handleSend: (String) -> Unit = { text ->
+        isSelectionMode = false
+        selectedMsgKeys = emptySet()
+        selectedDateKey = todayKey
+        onSendMessage(text)
+    }
+
+    val crimson = Color(0xFFEF4444)
+
+    if (showClearAllConfirm) {
+        LiquidGlassDialog(
+            title = "Clear All Chats?",
+            icon = Icons.Outlined.DeleteOutline,
+            accentColor = crimson,
+            message = "Kya aap saari dates ki chat history permanently delete karna chahte ho?",
+            confirmText = "Delete All",
+            cancelText = "Cancel",
+            confirmGradient = listOf(Color(0xFFF87171), Color(0xFFDC2626), Color(0xFF991B1B)),
+            confirmTextColor = Color.White,
+            onConfirm = {
+                showClearAllConfirm = false
+                onClearHistory()
+            },
+            onDismiss = { showClearAllConfirm = false }
+        )
+    }
+
+    if (showDeleteSelectedConfirm) {
+        val activeGroup = dayGroups.find { it.dateKey == selectedDateKey }
+        val activeMsgs = activeGroup?.messages ?: emptyList()
+        val toDelete = activeMsgs.filterIndexed { idx, msg -> messageStableKey(msg, idx) in selectedMsgKeys }
+        val count = toDelete.size
+        LiquidGlassDialog(
+            title = if (count == 1) "Delete Message?" else "Delete $count Messages?",
+            icon = Icons.Outlined.DeleteOutline,
+            accentColor = crimson,
+            message = "Selected chat messages permanently delete ho jayenge.",
+            confirmText = "Delete",
+            cancelText = "Cancel",
+            confirmGradient = listOf(Color(0xFFF87171), Color(0xFFDC2626), Color(0xFF991B1B)),
+            confirmTextColor = Color.White,
+            onConfirm = {
+                showDeleteSelectedConfirm = false
+                if (toDelete.isNotEmpty()) {
+                    onDeleteMessages(toDelete)
+                }
+                isSelectionMode = false
+                selectedMsgKeys = emptySet()
+            },
+            onDismiss = { showDeleteSelectedConfirm = false }
+        )
     }
 
     Column(
         modifier = Modifier.fillMaxSize()
     ) {
-        // ── ALL CONTENT (HEADER + DIVIDER + MESSAGES) SCROLLS ──
-        LazyColumn(
-            state = listState,
+        AnimatedContent(
+            targetState = selectedDateKey,
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
-                .rubberStretchScrollFeedback(),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 18.dp)
-        ) {
-            item(key = "chat_header") {
-                Column(
+                .fillMaxWidth(),
+            transitionSpec = {
+                if (reduceMotion) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else if (targetState != null) {
+                    // Forward: entering day detail from right
+                    (slideInHorizontally(Motion.MoveOffsetSpring) { it / 3 } + fadeIn(Motion.FadeSpec)) togetherWith
+                        (slideOutHorizontally(Motion.MoveOffsetSpring) { -it / 5 } + fadeOut(Motion.FadeSpec))
+                } else {
+                    // Back: returning to date list from left
+                    (slideInHorizontally(Motion.MoveOffsetSpring) { -it / 5 } + fadeIn(Motion.FadeSpec)) togetherWith
+                        (slideOutHorizontally(Motion.MoveOffsetSpring) { it / 3 } + fadeOut(Motion.FadeSpec))
+                }
+            },
+            label = "chat_date_nav"
+        ) { activeDateKey ->
+            if (activeDateKey == null) {
+                // ── DATE LIST VIEW ────────────────────────────────────
+                LazyColumn(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
+                        .fillMaxSize()
+                        .rubberStretchScrollFeedback(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 18.dp)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 2.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF0A0B10), CircleShape)
-                                    .border(1.1.dp, goldAccent.copy(alpha = 0.7f), CircleShape)
-                            ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.app_logo),
-                                    contentDescription = "Vash AI",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize().clip(CircleShape)
-                                )
-                            }
-                            Column {
-                                Text(
-                                    text = "Vash Chat".localize(),
-                                    fontSize = 19.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colors.textDark,
-                                    letterSpacing = (-0.3).sp
-                                )
-                                Text(
-                                    text = if (messages.isEmpty()) "Ready to assist" else "${messages.size} messages",
-                                    fontSize = 11.sp,
-                                    color = colors.textMuted,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                        }
-
-                        AnimatedVisibility(
-                            visible = messages.isNotEmpty(),
-                            enter = fadeIn(tween(260)) + scaleIn(tween(260)),
-                            exit = fadeOut(tween(180)) + scaleOut(tween(180))
+                    item(key = "chat_dates_header") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .statusBarsPadding()
                         ) {
                             Row(
                                 modifier = Modifier
-                                    .novaInteractiveTouch { onClearHistory() }
-                                    .novaSmokedGlass(radius = 14.dp, accent = goldAccent)
-                                    .padding(horizontal = 12.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 2.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.DeleteOutline,
-                                    contentDescription = "Clear",
-                                    tint = Color(0xFFF87171),
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Text(
-                                    text = "Clear".localize(),
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colors.textDark
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF0A0B10), CircleShape)
+                                            .border(1.1.dp, goldAccent.copy(alpha = 0.7f), CircleShape)
+                                    ) {
+                                        Image(
+                                            painter = painterResource(id = R.drawable.app_logo),
+                                            contentDescription = "Vash AI",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize().clip(CircleShape)
+                                        )
+                                    }
+                                    Column {
+                                        Text(
+                                            text = "Vash Chat".localize(),
+                                            fontSize = 19.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.textDark,
+                                            letterSpacing = (-0.3).sp
+                                        )
+                                        Text(
+                                            text = if (messages.isEmpty()) "Ready to assist"
+                                            else "${dayGroups.size} ${if (dayGroups.size == 1) "day" else "days"} • ${messages.size} messages",
+                                            fontSize = 11.sp,
+                                            color = colors.textMuted,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                }
+
+                                AnimatedVisibility(
+                                    visible = messages.isNotEmpty(),
+                                    enter = fadeIn(tween(260)) + scaleIn(tween(260)),
+                                    exit = fadeOut(tween(180)) + scaleOut(tween(180))
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .novaInteractiveTouch { showClearAllConfirm = true }
+                                            .novaSmokedGlass(radius = 14.dp, accent = goldAccent)
+                                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.DeleteOutline,
+                                            contentDescription = "Clear",
+                                            tint = Color(0xFFF87171),
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = "Clear".localize(),
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = colors.textDark
+                                        )
+                                    }
+                                }
+                            }
+
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(0.6.dp)
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(Color.Transparent, goldAccent.copy(alpha = 0.35f), Color.Transparent)
+                                        )
+                                    )
+                            )
+                            Spacer(Modifier.height(4.dp))
+                        }
+                    }
+
+                    if (dayGroups.isEmpty() && !isProcessing) {
+                        item(key = "chat_empty", contentType = "empty") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 420.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                ChatEmptyState(
+                                    goldAccent = goldAccent,
+                                    onQuickPrompt = handleSend
                                 )
                             }
                         }
-                    }
-
-                    // Hairline gold divider
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(0.6.dp)
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(Color.Transparent, goldAccent.copy(alpha = 0.35f), Color.Transparent)
-                                )
+                    } else {
+                        item(key = "chat_dates_label", contentType = "label") {
+                            Text(
+                                text = "CHAT HISTORY BY DATE",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = goldAccent.copy(alpha = 0.85f),
+                                letterSpacing = 1.4.sp,
+                                modifier = Modifier.padding(start = 4.dp, top = 2.dp)
                             )
-                    )
-                    Spacer(Modifier.height(6.dp))
-                }
-            }
+                        }
 
-            if (messages.isEmpty() && !isProcessing) {
-                item(key = "chat_empty", contentType = "empty") {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 420.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        ChatEmptyState(
-                            goldAccent = goldAccent,
-                            onQuickPrompt = onSendMessage
-                        )
+                        items(
+                            items = dayGroups,
+                            key = { "day_${it.dateKey}" },
+                            contentType = { "day_card" }
+                        ) { group ->
+                            DateGroupGlassCard(
+                                group = group,
+                                goldAccent = goldAccent,
+                                onClick = { selectedDateKey = group.dateKey }
+                            )
+                        }
                     }
                 }
             } else {
-                item(key = "chat_date_divider", contentType = "divider") {
-                    DateDivider("TODAY".localize(), goldAccent = goldAccent)
-                }
+                // ── SELECTED DAY CHAT DETAIL VIEW ─────────────────────
+                val group = dayGroups.find { it.dateKey == activeDateKey }
+                val dayMessages = group?.messages ?: emptyList()
+                val dayTitle = group?.title ?: if (activeDateKey == todayKey) "Today" else activeDateKey
+                val showThinkingHere = isProcessing && activeDateKey == todayKey
 
-                items(
-                    count = messages.size,
-                    key = { idx ->
-                        val msg = messages[idx]
-                        if (msg.id > 0L) "msg_${msg.id}" else "live_${msg.role}_${idx}_${msg.content.hashCode()}"
-                    },
-                    contentType = { idx -> messages[idx].role }
-                ) { idx ->
-                    val msg = messages[idx]
-                    val isNewMessage = idx >= initialMessageCount && !reduceMotion
-                    if (isNewMessage) {
-                        var shown by remember { mutableStateOf(false) }
-                        LaunchedEffect(Unit) { shown = true }
-                        AnimatedVisibility(
-                            visible = shown,
-                            enter = fadeIn(Motion.FadeSpec) + slideInVertically(Motion.MoveOffsetSpring) { it / 3 }
-                        ) {
-                            ChatGlassBubble(msg = msg, goldAccent = goldAccent)
-                        }
-                    } else {
-                        ChatGlassBubble(msg = msg, goldAccent = goldAccent)
+                val listState = rememberLazyListState()
+                var hasInitialScrolled by remember(activeDateKey) { mutableStateOf(false) }
+                val initialCount = remember(activeDateKey) { dayMessages.size }
+
+                val isNearBottom by remember {
+                    derivedStateOf {
+                        val info = listState.layoutInfo
+                        val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+                        info.totalItemsCount == 0 || lastVisible >= info.totalItemsCount - 3
                     }
                 }
 
-                if (isProcessing) {
-                    item(key = "chat_thinking", contentType = "thinking") {
-                        ThinkingIndicatorBubble(goldAccent = goldAccent)
+                LaunchedEffect(activeDateKey, dayMessages.size, showThinkingHere) {
+                    if (dayMessages.isNotEmpty()) {
+                        val targetIdx = (dayMessages.size + 1 + (if (showThinkingHere) 1 else 0)).coerceAtLeast(0)
+                        if (!hasInitialScrolled) {
+                            listState.scrollToItem(targetIdx)
+                            hasInitialScrolled = true
+                        } else if (isNearBottom) {
+                            if (reduceMotion) listState.scrollToItem(targetIdx)
+                            else listState.animateScrollToItem(targetIdx)
+                        }
+                    }
+                }
+
+                val jiggleTransition = if (isSelectionMode && !reduceMotion) {
+                    rememberInfiniteTransition(label = "ios_chat_jiggle")
+                } else null
+                val jigglePhase = jiggleTransition?.animateFloat(
+                    initialValue = -1f,
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 155, easing = LinearEasing),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "jiggle_rot"
+                )
+
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .rubberStretchScrollFeedback(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 18.dp)
+                ) {
+                    item(key = "day_chat_header") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .statusBarsPadding()
+                        ) {
+                            if (isSelectionMode) {
+                                val allKeys = dayMessages.mapIndexed { idx, msg -> messageStableKey(msg, idx) }.toSet()
+                                val allSelected = allKeys.isNotEmpty() && selectedMsgKeys.size >= allKeys.size
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 2.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .novaInteractiveTouch {
+                                                isSelectionMode = false
+                                                selectedMsgKeys = emptySet()
+                                            }
+                                            .novaSmokedGlass(radius = 19.dp, accent = goldAccent),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Cancel selection",
+                                            tint = colors.textDark,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = "${selectedMsgKeys.size} selected",
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.textDark,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .novaInteractiveTouch {
+                                                selectedMsgKeys = if (allSelected) emptySet() else allKeys
+                                            }
+                                            .novaSmokedGlass(radius = 14.dp, accent = goldAccent)
+                                            .padding(horizontal = 11.dp, vertical = 7.dp)
+                                    ) {
+                                        Text(
+                                            text = if (allSelected) "None" else "All",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = goldAccent
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .novaInteractiveTouch {
+                                                if (selectedMsgKeys.isNotEmpty()) {
+                                                    showDeleteSelectedConfirm = true
+                                                }
+                                            }
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(crimson.copy(alpha = if (selectedMsgKeys.isNotEmpty()) 0.22f else 0.10f))
+                                            .border(
+                                                0.9.dp,
+                                                crimson.copy(alpha = if (selectedMsgKeys.isNotEmpty()) 0.65f else 0.25f),
+                                                RoundedCornerShape(14.dp)
+                                            )
+                                            .padding(horizontal = 11.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.DeleteOutline,
+                                            contentDescription = "Delete selected",
+                                            tint = if (selectedMsgKeys.isNotEmpty()) Color(0xFFF87171) else colors.textMuted,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = "Delete",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (selectedMsgKeys.isNotEmpty()) Color(0xFFF87171) else colors.textMuted
+                                        )
+                                    }
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 2.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .novaInteractiveTouch { selectedDateKey = null }
+                                            .novaSmokedGlass(radius = 19.dp, accent = goldAccent),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                            contentDescription = "Back to dates",
+                                            tint = colors.textDark,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = dayTitle,
+                                            fontSize = 18.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colors.textDark,
+                                            letterSpacing = (-0.3).sp
+                                        )
+                                        Text(
+                                            text = "${dayMessages.size} ${if (dayMessages.size == 1) "message" else "messages"} • Hold to select",
+                                            fontSize = 11.sp,
+                                            color = colors.textMuted,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                }
+                            }
+
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(0.6.dp)
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(Color.Transparent, goldAccent.copy(alpha = 0.35f), Color.Transparent)
+                                        )
+                                    )
+                            )
+                            Spacer(Modifier.height(6.dp))
+                        }
+                    }
+
+                    item(key = "day_divider_${activeDateKey}", contentType = "divider") {
+                        DateDivider(dayTitle.uppercase(Locale.US), goldAccent = goldAccent)
+                    }
+
+                    items(
+                        count = dayMessages.size,
+                        key = { idx -> messageStableKey(dayMessages[idx], idx) },
+                        contentType = { idx -> dayMessages[idx].role }
+                    ) { idx ->
+                        val msg = dayMessages[idx]
+                        val msgKey = messageStableKey(msg, idx)
+                        val isSelected = msgKey in selectedMsgKeys
+                        val jiggleSign = if (idx % 2 == 0) 1f else -1f
+                        val isNewMessage = idx >= initialCount && !reduceMotion
+
+                        val rowContent: @Composable () -> Unit = {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .graphicsLayer {
+                                        val rot = if (isSelectionMode && !reduceMotion) {
+                                            (jigglePhase?.value ?: 0f) * 1.15f * jiggleSign
+                                        } else 0f
+                                        rotationZ = rot
+                                        val s = if (isSelectionMode && isSelected) 0.985f else 1f
+                                        scaleX = s
+                                        scaleY = s
+                                    }
+                                    .combinedClickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = {
+                                            if (isSelectionMode) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                selectedMsgKeys = if (isSelected) {
+                                                    selectedMsgKeys - msgKey
+                                                } else {
+                                                    selectedMsgKeys + msgKey
+                                                }
+                                            }
+                                        },
+                                        onLongClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            if (!isSelectionMode) {
+                                                isSelectionMode = true
+                                                selectedMsgKeys = setOf(msgKey)
+                                            } else {
+                                                selectedMsgKeys = if (isSelected) {
+                                                    selectedMsgKeys - msgKey
+                                                } else {
+                                                    selectedMsgKeys + msgKey
+                                                }
+                                            }
+                                        }
+                                    ),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                AnimatedVisibility(
+                                    visible = isSelectionMode,
+                                    enter = fadeIn(tween(180)) + expandHorizontally(),
+                                    exit = fadeOut(tween(140)) + shrinkHorizontally()
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(end = 8.dp)
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (isSelected) goldAccent else Color.White.copy(alpha = 0.14f),
+                                                CircleShape
+                                            )
+                                            .border(
+                                                width = 1.2.dp,
+                                                color = if (isSelected) goldAccent else Color.White.copy(alpha = 0.55f),
+                                                shape = CircleShape
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Check,
+                                                contentDescription = "Selected",
+                                                tint = Color(0xFF0A0B10),
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Box(modifier = Modifier.weight(1f)) {
+                                    ChatGlassBubble(msg = msg, goldAccent = goldAccent)
+                                }
+                            }
+                        }
+
+                        if (isNewMessage) {
+                            var shown by remember { mutableStateOf(false) }
+                            LaunchedEffect(Unit) { shown = true }
+                            AnimatedVisibility(
+                                visible = shown,
+                                enter = fadeIn(Motion.FadeSpec) + slideInVertically(Motion.MoveOffsetSpring) { it / 3 }
+                            ) {
+                                rowContent()
+                            }
+                        } else {
+                            rowContent()
+                        }
+                    }
+
+                    if (showThinkingHere) {
+                        item(key = "chat_thinking", contentType = "thinking") {
+                            ThinkingIndicatorBubble(goldAccent = goldAccent)
+                        }
                     }
                 }
             }
@@ -727,7 +1335,7 @@ fun HistoryScreen(
 
         // ── FIXED CHAT INPUT BAR ──────────────────────────────
         HistoryChatInputBar(
-            onSendMessage = onSendMessage,
+            onSendMessage = handleSend,
             isProcessing = isProcessing
         )
     }
@@ -749,25 +1357,92 @@ fun HistoryChatInputBar(
 
     val isKeyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
+    val isDark = colors.isDark
+    val capsuleShape = RoundedCornerShape(28.dp)
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .then(
                 if (isKeyboardOpen) {
-                    Modifier.imePadding().padding(horizontal = 14.dp, vertical = 8.dp)
+                    Modifier.imePadding().padding(horizontal = 14.dp, vertical = 10.dp)
                 } else {
-                    Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 118.dp)
+                    Modifier
+                        .navigationBarsPadding()
+                        .padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 102.dp)
                 }
             ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Smoked Glass Input Capsule
+        // Real Liquid Glass Input Capsule
         Box(
             modifier = Modifier
                 .weight(1f)
-                .novaSmokedGlass(radius = 26.dp, accent = goldAccent)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .liquidGlassElastic(
+                    shape = capsuleShape,
+                    intensity = LiquidGlassElasticIntensity.SMALL,
+                    glowColor = goldAccent
+                )
+                .shadow(
+                    elevation = if (isDark) 8.dp else 4.dp,
+                    shape = capsuleShape,
+                    ambientColor = goldAccent.copy(alpha = 0.22f),
+                    spotColor = Color.Black.copy(alpha = if (isDark) 0.35f else 0.12f)
+                )
+                .clip(capsuleShape)
+                .background(
+                    Brush.linearGradient(
+                        if (isDark) {
+                            listOf(
+                                Color(0x3DFFFFFF),  // crisp frosted top glass
+                                Color(0x1EFFFFFF),  // clear translucent mid
+                                Color(0x28D4AF37)   // soft warm champagne tint
+                            )
+                        } else {
+                            listOf(
+                                Color(0xC8FFFFFF),
+                                Color(0x88F8FAFC),
+                                Color(0x66F6E4B0)
+                            )
+                        }
+                    ),
+                    capsuleShape
+                )
+                .drawWithContent {
+                    // Top curved glass sheen reflection
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0.0f to Color.White.copy(alpha = if (isDark) 0.34f else 0.70f),
+                            0.42f to Color.White.copy(alpha = if (isDark) 0.08f else 0.18f),
+                            0.50f to Color.Transparent,
+                            1.0f to Color.Transparent
+                        )
+                    )
+                    // Bottom subtle gold inner rim
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            listOf(
+                                Color.Transparent,
+                                goldAccent.copy(alpha = if (isDark) 0.30f else 0.40f),
+                                Color.Transparent
+                            )
+                        ),
+                        topLeft = Offset(0f, size.height - 1.2.dp.toPx()),
+                        size = Size(size.width, 1.2.dp.toPx())
+                    )
+                    this@drawWithContent.drawContent()
+                }
+                .border(
+                    width = 1.1.dp,
+                    brush = Brush.linearGradient(
+                        0.0f to Color.White.copy(alpha = if (isDark) 0.78f else 0.96f),
+                        0.45f to Color(0xFFF3D98B).copy(alpha = if (isDark) 0.52f else 0.65f),
+                        1.0f to Color.White.copy(alpha = if (isDark) 0.32f else 0.75f)
+                    ),
+                    shape = capsuleShape
+                )
+                .padding(horizontal = 12.dp, vertical = 11.dp),
             contentAlignment = Alignment.CenterStart
         ) {
             Row(

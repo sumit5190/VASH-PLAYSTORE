@@ -464,6 +464,8 @@ class MainActivity : ComponentActivity() {
         SubscriptionManager.initialize(this)
         db    = DatabaseHelper(this)
         prefs = AppPreferences(this)
+        ProactiveIdleNotifier.recordInteraction(this)
+        BackgroundNotificationJobService.schedule(this)
         messagesState.addAll(db.getRecentMessages(2))
         lifecycleScope.launch(Dispatchers.IO) {
             OnboardingSyncManager.fetchLiveAppConfig(this@MainActivity)
@@ -490,6 +492,14 @@ class MainActivity : ComponentActivity() {
                         prefs          = prefs,
                         onStartStop    = { handleStartStop() },
                         onClearHistory = { db.clearAll(); messagesState.clear() },
+                        onDeleteMessages = { toDelete ->
+                            db.deleteMessages(toDelete.map { it.id })
+                            val idSet = toDelete.mapNotNull { m -> m.id.takeIf { it > 0L } }.toSet()
+                            val refSet = toDelete.toSet()
+                            messagesState.removeAll { msg ->
+                                (msg.id > 0L && msg.id in idSet) || msg in refSet
+                            }
+                        },
                         onToggleDarkMode = {
                             prefs.isDarkMode = true
                             isDarkModeState.value = true
@@ -667,6 +677,7 @@ fun AppRoot(
     prefs: AppPreferences,
     onStartStop: () -> Unit,
     onClearHistory: () -> Unit,
+    onDeleteMessages: (List<Message>) -> Unit = {},
     onToggleDarkMode: () -> Unit,
     onLanguageChanged: (String) -> Unit,
     onSendMessage: (String) -> Unit = {},
@@ -780,6 +791,7 @@ fun AppRoot(
                 prefs          = prefs,
                 onStartStop    = onStartStop,
                 onClearHistory = onClearHistory,
+                onDeleteMessages = onDeleteMessages,
                 onToggleDarkMode = onToggleDarkMode,
                 onLanguageChanged = onLanguageChanged,
                 onSendMessage  = onSendMessage,
@@ -952,6 +964,7 @@ fun MainShell(
     prefs: AppPreferences,
     onStartStop: () -> Unit,
     onClearHistory: () -> Unit,
+    onDeleteMessages: (List<Message>) -> Unit = {},
     onToggleDarkMode: () -> Unit,
     onLanguageChanged: (String) -> Unit,
     onSendMessage: (String) -> Unit = {},
@@ -978,13 +991,6 @@ fun MainShell(
     val freeCreditsUsed by SubscriptionManager.freeCreditsUsed.collectAsState()
     val freeCreditsLimit by SubscriptionManager.freeCreditsLimit.collectAsState()
     val planExpiredNotice by SubscriptionManager.planExpiredNotice.collectAsState()
-
-    LaunchedEffect(appOpenTrigger) {
-        val isFreeUser = !isSubscribed && activePlan == PlanTier.FREE
-        if (isFreeUser && !showSubscriptionDialog && !askNicknameAfterLogin && planExpiredNotice == null) {
-            showFreeLaunchUpgradePopup = true
-        }
-    }
 
     LaunchedEffect(isSubscribed, activePlan) {
         if (isSubscribed || activePlan != PlanTier.FREE) {
@@ -1137,6 +1143,7 @@ fun MainShell(
                     1    -> HistoryScreen(
                         messages = messages,
                         onClearHistory = onClearHistory,
+                        onDeleteMessages = onDeleteMessages,
                         onSendMessage = onSendMessage,
                         isProcessing = isProcessing
                     )
@@ -1608,10 +1615,10 @@ fun BottomNav(
     // Measure real system navigation bar height once so layout is identical on
     // gesture-nav (16-24dp), 3-button nav (~48dp), and edgeless (0dp) phones.
     val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val iconRowHeight = 60.dp
-    val waveCrestZone = 42.dp
+    val iconRowHeight = 52.dp
+    val waveCrestZone = 30.dp
     val waveBoxHeight = iconRowHeight + waveCrestZone + navBarInset
-    val outerHeight = waveBoxHeight + 10.dp
+    val outerHeight = waveBoxHeight + 6.dp
 
     Box(
         modifier = Modifier
@@ -1629,8 +1636,8 @@ fun BottomNav(
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
-                val baseTop = 26.dp.toPx()
-                val centerRise = 18.dp.toPx()
+                val baseTop = 20.dp.toPx()
+                val centerRise = 13.dp.toPx()
                 val activeNormX = (travellingSlot + 0.5f) / 5f
                 val waveAmp = (2.6f + 1.8f * activeGlow).dp.toPx()
                 val twoPi = (2.0 * Math.PI).toFloat()
