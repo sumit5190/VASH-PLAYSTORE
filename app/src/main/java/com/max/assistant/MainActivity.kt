@@ -493,11 +493,37 @@ class MainActivity : ComponentActivity() {
                         onStartStop    = { handleStartStop() },
                         onClearHistory = { db.clearAll(); messagesState.clear() },
                         onDeleteMessages = { toDelete ->
-                            db.deleteMessages(toDelete.map { it.id })
+                            if (toDelete.isEmpty()) return@AppRoot
                             val idSet = toDelete.mapNotNull { m -> m.id.takeIf { it > 0L } }.toSet()
                             val refSet = toDelete.toSet()
+                            val removedSnapshot = messagesState.filter { msg ->
+                                (msg.id > 0L && msg.id in idSet) || msg in refSet
+                            }
                             messagesState.removeAll { msg ->
                                 (msg.id > 0L && msg.id in idSet) || msg in refSet
+                            }
+                            lifecycleScope.launch(Dispatchers.IO) {
+                                try {
+                                    db.deleteMessages(toDelete.map { it.id })
+                                } catch (e: Exception) {
+                                    android.util.Log.e("MainActivity", "Failed to delete messages: ${e.message}", e)
+                                    withContext(Dispatchers.Main) {
+                                        // Bring failed items back in chronological order & inform user
+                                        val existingIds = messagesState.mapNotNull { it.id.takeIf { id -> id > 0L } }.toSet()
+                                        val toRestore = removedSnapshot.filter { m ->
+                                            m.id <= 0L || m.id !in existingIds
+                                        }
+                                        if (toRestore.isNotEmpty()) {
+                                            messagesState.addAll(toRestore)
+                                            messagesState.sortBy { it.timestamp }
+                                        }
+                                        Toast.makeText(
+                                            this@MainActivity,
+                                            "Failed to delete messages. Please try again.",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
                             }
                         },
                         onToggleDarkMode = {

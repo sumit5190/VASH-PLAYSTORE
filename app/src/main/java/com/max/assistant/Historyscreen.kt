@@ -801,9 +801,23 @@ fun HistoryScreen(
     var selectedDateKey by remember { mutableStateOf<String?>(null) }
     var isSelectionMode by remember { mutableStateOf(false) }
     var selectedMsgKeys by remember { mutableStateOf(setOf<String>()) }
-    var deletingMsgKeys by remember { mutableStateOf(setOf<String>()) }
+    // Maps message key -> stagger delay (ms) during active delete animation
+    var deletingMsgStagger by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    // Tracks pending DB commit so leaving the screen mid-animation still completes deletion
+    val pendingDeleteBatch = remember { mutableStateListOf<Message>() }
+    val latestOnDelete by rememberUpdatedState(onDeleteMessages)
     var showClearAllConfirm by remember { mutableStateOf(false) }
     var showDeleteSelectedConfirm by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            if (pendingDeleteBatch.isNotEmpty()) {
+                val batch = pendingDeleteBatch.toList()
+                pendingDeleteBatch.clear()
+                latestOnDelete(batch)
+            }
+        }
+    }
 
     fun messageStableKey(msg: Message, idx: Int): String =
         if (msg.id > 0L) "msg_${msg.id}" else "live_${msg.role}_${idx}_${msg.content.hashCode()}"
@@ -874,17 +888,36 @@ fun HistoryScreen(
             confirmTextColor = Color.White,
             onConfirm = {
                 showDeleteSelectedConfirm = false
-                val keysToDelete = selectedMsgKeys
+                // One light haptic on delete confirmation
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                val activeGroupLocal = dayGroups.find { it.dateKey == selectedDateKey }
+                val activeMsgsLocal = activeGroupLocal?.messages ?: emptyList()
+                val orderedKeysToDelete = activeMsgsLocal.mapIndexedNotNull { idx, msg ->
+                    val k = messageStableKey(msg, idx)
+                    if (k in selectedMsgKeys) k else null
+                }
                 isSelectionMode = false
                 selectedMsgKeys = emptySet()
                 if (toDelete.isNotEmpty()) {
                     if (reduceMotion) {
                         onDeleteMessages(toDelete)
                     } else {
-                        deletingMsgKeys = deletingMsgKeys + keysToDelete
+                        // 40ms stagger capped so total animation (stagger + 320ms + ~140ms collapse) stays under 600ms
+                        val staggerMap = orderedKeysToDelete.mapIndexed { i, k ->
+                            k to (i * 40L).coerceAtMost(140L)
+                        }.toMap()
+                        val maxStagger = staggerMap.values.maxOrNull() ?: 0L
+                        val totalWaitMs = (maxStagger + 320L + 130L).coerceAtMost(590L)
+                        deletingMsgStagger = deletingMsgStagger + staggerMap
+                        pendingDeleteBatch.addAll(toDelete)
                         deleteScope.launch {
-                            kotlinx.coroutines.delay(260L)
-                            onDeleteMessages(toDelete)
+                            kotlinx.coroutines.delay(totalWaitMs)
+                            val committed = toDelete.filter { it in pendingDeleteBatch }
+                            pendingDeleteBatch.removeAll(toDelete.toSet())
+                            if (committed.isNotEmpty()) {
+                                latestOnDelete(committed)
+                            }
+                            deletingMsgStagger = deletingMsgStagger - staggerMap.keys
                         }
                     }
                 }
@@ -1048,11 +1081,13 @@ fun HistoryScreen(
                             key = { "day_${it.dateKey}" },
                             contentType = { "day_card" }
                         ) { group ->
-                            DateGroupGlassCard(
-                                group = group,
-                                goldAccent = goldAccent,
-                                onClick = { selectedDateKey = group.dateKey }
-                            )
+                            Box(modifier = Modifier.animateItem()) {
+                                DateGroupGlassCard(
+                                    group = group,
+                                    goldAccent = goldAccent,
+                                    onClick = { selectedDateKey = group.dateKey }
+                                )
+                            }
                         }
                     }
                 }
@@ -1349,28 +1384,85 @@ fun HistoryScreen(
                             }
                         }
 
-                        val isDeleting = msgKey in deletingMsgKeys
+                        val staggerDelayMs = deletingMsgStagger[msgKey]
+                        val isDeleting = staggerDelayMs != null
                         val isUserMsg = msg.role == "user"
                         var shown by remember { mutableStateOf(!isNewMessage) }
+                        var collapsed by remember { mutableStateOf(false) }
+
+                        // Choreographed delete values driven purely in graphicsLayer (no full-list recomposition)
+                        val deleteScale = remember(msgKey) { Animatable(1f) }
+                        val deleteAlpha = remember(msgKey) { Animatable(1f) }
+                        val deleteRedTint = remember(msgKey) { Animatable(0f) }
+                        val deleteSlideX = remember(msgKey) { Animatable(0f) }
+                        val deleteSlideY = remember(msgKey) { Animatable(0f) }
+                        val deleteCornerFraction = remember(msgKey) { Animatable(0f) }
+
                         LaunchedEffect(isNewMessage) {
                             if (isNewMessage) shown = true
                         }
-                        AnimatedVisibility(
-                            visible = shown && !isDeleting,
-                            enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                                slideInVertically(Motion.MoveOffsetSpring) { it / 2 } +
-                                slideInHorizontally(Motion.MoveOffsetSpring) {
-                                    if (isUserMsg) it / 5 else -it / 5
-                                } +
-                                scaleIn(
-                                    initialScale = 0.92f,
-                                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f)
-                                ),
-                            exit = fadeOut(tween(220)) +
-                                slideOutHorizontally(tween(220)) { it / 2 } +
-                                shrinkVertically(tween(240))
-                        ) {
-                            rowContent()
+                        LaunchedEffect(isDeleting, staggerDelayMs) {
+                            if (isDeleting && !reduceMotion) {
+                                val delayMs = staggerDelayMs ?: 0L
+                                if (delayMs > 0L) kotlinx.coroutines.delay(delayMs)
+                                // Phase 1 (0-100ms): scale to 0.97 + soft red tint fade-in
+                                kotlinx.coroutines.coroutineScope {
+                                    launch { deleteScale.animateTo(0.97f, tween(100, easing = FastOutSlowInEasing)) }
+                                    launch { deleteRedTint.animateTo(0.26f, tween(100, easing = FastOutSlowInEasing)) }
+                                }
+                                // Phase 2 (100-320ms): scale to 0.7, fade to 0, slide toward top-right delete btn, round corners
+                                kotlinx.coroutines.coroutineScope {
+                                    launch { deleteScale.animateTo(0.70f, tween(220, easing = FastOutSlowInEasing)) }
+                                    launch { deleteAlpha.animateTo(0f, tween(220, easing = FastOutSlowInEasing)) }
+                                    launch { deleteSlideX.animateTo(56f, tween(220, easing = FastOutSlowInEasing)) }
+                                    launch { deleteSlideY.animateTo(-44f, tween(220, easing = FastOutSlowInEasing)) }
+                                    launch { deleteCornerFraction.animateTo(1f, tween(220, easing = FastOutSlowInEasing)) }
+                                }
+                                // Phase 3: collapse height smoothly so items below slide up
+                                collapsed = true
+                            }
+                        }
+
+                        Box(modifier = Modifier.animateItem()) {
+                            AnimatedVisibility(
+                                visible = shown && !collapsed,
+                                enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                                    slideInVertically(Motion.MoveOffsetSpring) { it / 2 } +
+                                    slideInHorizontally(Motion.MoveOffsetSpring) {
+                                        if (isUserMsg) it / 5 else -it / 5
+                                    } +
+                                    scaleIn(
+                                        initialScale = 0.92f,
+                                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f)
+                                    ),
+                                exit = shrinkVertically(tween(130, easing = FastOutSlowInEasing)) + fadeOut(tween(110))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .graphicsLayer {
+                                            scaleX = deleteScale.value
+                                            scaleY = deleteScale.value
+                                            alpha = deleteAlpha.value
+                                            translationX = deleteSlideX.value
+                                            translationY = deleteSlideY.value
+                                            val cf = deleteCornerFraction.value
+                                            if (cf > 0.01f) {
+                                                clip = true
+                                                shape = RoundedCornerShape((18f + 32f * cf).dp)
+                                            }
+                                        }
+                                        .drawWithContent {
+                                            drawContent()
+                                            val tint = deleteRedTint.value
+                                            if (tint > 0.005f) {
+                                                drawRect(color = crimson.copy(alpha = tint))
+                                            }
+                                        }
+                                ) {
+                                    rowContent()
+                                }
+                            }
                         }
                     }
 
