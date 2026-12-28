@@ -31,6 +31,13 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.toSize
+import kotlin.math.roundToInt
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import java.text.SimpleDateFormat
@@ -801,8 +808,11 @@ fun HistoryScreen(
     var selectedDateKey by remember { mutableStateOf<String?>(null) }
     var isSelectionMode by remember { mutableStateOf(false) }
     var selectedMsgKeys by remember { mutableStateOf(setOf<String>()) }
-    // Maps message key -> stagger delay (ms) during active delete animation
-    var deletingMsgStagger by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    // Running liquid-drop delete, row positions and bin position (root coordinates)
+    var deleteRun by remember { mutableStateOf<DeleteRun?>(null) }
+    val rowBounds = remember { mutableMapOf<String, Rect>() }
+    var screenOrigin by remember { mutableStateOf(Offset.Zero) }
+    var binCenter by remember { mutableStateOf(Offset.Zero) }
     // Tracks pending DB commit so leaving the screen mid-animation still completes deletion
     val pendingDeleteBatch = remember { mutableStateListOf<Message>() }
     val latestOnDelete by rememberUpdatedState(onDeleteMessages)
@@ -880,12 +890,12 @@ fun HistoryScreen(
         LiquidGlassDialog(
             title = if (count == 1) "Delete Message?" else "Delete $count Messages?",
             icon = Icons.Outlined.DeleteOutline,
-            accentColor = crimson,
+            accentColor = goldAccent,
             message = "Selected chat messages permanently delete ho jayenge.",
             confirmText = "Delete",
             cancelText = "Cancel",
-            confirmGradient = listOf(Color(0xFFF87171), Color(0xFFDC2626), Color(0xFF991B1B)),
-            confirmTextColor = Color.White,
+            confirmGradient = listOf(Color(0xFFFFE9A6), Color(0xFFF3C64F), Color(0xFFDCA830)),
+            confirmTextColor = Color(0xFF1A1303),
             onConfirm = {
                 showDeleteSelectedConfirm = false
                 // One light haptic on delete confirmation
@@ -902,22 +912,30 @@ fun HistoryScreen(
                     if (reduceMotion) {
                         onDeleteMessages(toDelete)
                     } else {
-                        // 40ms stagger capped so total animation (stagger + 320ms + ~140ms collapse) stays under 600ms
-                        val staggerMap = orderedKeysToDelete.mapIndexed { i, k ->
-                            k to (i * 40L).coerceAtMost(140L)
-                        }.toMap()
-                        val maxStagger = staggerMap.values.maxOrNull() ?: 0L
-                        val totalWaitMs = (maxStagger + 320L + 130L).coerceAtMost(590L)
-                        deletingMsgStagger = deletingMsgStagger + staggerMap
+                        val run = DeleteRun.create(orderedKeysToDelete, rowBounds)
+                        deleteRun = run
                         pendingDeleteBatch.addAll(toDelete)
                         deleteScope.launch {
-                            kotlinx.coroutines.delay(totalWaitMs)
+                            val start = withFrameNanos { it }
+                            var landed = 0
+                            while (run.clock < run.total) {
+                                withFrameNanos { run.clock = (it - start) / 1_000_000f }
+                                val now = run.flights.values.count {
+                                    it.from != null && run.clock - it.delay >= IMPACT
+                                }
+                                if (now > landed) {
+                                    landed = now
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            }
                             val committed = toDelete.filter { it in pendingDeleteBatch }
                             pendingDeleteBatch.removeAll(toDelete.toSet())
                             if (committed.isNotEmpty()) {
                                 latestOnDelete(committed)
                             }
-                            deletingMsgStagger = deletingMsgStagger - staggerMap.keys
+                            // Keep rows hidden until the new list arrives
+                            delay(350)
+                            deleteRun = null
                         }
                     }
                 }
@@ -926,6 +944,11 @@ fun HistoryScreen(
         )
     }
 
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { screenOrigin = it.positionInRoot() }
+    ) {
     Column(
         modifier = Modifier.fillMaxSize()
     ) {
@@ -1123,19 +1146,6 @@ fun HistoryScreen(
                     }
                 }
 
-                val jiggleTransition = if (isSelectionMode && !reduceMotion) {
-                    rememberInfiniteTransition(label = "ios_chat_jiggle")
-                } else null
-                val jigglePhase = jiggleTransition?.animateFloat(
-                    initialValue = -1f,
-                    targetValue = 1f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 155, easing = LinearEasing),
-                        repeatMode = RepeatMode.Reverse
-                    ),
-                    label = "jiggle_rot"
-                )
-
                 // ── FIXED TOP BAR (stays pinned while scrolling!) ──────
                 Column(modifier = Modifier.fillMaxSize()) {
                     Column(
@@ -1193,37 +1203,6 @@ fun HistoryScreen(
                                         color = goldAccent
                                     )
                                 }
-                                Row(
-                                    modifier = Modifier
-                                        .novaInteractiveTouch {
-                                            if (selectedMsgKeys.isNotEmpty()) {
-                                                showDeleteSelectedConfirm = true
-                                            }
-                                        }
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(crimson.copy(alpha = if (selectedMsgKeys.isNotEmpty()) 0.22f else 0.10f))
-                                        .border(
-                                            0.9.dp,
-                                            crimson.copy(alpha = if (selectedMsgKeys.isNotEmpty()) 0.65f else 0.25f),
-                                            RoundedCornerShape(14.dp)
-                                        )
-                                        .padding(horizontal = 11.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.DeleteOutline,
-                                        contentDescription = "Delete selected",
-                                        tint = if (selectedMsgKeys.isNotEmpty()) Color(0xFFF87171) else colors.textMuted,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Text(
-                                        text = "Delete",
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (selectedMsgKeys.isNotEmpty()) Color(0xFFF87171) else colors.textMuted
-                                    )
-                                }
                             }
                         } else {
                             Row(
@@ -1277,14 +1256,21 @@ fun HistoryScreen(
                         )
                     }
 
-                    LazyColumn(
-                        state = listState,
+                    Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
+                    ) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
                             .rubberStretchScrollFeedback(),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
-                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 18.dp)
+                        contentPadding = PaddingValues(
+                            start = 14.dp, end = 14.dp, top = 6.dp,
+                            bottom = if (isSelectionMode) 118.dp else 18.dp
+                        )
                     ) {
                         item(key = "day_divider_${activeDateKey}", contentType = "divider") {
                             DateDivider(dayTitle.uppercase(Locale.US), goldAccent = goldAccent)
@@ -1298,7 +1284,6 @@ fun HistoryScreen(
                         val msg = dayMessages[idx]
                         val msgKey = messageStableKey(msg, idx)
                         val isSelected = msgKey in selectedMsgKeys
-                        val jiggleSign = if (idx % 2 == 0) 1f else -1f
                         val isNewMessage = idx >= initialCount && !reduceMotion
 
                         val rowContent: @Composable () -> Unit = {
@@ -1306,10 +1291,6 @@ fun HistoryScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .graphicsLayer {
-                                        val rot = if (isSelectionMode && !reduceMotion) {
-                                            (jigglePhase?.value ?: 0f) * 1.15f * jiggleSign
-                                        } else 0f
-                                        rotationZ = rot
                                         val s = if (isSelectionMode && isSelected) 0.985f else 1f
                                         scaleX = s
                                         scaleY = s
@@ -1384,48 +1365,41 @@ fun HistoryScreen(
                             }
                         }
 
-                        val staggerDelayMs = deletingMsgStagger[msgKey]
-                        val isDeleting = staggerDelayMs != null
+                        val run = deleteRun
+                        val flight = run?.flights?.get(msgKey)
                         val isUserMsg = msg.role == "user"
                         var shown by remember { mutableStateOf(!isNewMessage) }
-                        var collapsed by remember { mutableStateOf(false) }
-
-                        // Choreographed delete values driven purely in graphicsLayer (no full-list recomposition)
-                        val deleteScale = remember(msgKey) { Animatable(1f) }
-                        val deleteAlpha = remember(msgKey) { Animatable(1f) }
-                        val deleteRedTint = remember(msgKey) { Animatable(0f) }
-                        val deleteSlideX = remember(msgKey) { Animatable(0f) }
-                        val deleteSlideY = remember(msgKey) { Animatable(0f) }
-                        val deleteCornerFraction = remember(msgKey) { Animatable(0f) }
 
                         LaunchedEffect(isNewMessage) {
                             if (isNewMessage) shown = true
                         }
-                        LaunchedEffect(isDeleting, staggerDelayMs) {
-                            if (isDeleting && !reduceMotion) {
-                                val delayMs = staggerDelayMs ?: 0L
-                                if (delayMs > 0L) kotlinx.coroutines.delay(delayMs)
-                                // Phase 1 (0-100ms): scale to 0.97 + soft red tint fade-in
-                                kotlinx.coroutines.coroutineScope {
-                                    launch { deleteScale.animateTo(0.97f, tween(100, easing = FastOutSlowInEasing)) }
-                                    launch { deleteRedTint.animateTo(0.26f, tween(100, easing = FastOutSlowInEasing)) }
-                                }
-                                // Phase 2 (100-320ms): scale to 0.7, fade to 0, slide toward top-right delete btn, round corners
-                                kotlinx.coroutines.coroutineScope {
-                                    launch { deleteScale.animateTo(0.70f, tween(220, easing = FastOutSlowInEasing)) }
-                                    launch { deleteAlpha.animateTo(0f, tween(220, easing = FastOutSlowInEasing)) }
-                                    launch { deleteSlideX.animateTo(56f, tween(220, easing = FastOutSlowInEasing)) }
-                                    launch { deleteSlideY.animateTo(-44f, tween(220, easing = FastOutSlowInEasing)) }
-                                    launch { deleteCornerFraction.animateTo(1f, tween(220, easing = FastOutSlowInEasing)) }
-                                }
-                                // Phase 3: collapse height smoothly so items below slide up
-                                collapsed = true
-                            }
+                        DisposableEffect(msgKey) {
+                            onDispose { rowBounds.remove(msgKey) }
                         }
 
-                        Box(modifier = Modifier.animateItem()) {
+                        Box(
+                            modifier = Modifier
+                                .animateItem(
+                                    placementSpec = if (run != null) null else spring<IntOffset>(stiffness = 400f)
+                                )
+                                .onGloballyPositioned {
+                                    if (flight == null) {
+                                        rowBounds[msgKey] = Rect(it.positionInRoot(), it.size.toSize())
+                                    }
+                                }
+                                // Collapse the row's space after its drop has left
+                                .layout { measurable, constraints ->
+                                    val placeable = measurable.measure(constraints)
+                                    val collapse = if (run != null && flight != null) {
+                                        dropEase((run.clock - flight.delay - 420f) / 320f)
+                                    } else 0f
+                                    layout(placeable.width, (placeable.height * (1f - collapse)).roundToInt()) {
+                                        placeable.place(0, 0)
+                                    }
+                                }
+                        ) {
                             androidx.compose.animation.AnimatedVisibility(
-                                visible = shown && !collapsed,
+                                visible = shown,
                                 enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
                                     slideInVertically(Motion.MoveOffsetSpring) { it / 2 } +
                                     slideInHorizontally(Motion.MoveOffsetSpring) {
@@ -1434,29 +1408,20 @@ fun HistoryScreen(
                                     scaleIn(
                                         initialScale = 0.92f,
                                         animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f)
-                                    ),
-                                exit = shrinkVertically(tween(130, easing = FastOutSlowInEasing)) + fadeOut(tween(110))
+                                    )
                             ) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .graphicsLayer {
-                                            scaleX = deleteScale.value
-                                            scaleY = deleteScale.value
-                                            alpha = deleteAlpha.value
-                                            translationX = deleteSlideX.value
-                                            translationY = deleteSlideY.value
-                                            val cf = deleteCornerFraction.value
-                                            if (cf > 0.01f) {
-                                                clip = true
-                                                shape = RoundedCornerShape((18f + 32f * cf).dp)
-                                            }
-                                        }
-                                        .drawWithContent {
-                                            drawContent()
-                                            val tint = deleteRedTint.value
-                                            if (tint > 0.005f) {
-                                                drawRect(color = crimson.copy(alpha = tint))
+                                            if (run != null && flight != null) {
+                                                val t = dropEase((run.clock - flight.delay) / MORPH_END)
+                                                if (flight.from != null) {
+                                                    val drop = 46.dp.toPx()
+                                                    scaleX = 1f + (drop / size.width.coerceAtLeast(1f) - 1f) * t
+                                                    scaleY = 1f + (drop / size.height.coerceAtLeast(1f) - 1f) * t
+                                                }
+                                                alpha = (1f - t / 0.6f).coerceIn(0f, 1f)
                                             }
                                         }
                                 ) {
@@ -1467,7 +1432,7 @@ fun HistoryScreen(
                     }
 
                     item(key = "chat_thinking_slot", contentType = "thinking") {
-                        AnimatedVisibility(
+                        androidx.compose.animation.AnimatedVisibility(
                             visible = showThinkingHere,
                             enter = fadeIn(tween(200, easing = FastOutSlowInEasing)) +
                                 slideInVertically(Motion.MoveOffsetSpring) { it / 2 } +
@@ -1481,6 +1446,28 @@ fun HistoryScreen(
                         }
                     }
                     }
+
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = isSelectionMode || deleteRun != null,
+                        enter = slideInVertically(spring(dampingRatio = 0.65f, stiffness = 380f)) { it * 2 } + fadeIn(),
+                        exit = slideOutVertically(tween(280)) { it * 2 } + fadeOut(tween(280)),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 14.dp)
+                    ) {
+                        LiquidTrashButton(
+                            run = deleteRun,
+                            selectedCount = selectedMsgKeys.size,
+                            onClick = { showDeleteSelectedConfirm = true },
+                            modifier = Modifier.onGloballyPositioned {
+                                if (deleteRun == null) {
+                                    binCenter = it.positionInRoot() +
+                                        Offset(it.size.width / 2f, it.size.height / 2f)
+                                }
+                            }
+                        )
+                    }
+                    }
                 }
             }
         }
@@ -1490,6 +1477,13 @@ fun HistoryScreen(
             onSendMessage = handleSend,
             isProcessing = isProcessing
         )
+    }
+    LiquidDeleteOverlay(
+        run = deleteRun,
+        origin = { screenOrigin },
+        bin = { binCenter },
+        modifier = Modifier.matchParentSize()
+    )
     }
 }
 
