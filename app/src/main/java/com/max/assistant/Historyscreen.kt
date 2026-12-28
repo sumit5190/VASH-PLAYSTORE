@@ -772,11 +772,13 @@ fun HistoryScreen(
     val reduceMotion = Motion.isReduceMotion()
     val haptic = LocalHapticFeedback.current
     val todayKey = remember { formatDateKey(System.currentTimeMillis()) }
+    val deleteScope = rememberCoroutineScope()
 
     val dayGroups = remember(messages) { groupMessagesByDate(messages) }
     var selectedDateKey by remember { mutableStateOf<String?>(null) }
     var isSelectionMode by remember { mutableStateOf(false) }
     var selectedMsgKeys by remember { mutableStateOf(setOf<String>()) }
+    var deletingMsgKeys by remember { mutableStateOf(setOf<String>()) }
     var showClearAllConfirm by remember { mutableStateOf(false) }
     var showDeleteSelectedConfirm by remember { mutableStateOf(false) }
 
@@ -849,11 +851,21 @@ fun HistoryScreen(
             confirmTextColor = Color.White,
             onConfirm = {
                 showDeleteSelectedConfirm = false
-                if (toDelete.isNotEmpty()) {
-                    onDeleteMessages(toDelete)
-                }
+                val keysToDelete = selectedMsgKeys
                 isSelectionMode = false
                 selectedMsgKeys = emptySet()
+                if (toDelete.isNotEmpty()) {
+                    if (reduceMotion) {
+                        onDeleteMessages(toDelete)
+                    } else {
+                        deletingMsgKeys = deletingMsgKeys + keysToDelete
+                        deleteScope.launch {
+                            kotlinx.coroutines.delay(260L)
+                            onDeleteMessages(toDelete)
+                            deletingMsgKeys = deletingMsgKeys - keysToDelete
+                        }
+                    }
+                }
             },
             onDismiss = { showDeleteSelectedConfirm = false }
         )
@@ -1067,158 +1079,159 @@ fun HistoryScreen(
                     label = "jiggle_rot"
                 )
 
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .rubberStretchScrollFeedback(),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 18.dp)
-                ) {
-                    item(key = "day_chat_header") {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .statusBarsPadding()
-                        ) {
-                            if (isSelectionMode) {
-                                val allKeys = dayMessages.mapIndexed { idx, msg -> messageStableKey(msg, idx) }.toSet()
-                                val allSelected = allKeys.isNotEmpty() && selectedMsgKeys.size >= allKeys.size
-                                Row(
+                // ── FIXED TOP BAR (stays pinned while scrolling!) ──────
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 14.dp)
+                    ) {
+                        if (isSelectionMode) {
+                            val allKeys = dayMessages.mapIndexed { idx, msg -> messageStableKey(msg, idx) }.toSet()
+                            val allSelected = allKeys.isNotEmpty() && selectedMsgKeys.size >= allKeys.size
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 2.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 2.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        .size(38.dp)
+                                        .novaInteractiveTouch {
+                                            isSelectionMode = false
+                                            selectedMsgKeys = emptySet()
+                                        }
+                                        .novaSmokedGlass(radius = 19.dp, accent = goldAccent),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .novaInteractiveTouch {
-                                                isSelectionMode = false
-                                                selectedMsgKeys = emptySet()
-                                            }
-                                            .novaSmokedGlass(radius = 19.dp, accent = goldAccent),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Close,
-                                            contentDescription = "Cancel selection",
-                                            tint = colors.textDark,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                    Text(
-                                        text = "${selectedMsgKeys.size} selected",
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = colors.textDark,
-                                        modifier = Modifier.weight(1f)
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Cancel selection",
+                                        tint = colors.textDark,
+                                        modifier = Modifier.size(18.dp)
                                     )
-                                    Box(
-                                        modifier = Modifier
-                                            .novaInteractiveTouch {
-                                                selectedMsgKeys = if (allSelected) emptySet() else allKeys
-                                            }
-                                            .novaSmokedGlass(radius = 14.dp, accent = goldAccent)
-                                            .padding(horizontal = 11.dp, vertical = 7.dp)
-                                    ) {
-                                        Text(
-                                            text = if (allSelected) "None" else "All",
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = goldAccent
-                                        )
-                                    }
-                                    Row(
-                                        modifier = Modifier
-                                            .novaInteractiveTouch {
-                                                if (selectedMsgKeys.isNotEmpty()) {
-                                                    showDeleteSelectedConfirm = true
-                                                }
-                                            }
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(crimson.copy(alpha = if (selectedMsgKeys.isNotEmpty()) 0.22f else 0.10f))
-                                            .border(
-                                                0.9.dp,
-                                                crimson.copy(alpha = if (selectedMsgKeys.isNotEmpty()) 0.65f else 0.25f),
-                                                RoundedCornerShape(14.dp)
-                                            )
-                                            .padding(horizontal = 11.dp, vertical = 7.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.DeleteOutline,
-                                            contentDescription = "Delete selected",
-                                            tint = if (selectedMsgKeys.isNotEmpty()) Color(0xFFF87171) else colors.textMuted,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Text(
-                                            text = "Delete",
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (selectedMsgKeys.isNotEmpty()) Color(0xFFF87171) else colors.textMuted
-                                        )
-                                    }
                                 }
-                            } else {
+                                Text(
+                                    text = "${selectedMsgKeys.size} selected",
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.textDark,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .novaInteractiveTouch {
+                                            selectedMsgKeys = if (allSelected) emptySet() else allKeys
+                                        }
+                                        .novaSmokedGlass(radius = 14.dp, accent = goldAccent)
+                                        .padding(horizontal = 11.dp, vertical = 7.dp)
+                                ) {
+                                    Text(
+                                        text = if (allSelected) "None" else "All",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = goldAccent
+                                    )
+                                }
                                 Row(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 2.dp, vertical = 12.dp),
+                                        .novaInteractiveTouch {
+                                            if (selectedMsgKeys.isNotEmpty()) {
+                                                showDeleteSelectedConfirm = true
+                                            }
+                                        }
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(crimson.copy(alpha = if (selectedMsgKeys.isNotEmpty()) 0.22f else 0.10f))
+                                        .border(
+                                            0.9.dp,
+                                            crimson.copy(alpha = if (selectedMsgKeys.isNotEmpty()) 0.65f else 0.25f),
+                                            RoundedCornerShape(14.dp)
+                                        )
+                                        .padding(horizontal = 11.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .novaInteractiveTouch { selectedDateKey = null }
-                                            .novaSmokedGlass(radius = 19.dp, accent = goldAccent),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                            contentDescription = "Back to dates",
-                                            tint = colors.textDark,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = dayTitle,
-                                            fontSize = 18.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = colors.textDark,
-                                            letterSpacing = (-0.3).sp
-                                        )
-                                        Text(
-                                            text = "${dayMessages.size} ${if (dayMessages.size == 1) "message" else "messages"} • Hold to select",
-                                            fontSize = 11.sp,
-                                            color = colors.textMuted,
-                                            fontWeight = FontWeight.Medium
-                                        )
-                                    }
+                                    Icon(
+                                        imageVector = Icons.Outlined.DeleteOutline,
+                                        contentDescription = "Delete selected",
+                                        tint = if (selectedMsgKeys.isNotEmpty()) Color(0xFFF87171) else colors.textMuted,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = "Delete",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (selectedMsgKeys.isNotEmpty()) Color(0xFFF87171) else colors.textMuted
+                                    )
                                 }
                             }
-
-                            Box(
-                                Modifier
+                        } else {
+                            Row(
+                                modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(0.6.dp)
-                                    .background(
-                                        Brush.horizontalGradient(
-                                            listOf(Color.Transparent, goldAccent.copy(alpha = 0.35f), Color.Transparent)
-                                        )
+                                    .padding(horizontal = 2.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .novaInteractiveTouch { selectedDateKey = null }
+                                        .novaSmokedGlass(radius = 19.dp, accent = goldAccent),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = "Back to dates",
+                                        tint = colors.textDark,
+                                        modifier = Modifier.size(18.dp)
                                     )
-                            )
-                            Spacer(Modifier.height(6.dp))
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = dayTitle,
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colors.textDark,
+                                        letterSpacing = (-0.3).sp
+                                    )
+                                    Text(
+                                        text = "${dayMessages.size} ${if (dayMessages.size == 1) "message" else "messages"} • Hold to select",
+                                        fontSize = 11.sp,
+                                        color = colors.textMuted,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
                         }
+
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(0.6.dp)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(Color.Transparent, goldAccent.copy(alpha = 0.35f), Color.Transparent)
+                                    )
+                                )
+                        )
                     }
 
-                    item(key = "day_divider_${activeDateKey}", contentType = "divider") {
-                        DateDivider(dayTitle.uppercase(Locale.US), goldAccent = goldAccent)
-                    }
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .rubberStretchScrollFeedback(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 18.dp)
+                    ) {
+                        item(key = "day_divider_${activeDateKey}", contentType = "divider") {
+                            DateDivider(dayTitle.uppercase(Locale.US), goldAccent = goldAccent)
+                        }
 
                     items(
                         count = dayMessages.size,
@@ -1310,16 +1323,16 @@ fun HistoryScreen(
                             }
                         }
 
-                        if (isNewMessage) {
-                            var shown by remember { mutableStateOf(false) }
-                            LaunchedEffect(Unit) { shown = true }
-                            AnimatedVisibility(
-                                visible = shown,
-                                enter = fadeIn(Motion.FadeSpec) + slideInVertically(Motion.MoveOffsetSpring) { it / 3 }
-                            ) {
-                                rowContent()
-                            }
-                        } else {
+                        val isDeleting = msgKey in deletingMsgKeys
+                        var shown by remember { mutableStateOf(!isNewMessage) }
+                        LaunchedEffect(isNewMessage) {
+                            if (isNewMessage) shown = true
+                        }
+                        AnimatedVisibility(
+                            visible = shown && !isDeleting,
+                            enter = fadeIn(Motion.FadeSpec) + slideInVertically(Motion.MoveOffsetSpring) { it / 3 },
+                            exit = fadeOut(tween(220)) + slideOutHorizontally(tween(220)) { it / 2 } + shrinkVertically(tween(240))
+                        ) {
                             rowContent()
                         }
                     }
@@ -1328,6 +1341,7 @@ fun HistoryScreen(
                         item(key = "chat_thinking", contentType = "thinking") {
                             ThinkingIndicatorBubble(goldAccent = goldAccent)
                         }
+                    }
                     }
                 }
             }
