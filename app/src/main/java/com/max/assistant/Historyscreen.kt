@@ -1424,7 +1424,7 @@ fun HistoryScreen(
                         }
 
                         Box(modifier = Modifier.animateItem()) {
-                            AnimatedVisibility(
+                            androidx.compose.animation.AnimatedVisibility(
                                 visible = shown && !collapsed,
                                 enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
                                     slideInVertically(Motion.MoveOffsetSpring) { it / 2 } +
