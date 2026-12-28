@@ -707,7 +707,10 @@ private fun ProfileUpgradeHeroCard(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .novaInteractiveTouch { onOpenSubscription() }
+            .then(
+                if (activePlan == PlanTier.MAX && isSubscribed) Modifier
+                else Modifier.novaInteractiveTouch { onOpenSubscription() }
+            )
             .clip(cardShape)
             .background(
                 Brush.linearGradient(
@@ -905,7 +908,7 @@ private fun ProfileUpgradeHeroCard(
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                     ) {
                         Text(
-                            text = "Manage Plan →",
+                            text = if (activePlan == PlanTier.MAX) "✓ Active" else "Manage Plan →",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = goldAccent
