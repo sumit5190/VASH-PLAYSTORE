@@ -1568,7 +1568,7 @@ private fun ProfileLogoutDialog(
                                     )
                                     .clickable(enabled = !isLoggingOut) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        SoftSwitchSound.playTap(context)
+                                        SoftSwitchSound.playTap(context, withHaptic = false)
                                         dismissWithExit(onDismiss)
                                     },
                                 contentAlignment = Alignment.Center
@@ -1607,7 +1607,7 @@ private fun ProfileLogoutDialog(
                                     )
                                     .clickable(enabled = !isLoggingOut) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        SoftSwitchSound.playTap(context)
+                                        SoftSwitchSound.playTap(context, withHaptic = false)
                                         isLoggingOut = true
                                         logoutScope.launch {
                                             AuthManager.signOutAndAwait(context)

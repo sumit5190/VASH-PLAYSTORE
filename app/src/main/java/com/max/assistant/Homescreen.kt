@@ -1049,7 +1049,7 @@ fun FreePlanUpgradePromptModal(
                                     indication = null
                                 ) {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    SoftSwitchSound.playTap(context)
+                                    SoftSwitchSound.playTap(context, withHaptic = false)
                                     dismissWithExit(onUpgradeClick)
                                 },
                             contentAlignment = Alignment.Center
@@ -1103,7 +1103,7 @@ fun FreePlanUpgradePromptModal(
                                     indication = null
                                 ) {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    SoftSwitchSound.playTap(context)
+                                    SoftSwitchSound.playTap(context, withHaptic = false)
                                     dismissWithExit(onContinueFree)
                                 },
                             contentAlignment = Alignment.Center

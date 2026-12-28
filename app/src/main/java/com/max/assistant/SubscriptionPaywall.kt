@@ -650,7 +650,7 @@ private fun PaywallPlanCard(
                     )
                     .clickable(enabled = !isLoading) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        SoftSwitchSound.playTap(context)
+                        SoftSwitchSound.playTap(context, withHaptic = false)
                         onContinueClick()
                     },
                 contentAlignment = Alignment.Center

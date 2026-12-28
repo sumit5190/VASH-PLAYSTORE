@@ -317,7 +317,7 @@ fun LiquidGlassDialog(
                                         )
                                         .clickable(enabled = !isLoading) {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            SoftSwitchSound.playTap(context)
+                                            SoftSwitchSound.playTap(context, withHaptic = false)
                                             dismissWithExit(onDismiss)
                                         },
                                     contentAlignment = Alignment.Center
@@ -357,7 +357,7 @@ fun LiquidGlassDialog(
                                     )
                                     .clickable(enabled = !isLoading) {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        SoftSwitchSound.playTap(context)
+                                        SoftSwitchSound.playTap(context, withHaptic = false)
                                         onConfirm()
                                     },
                                 contentAlignment = Alignment.Center

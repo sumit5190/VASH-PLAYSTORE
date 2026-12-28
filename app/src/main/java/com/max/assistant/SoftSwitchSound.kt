@@ -36,6 +36,7 @@ object SoftSwitchSound {
     @Volatile private var soundPool: SoundPool? = null
     @Volatile private var audioManager: AudioManager? = null
     @Volatile private var vibrator: Vibrator? = null
+    @Volatile private var hasVibrator: Boolean = false
 
     @Volatile private var idOn = 0
     @Volatile private var idOff = 0
@@ -59,6 +60,7 @@ object SoftSwitchSound {
                 @Suppress("DEPRECATION")
                 appCtx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
             }
+            hasVibrator = runCatching { vibrator?.hasVibrator() == true }.getOrDefault(false)
 
             val attrs = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
@@ -185,41 +187,45 @@ object SoftSwitchSound {
         playSoundId(if (turnedOn) idOn else idOff)
     }
 
-    fun playTap(context: Context) {
+    fun playTap(context: Context, withHaptic: Boolean = true) {
         ensureInit(context)
         val now = SystemClock.uptimeMillis()
         if (now - lastTapMs < 35L) return
         lastTapMs = now
-        vibrateTick(context, strong = false)
+        if (withHaptic) {
+            vibrateTick(context, strong = false)
+        }
         playSoundId(idTap)
     }
 
     /** Crisp, ultra-light haptic tick for taps & toggles (respects Silent mode). */
     fun vibrateTick(context: Context, strong: Boolean = false) {
         ensureInit(context)
-        runCatching {
-            val am = audioManager ?: return@runCatching
-            if (am.ringerMode == AudioManager.RINGER_MODE_SILENT) return@runCatching
-            val vib = vibrator ?: return@runCatching
-            if (!vib.hasVibrator()) return@runCatching
+        if (!hasVibrator) return
+        scope.launch {
+            runCatching {
+                val am = audioManager ?: return@runCatching
+                if (am.ringerMode == AudioManager.RINGER_MODE_SILENT) return@runCatching
+                val vib = vibrator ?: return@runCatching
 
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                val effectId = if (strong) {
-                    android.os.VibrationEffect.EFFECT_CLICK
-                } else {
-                    android.os.VibrationEffect.EFFECT_TICK
-                }
-                vib.vibrate(android.os.VibrationEffect.createPredefined(effectId))
-            } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                vib.vibrate(
-                    android.os.VibrationEffect.createOneShot(
-                        if (strong) 14L else 10L,
-                        if (strong) 130 else 85
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    val effectId = if (strong) {
+                        android.os.VibrationEffect.EFFECT_CLICK
+                    } else {
+                        android.os.VibrationEffect.EFFECT_TICK
+                    }
+                    vib.vibrate(android.os.VibrationEffect.createPredefined(effectId))
+                } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    vib.vibrate(
+                        android.os.VibrationEffect.createOneShot(
+                            if (strong) 14L else 10L,
+                            if (strong) 130 else 85
+                        )
                     )
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                vib.vibrate(if (strong) 14L else 10L)
+                } else {
+                    @Suppress("DEPRECATION")
+                    vib.vibrate(if (strong) 14L else 10L)
+                }
             }
         }
     }
@@ -242,10 +248,12 @@ object SoftSwitchSound {
 
     private fun playSoundId(soundId: Int) {
         if (soundId == 0) return
-        val am = audioManager ?: return
-        if (am.ringerMode != AudioManager.RINGER_MODE_NORMAL) return
-        val isLoaded = synchronized(loadedIds) { soundId in loadedIds }
-        if (!isLoaded) return
-        soundPool?.play(soundId, 1f, 1f, 1, 0, 1f)
+        scope.launch {
+            val am = audioManager ?: return@launch
+            if (am.ringerMode != AudioManager.RINGER_MODE_NORMAL) return@launch
+            val isLoaded = synchronized(loadedIds) { soundId in loadedIds }
+            if (!isLoaded) return@launch
+            soundPool?.play(soundId, 1f, 1f, 1, 0, 1f)
+        }
     }
 }

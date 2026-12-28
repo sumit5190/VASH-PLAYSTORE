@@ -371,7 +371,7 @@ fun Modifier.novaInteractiveTouch(
             if (enableHaptic) {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             }
-            SoftSwitchSound.playTap(context)
+            SoftSwitchSound.playTap(context, withHaptic = !enableHaptic)
             onClick()
         }
 }

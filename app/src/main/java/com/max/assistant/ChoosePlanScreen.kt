@@ -924,7 +924,7 @@ private fun VashMetallicGoldPlanButton(
                         pressed = false
                     },
                     onTap = {
-                        SoftSwitchSound.playTap(context)
+                        SoftSwitchSound.playTap(context, withHaptic = false)
                         onClick()
                     }
                 )
@@ -1077,7 +1077,7 @@ private fun VashGlassObsidianPlanButton(
                         pressed = false
                     },
                     onTap = {
-                        SoftSwitchSound.playTap(context)
+                        SoftSwitchSound.playTap(context, withHaptic = false)
                         onClick()
                     }
                 )
