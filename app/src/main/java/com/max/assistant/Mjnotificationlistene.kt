@@ -2,6 +2,7 @@ package com.max.assistant
 
 import android.app.KeyguardManager
 import android.app.Notification
+import android.content.Context
 import android.app.RemoteInput
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -115,6 +116,65 @@ class MJNotificationListener : NotificationListenerService() {
             return lower.contains("decline") || lower.contains("reject") || lower.contains("dismiss") ||
                     lower.contains("cancel") || lower.contains("hang up") || lower.contains("काटें") ||
                     lower.contains("अस्वीकार") || lower.contains("end") || lower.contains("मना")
+        }
+
+        /**
+         * Extracts the real caller name (or formatted number) from the active regular incoming call
+         * notification. Fixes "anjaan number" announcements on Android 9+/12+ where
+         * TelephonyManager.EXTRA_INCOMING_NUMBER arrives blank or delayed.
+         */
+        fun getIncomingCallerNameFromNotification(context: Context): String? {
+            val candidates = mutableListOf<StatusBarNotification>()
+            activePhoneCallNotification?.let { candidates.add(it) }
+            instance?.activeNotifications?.let { list ->
+                candidates.addAll(list.filter { sbn ->
+                    val pkg = sbn.packageName ?: ""
+                    pkg != "com.whatsapp" && pkg != "com.whatsapp.w4b" &&
+                        (sbn.notification.category == Notification.CATEGORY_CALL ||
+                            pkg in MJAccessibilityService.DIALER_PACKAGES ||
+                            sbn.notification.actions?.any {
+                                isAnswerActionTitle(it.title?.toString() ?: "") ||
+                                    isDeclineActionTitle(it.title?.toString() ?: "")
+                            } == true)
+                })
+            }
+
+            val genericTitles = setOf(
+                "incoming call", "incoming voice call", "incoming video call",
+                "phone", "call", "ongoing call", "ringing", "dialing",
+                "in-call", "voice call", "video call", "calling", "unknown",
+                "unknown caller", "private number", "इनकमिंग कॉल", "कॉल"
+            )
+
+            for (sbn in candidates) {
+                val extras = sbn.notification.extras ?: continue
+                val rawCandidates = listOfNotNull(
+                    extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim(),
+                    extras.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString()?.trim(),
+                    extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim(),
+                    extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim(),
+                    extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()
+                )
+
+                for (raw in rawCandidates) {
+                    if (raw.isBlank()) continue
+                    val cleaned = raw
+                        .replace(Regex("(?i)^(incoming\\s+(voice\\s+|video\\s+)?call\\s*(from)?\\s*[:\\-]?\\s*)"), "")
+                        .replace(Regex("(?i)\\s*(is calling|calling\\.{0,3})$"), "")
+                        .trim()
+                    if (cleaned.isBlank() || cleaned.lowercase() in genericTitles) continue
+                    val phoneDigits = cleaned.filter { it.isDigit() || it == '+' }
+                    val looksLikeNumber = phoneDigits.length >= 7 &&
+                        cleaned.all { it.isDigit() || it == '+' || it == ' ' || it == '-' || it == '(' || it == ')' }
+                    return if (looksLikeNumber) {
+                        CallReceiver.getContactName(context, phoneDigits)
+                            ?: CallReceiver.formatNumber(phoneDigits)
+                    } else {
+                        cleaned
+                    }
+                }
+            }
+            return null
         }
 
         fun answerRegularCall(): Boolean {

@@ -92,17 +92,26 @@ class CallReceiver : BroadcastReceiver() {
                 Log.d(TAG, "📞 Incoming (with number): resolved=${contactName != null}")
                 onIncomingCall?.invoke(name, rawNum)
             } else if (!callHandled) {
-                // If number is blank, wait 450ms in case the second broadcast/callback provides the number
+                // On Android 9+/12+, EXTRA_INCOMING_NUMBER often arrives blank/delayed.
+                // Poll briefly (up to 900ms) for a second broadcast OR the dialer call notification
+                // so we announce the real contact name/number instead of "Unknown Caller".
                 debounceJob?.cancel()
+                val appCtx = context.applicationContext
                 debounceJob = coroutineScope.launch {
-                    delay(450)
+                    var resolvedFromNotif: String? = null
+                    repeat(6) {
+                        delay(150)
+                        if (callHandled || lastState != TelephonyManager.CALL_STATE_RINGING) return@launch
+                        resolvedFromNotif = MJNotificationListener.getIncomingCallerNameFromNotification(appCtx)
+                        if (!resolvedFromNotif.isNullOrBlank()) return@repeat
+                    }
                     if (!callHandled && lastState == TelephonyManager.CALL_STATE_RINGING) {
                         callHandled = true
-                        val name = "Unknown Caller"
+                        val name = resolvedFromNotif?.takeIf { it.isNotBlank() } ?: "Unknown Caller"
                         pendingCallName = name
                         pendingCallNumber = ""
                         lastAnnouncedTime = System.currentTimeMillis()
-                        Log.d(TAG, "📞 Ringing (fallback after debounce without number): '$name'")
+                        Log.d(TAG, "📞 Ringing (fallback after notification lookup): '$name'")
                         onIncomingCall?.invoke(name, "")
                     }
                 }

@@ -564,6 +564,15 @@ class WakeWordService : Service(),
                 ) {
                     endConversation(caller = "onCallAnswered", reason = "Call active — closing assistant & UI")
                 }
+                // Keep wake-word listener alive after telephony mode settles so user can still say
+                // "Max" during an active call (e.g. to cut call or turn speaker on)
+                delay(450L)
+                if (!isServiceDestroyed &&
+                    !VoiceSessionController.isConversationActive() &&
+                    VoiceSessionController.currentState.value != VoiceSessionState.CONNECTING_GEMINI
+                ) {
+                    startVoskListening()
+                }
             }
         }
 
@@ -897,10 +906,13 @@ class WakeWordService : Service(),
 
         // 2. Prepare announcement text
         val callName = prefs.callName
-        val displayName = if (name.isBlank() || name == "Unknown Caller") {
-            "anjaan number"
-        } else {
-            name
+        val notifCallerFallback = if (name.isBlank() || name == "Unknown Caller") {
+            MJNotificationListener.getIncomingCallerNameFromNotification(applicationContext)
+        } else null
+        val displayName = when {
+            name.isNotBlank() && name != "Unknown Caller" -> name
+            !notifCallerFallback.isNullOrBlank() -> notifCallerFallback
+            else -> "anjaan number"
         }
 
         val userLang = prefs.language.ifBlank { "Hinglish" }
@@ -1842,7 +1854,12 @@ class WakeWordService : Service(),
             "max", "mex", "mac", "marks", "nova",
             "hello", "hey", "hi", "ok", "okay", "namaste",
             "next", "tax", "box", "six", "relax", "match", "much",
-            "pack", "back", "open", "launch", "run", "start", "play", "stop", "close",
+            "pack", "back",
+            // Phonetic distractors/sinks for "nova" so Vosk stops snapping "no", "no bhai", "hajar", etc. into "nova"
+            "no", "now", "know", "not", "new", "never", "over", "cover", "lower", "lover",
+            "number", "normal", "nothing", "nobody", "hajar", "nahi", "naya", "bhai", "bye",
+            "hour", "our", "however", "other", "order", "power", "water", "mother", "father",
+            "open", "launch", "run", "start", "play", "stop", "close",
             "set", "youtube", "whatsapp", "chrome", "instagram", "spotify", "facebook", "settings",
             "camera", "gallery", "phone", "messages", "maps", "gmail", "photos",
             "amazon"
@@ -2042,27 +2059,35 @@ class WakeWordService : Service(),
                                         lowerPartial.startsWith("nova ") ||
                                         lowerPartial.endsWith(" nova") ||
                                         lowerPartial.contains(" nova ")
-                                    val hasUnkInPartial = lowerPartial.contains("[unk]")
-                                    // Extra strict for Nova so random "no" / "now" / Hindi chatter never false-triggers.
-                                    // Max keeps snappy 2-3 frame triggering.
-                                    val requiredHits = when {
-                                        isNovaPartial && cachedExternalMediaPlaying -> 7
-                                        isNovaPartial && hasUnkInPartial -> 8
-                                        isNovaPartial -> 6
-                                        cachedExternalMediaPlaying -> 5
-                                        voiceAuthActive -> 3
-                                        isMultiWordWake -> 2
-                                        isExactWake -> 3
-                                        else -> 3
-                                    }
-                                    val isStableWake = consecutivePartialWakeHits >= requiredHits
-                                    if (isStableWake && !wakeWordJustDetected) {
-                                        Log.i("VoiceSession", "🗣️ [VOSK_PARTIAL_WAKE] text='$text' command='$command' mediaMode=$cachedExternalMediaPlaying")
-                                        val audioSnap = VoiceAuthManager.snapshotRecentAudio(2.2f)
-                                        wakeWordJustDetected = true
+                                    val hasGreetingBeforeNova = listOf(
+                                        "hello nova", "hey nova", "hi nova", "ok nova", "okay nova", "namaste nova"
+                                    ).any { lowerPartial.contains(it) }
+                                    // Block bare single-word "nova" on noisy partial frames (wait for final result or explicit greeting)
+                                    if (isNovaPartial && !hasGreetingBeforeNova) {
                                         consecutivePartialWakeHits = 0
-                                        recognizer?.reset()
-                                        verifyWakeAndLaunch(text, command, audioSnap)
+                                    } else {
+                                        val hasUnkInPartial = lowerPartial.contains("[unk]")
+                                        // Extra strict for Nova so random "no" / "now" / "hajar" / Hindi chatter never false-triggers.
+                                        // Max keeps snappy 2-3 frame triggering.
+                                        val requiredHits = when {
+                                            isNovaPartial && cachedExternalMediaPlaying -> 7
+                                            isNovaPartial && hasUnkInPartial -> 8
+                                            isNovaPartial -> 5
+                                            cachedExternalMediaPlaying -> 5
+                                            voiceAuthActive -> 3
+                                            isMultiWordWake -> 2
+                                            isExactWake -> 3
+                                            else -> 3
+                                        }
+                                        val isStableWake = consecutivePartialWakeHits >= requiredHits
+                                        if (isStableWake && !wakeWordJustDetected) {
+                                            Log.i("VoiceSession", "🗣️ [VOSK_PARTIAL_WAKE] text='$text' command='$command' mediaMode=$cachedExternalMediaPlaying")
+                                            val audioSnap = VoiceAuthManager.snapshotRecentAudio(2.2f)
+                                            wakeWordJustDetected = true
+                                            consecutivePartialWakeHits = 0
+                                            recognizer?.reset()
+                                            verifyWakeAndLaunch(text, command, audioSnap)
+                                        }
                                     }
                                 } else {
                                     consecutivePartialWakeHits = 0
@@ -2705,7 +2730,13 @@ class WakeWordService : Service(),
 
         // 2. Pause Vosk & switch persistent audio pipeline to Conversation (0ms delay + lookback pre-roll!)
         stopVoskListening()
-        requestMusicDuckFocus()
+        // Do NOT grab media ducking audio focus during an active phone call so call audio routing stays clean
+        val isPhoneCallActive = CallReceiver.isRingingOrOffhook() || CallAnswerManager.isCallActive(applicationContext)
+        if (!isPhoneCallActive) {
+            requestMusicDuckFocus()
+        } else {
+            Log.i("VoiceSession", "📞 Call active — activating assistant without ducking telephony audio focus")
+        }
         pendingConnectAudioBuffer.clear()
         speechDetectedDuringConnect = false
         connectSpeechFrames = 0
