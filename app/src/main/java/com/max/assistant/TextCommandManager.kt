@@ -55,6 +55,66 @@ object TextCommandManager {
     }
 
     /**
+     * Direct Gemini 4 Live chat turn for the History/Chat UI:
+     * - Bypasses offline routers & OfflineTTS so every message goes live to Gemini 4
+     * - Executes any `[TOOL:...]` tags returned by Gemini and replies in text
+     */
+    suspend fun processChatMessage(
+        rawInput: String,
+        context: Context,
+        prefs: AppPreferences,
+        db: DatabaseHelper
+    ): String = withContext(Dispatchers.IO) {
+        val callName = prefs.callName.trim().ifBlank { "Boss" }
+        val userLang = prefs.language.ifBlank { "Hinglish" }
+        val isHinglish = userLang.isBlank() || userLang.equals("Hinglish", ignoreCase = true) || userLang.equals("Hindi", ignoreCase = true)
+        val trimmed = rawInput.trim()
+
+        if (SubscriptionManager.isFreeCreditExhausted(context)) {
+            val dailyLimit = SubscriptionManager.getFreeCreditsLimit(context)
+            return@withContext if (isHinglish) {
+                "Credit limit reached ($dailyLimit/$dailyLimit). Come after 24 hrs — credits daily night 12 baje reset ho jaate hain! Please upgrade kar lo, mujhe bhi aapse baatein karne ka mann hai."
+            } else {
+                "Credit limit reached ($dailyLimit/$dailyLimit). Come after 24 hrs — credits reset daily at 12:00 AM midnight, or upgrade anytime for unlimited conversations!"
+            }
+        }
+
+        if (trimmed.isEmpty()) return@withContext ""
+
+        if (prefs.googleApiKey.isBlank()) {
+            return@withContext if (isHinglish) {
+                "$callName, please Settings mein apni Gemini API key add karo."
+            } else {
+                "$callName, please add your Gemini API key in Settings first."
+            }
+        }
+
+        try {
+            val reply = queryGemini(trimmed, context, prefs, db)
+            if (reply.isNotBlank()) return@withContext reply
+            return@withContext if (isHinglish) {
+                "$callName, Gemini se response nahi mila. Ek baar phir try karo."
+            } else {
+                "$callName, didn't get a response from Gemini. Please try again."
+            }
+        } catch (e: java.io.IOException) {
+            Log.e(TAG, "Gemini chat network error: ${e.message}", e)
+            return@withContext if (isHinglish) {
+                "$callName, internet connection check karo — live chat ke liye internet chahiye."
+            } else {
+                "$callName, please check your internet connection for live Gemini chat."
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Gemini chat error: ${e.message}", e)
+            return@withContext if (isHinglish) {
+                "$callName, Gemini se connect karne mein problem aayi: ${e.message}"
+            } else {
+                "$callName, couldn't reach Gemini: ${e.message}"
+            }
+        }
+    }
+
+    /**
      * Executes the typed text command.
      */
     suspend fun processCommand(

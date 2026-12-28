@@ -639,7 +639,7 @@ class MainActivity : ComponentActivity() {
         isProcessingCommandState.value = true
         lifecycleScope.launch(Dispatchers.IO) {
             try {
-                val assistantReply = TextCommandManager.processCommand(
+                val assistantReply = TextCommandManager.processChatMessage(
                     rawInput = trimmed,
                     context = this@MainActivity,
                     prefs = prefs,
