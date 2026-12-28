@@ -231,6 +231,10 @@ class AppPreferences(context: Context) {
         get() = prefs.getString("whatsapp_away_custom_msg", "") ?: ""
         set(value) = prefs.edit().putString("whatsapp_away_custom_msg", value).apply()
 
+    var pendingWhatsAppAutoReplies: String
+        get() = prefs.getString("pending_whatsapp_auto_replies", "[]") ?: "[]"
+        set(value) = prefs.edit().putString("pending_whatsapp_auto_replies", value).apply()
+
     // ── Tool Permissions ──────────────────────────────────
 
     var toolDrivingMode: Boolean

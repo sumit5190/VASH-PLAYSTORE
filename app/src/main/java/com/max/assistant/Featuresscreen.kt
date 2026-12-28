@@ -538,6 +538,258 @@ fun FeaturesScreen(
                 descHinglish = "Bina touch kiye alarm lagao, hotspot/data/airplane mode toggle karo ya power menu kholo.",
                 examples = listOf("\"Subah 6 baje ka alarm lagao\"", "\"Hotspot on karo\"", "\"Airplane mode toggle\""),
                 accentColor = HeroGreen
+            ),
+            FeatureItem(
+                icon = Icons.Outlined.Screenshot,
+                titleEn = "Screenshot Capture",
+                titleHi = "स्क्रीनशॉट कैप्चर",
+                titleHinglish = "Screenshot Capture",
+                badge = "Utility",
+                descEn = "Take instant full-screen screenshots hands-free by voice command — included in the Free plan.",
+                descHi = "वॉयस कमांड से तुरंत स्क्रीनशॉट लें — फ्री प्लान में शामिल।",
+                descHinglish = "Voice command se turant screenshot lo — yeh Free plan me bhi available hai.",
+                examples = listOf("\"Screenshot le lo\"", "\"Take a screenshot\"", "\"SS lo\""),
+                accentColor = HeroBlue
+            ),
+            FeatureItem(
+                icon = Icons.Outlined.Reply,
+                titleEn = "WhatsApp Lock Auto-Reply",
+                titleHi = "व्हाट्सऐप लॉक ऑटो-रिप्लाई",
+                titleHinglish = "WhatsApp Lock Auto-Reply",
+                badge = "Calls",
+                descEn = "Automatically replies to WhatsApp messages only when your phone is locked, and notifies you who messaged when you unlock.",
+                descHi = "फ़ोन लॉक होने पर ही व्हाट्सऐप मैसेज का ऑटो-रिप्लाई देता है और अनलॉक करने पर बताता है किसका मैसेज आया था।",
+                descHinglish = "Phone lock hone par hi auto-reply bhejta hai aur unlock karne par batata hai kisne message kiya tha.",
+                examples = listOf("\"WhatsApp auto reply on karo\"", "\"Auto reply message set karo\""),
+                accentColor = HeroGreen
+            ),
+            FeatureItem(
+                icon = Icons.Outlined.NotificationsActive,
+                titleEn = "Voice Notification Reader",
+                titleHi = "वॉयस नोटिफिकेशन रीडर",
+                titleHinglish = "Voice Notification Reader",
+                badge = "Core",
+                descEn = "Reads every incoming app notification aloud in your chosen language without touching the phone.",
+                descHi = "हर आने वाले ऐप नोटिफिकेशन को आपकी भाषा में बोलकर सुनाता है।",
+                descHinglish = "Har app ke incoming notification ko bina phone uthaye bolkar sunata hai.",
+                examples = listOf("\"Notifications read karo\"", "\"Alerts sunao\""),
+                accentColor = HeroPurple
+            ),
+            FeatureItem(
+                icon = Icons.Outlined.Apps,
+                titleEn = "App Launcher",
+                titleHi = "ऐप लॉन्चर",
+                titleHinglish = "Open Any App",
+                badge = "Utility",
+                descEn = "Open any installed app on your phone instantly with a simple voice command.",
+                descHi = "सिर्फ़ बोलकर अपने फ़ोन का कोई भी ऐप तुरंत खोलें।",
+                descHinglish = "Sirf bolkar phone ka koi bhi app turant kholo.",
+                examples = listOf("\"Instagram kholo\"", "\"Open WhatsApp\"", "\"YouTube chalao\""),
+                accentColor = HeroBlue
+            ),
+            FeatureItem(
+                icon = Icons.Outlined.SwipeVertical,
+                titleEn = "Home, Back & Scroll Gestures",
+                titleHi = "होम, बैक और स्क्रॉल जेस्चर",
+                titleHinglish = "Home, Back & Scroll",
+                badge = "Utility",
+                descEn = "Go home, go back, scroll up/down, or jump straight to the top or bottom of any page hands-free.",
+                descHi = "बिना छुए होम जाएं, बैक करें, ऊपर/नीचे स्क्रॉल करें या सीधे पेज के टॉप/बॉटम पर जाएं।",
+                descHinglish = "Bina touch kiye home, back, scroll up/down ya bilkul upar/neeche jao.",
+                examples = listOf("\"Home jao\"", "\"Back karo\"", "\"Scroll down\"", "\"Bilkul neeche jao\""),
+                accentColor = HeroCyan
+            ),
+            FeatureItem(
+                icon = Icons.Outlined.PlayArrow,
+                titleEn = "Reels & Shorts Control",
+                titleHi = "रील्स और शॉर्ट्स कंट्रोल",
+                titleHinglish = "Next & Previous Reel",
+                badge = "Media",
+                descEn = "Swipe to the next or previous Instagram Reel or YouTube Short completely hands-free.",
+                descHi = "बिना टच किए अगली या पिछली रील या शॉर्ट वीडियो चलाएं।",
+                descHinglish = "Bina phone touch kiye next ya previous Reel/Short dekho.",
+                examples = listOf("\"Next reel\"", "\"Previous reel\"", "\"Agli video\""),
+                accentColor = HeroPink
+            ),
+            FeatureItem(
+                icon = Icons.Outlined.Videocam,
+                titleEn = "Video Recording & Countdown",
+                titleHi = "वीडियो रिकॉर्डिंग और काउंटडाउन",
+                titleHinglish = "Video & Timer Shots",
+                badge = "Vision",
+                descEn = "Start rear or selfie video recording and take timed countdown photos or videos by voice.",
+                descHi = "आवाज़ से फ्रंट या बैक वीडियो रिकॉर्ड करें और काउंटडाउन के साथ फ़ोटो/वीडियो लें।",
+                descHinglish = "Voice se video record karo aur 3/5 second timer ke saath photo ya selfie lo.",
+                examples = listOf("\"Video record karo\"", "\"5 second baad selfie lo\"", "\"Selfie video banao\""),
+                accentColor = HeroOrange
+            ),
+            FeatureItem(
+                icon = Icons.Outlined.FlipCameraAndroid,
+                titleEn = "Camera Flip & Shutter",
+                titleHi = "कैमरा फ्लिप और शटर",
+                titleHinglish = "Flip Camera & Shutter",
+                badge = "Vision",
+                descEn = "Switch between front and rear cameras, tap the shutter, or analyze your last captured photo.",
+                descHi = "फ्रंट और बैक कैमरा स्विच करें, फोटो क्लिक करें या आखिरी फोटो का विश्लेषण करें।",
+                descHinglish = "Camera flip karo, shutter click karo ya last photo ko AI se analyze karwao.",
+                examples = listOf("\"Camera flip karo\"", "\"Photo click karo\"", "\"Last photo dekho\""),
+                accentColor = HeroYellow
+            ),
+            FeatureItem(
+                icon = Icons.Outlined.VolumeUp,
+                titleEn = "Volume & Sound Modes",
+                titleHi = "वॉल्यूम और साउंड मोड",
+                titleHinglish = "Volume & Ringer Modes",
+                badge = "Utility",
+                descEn = "Raise, lower, set exact volume percentage, check volume level, or switch Silent, Vibrate, and Normal modes.",
+                descHi = "वॉल्यूम बढ़ाएं/घटाएं, साइलेंट, वाइब्रेट या नॉर्मल मोड बदलें और वॉल्यूम स्तर पूछें।",
+                descHinglish = "Volume up/down/set karo, volume kitna hai pucho ya silent/vibrate/normal mode lagao.",
+                examples = listOf("\"Volume 70 karo\"", "\"Silent mode on karo\"", "\"Vibrate mode lagao\""),
+                accentColor = HeroGreen
+            ),
+            FeatureItem(
+                icon = Icons.Outlined.Brightness6,
+                titleEn = "Screen Brightness Control",
+                titleHi = "स्क्रीन ब्राइटनेस कंट्रोल",
+                titleHinglish = "Brightness Control",
+                badge = "Utility",
+                descEn = "Adjust brightness up, down, max, min, auto, or check the current screen brightness level.",
+                descHi = "स्क्रीन की ब्राइटनेस बढ़ाएं, घटाएं, फुल/लो या ऑटो करें और करंट लेवल जानें।",
+                descHinglish = "Brightness badhao, kam karo, full/auto lagao ya current brightness check karo.",
+                examples = listOf("\"Brightness full karo\"", "\"Brightness kam karo\"", "\"Auto brightness lagao\""),
+                accentColor = HeroYellow
+            ),
+            FeatureItem(
+                icon = Icons.Outlined.Wifi,
+                titleEn = "Wi-Fi, Bluetooth & Data Toggles",
+                titleHi = "वाई-फाई, ब्लूटूथ और डेटा टॉगल",
+                titleHinglish = "Network Toggles",
+                badge = "Utility",
+                descEn = "Quickly toggle Wi-Fi, Bluetooth, Hotspot, Mobile Data, and Airplane Mode directly by voice.",
+                descHi = "वाई-फाई, ब्लूटूथ, हॉटस्पॉट, मोबाइल डेटा और एयरप्लेन मोड तुरंत चालू या बंद करें।",
+                descHinglish = "Voice se Wi-Fi, Bluetooth, Hotspot, Mobile Data aur Airplane Mode toggle karo.",
+                examples = listOf("\"Wi-Fi on karo\"", "\"Bluetooth band karo\"", "\"Mobile data on karo\""),
+                accentColor = HeroBlue
+            ),
+            FeatureItem(
+                icon = Icons.Outlined.WbSunny,
+                titleEn = "Live Weather & Location",
+                titleHi = "लाइव मौसम और लोकेशन",
+                titleHinglish = "Weather & My Location",
+                badge = "Utility",
+                descEn = "Get instant live weather forecasts and find out your current GPS location aloud.",
+                descHi = "मौसम का हाल और अपनी वर्तमान लोकेशन तुरंत जानें।",
+                descHinglish = "Aaj ka mausam aur apni current location turant bolo kar pucho.",
+                examples = listOf("\"Mausam kaisa hai\"", "\"Meri location kya hai\""),
+                accentColor = HeroOrange
+            ),
+            FeatureItem(
+                icon = Icons.Outlined.BatteryFull,
+                titleEn = "Battery, Time, Date & Day",
+                titleHi = "बैटरी, समय, तारीख और दिन",
+                titleHinglish = "Battery, Time & Date",
+                badge = "Utility",
+                descEn = "Check battery percentage, current time, today's date, and day of the week instantly.",
+                descHi = "बैटरी प्रतिशत, समय, आज की तारीख और दिन तुरंत पूछें।",
+                descHinglish = "Kitni battery hai, time kya hua, aaj kaunsi date ya din hai — turant pucho.",
+                examples = listOf("\"Battery kitni hai\"", "\"Time batao\"", "\"Aaj kaun sa din hai\""),
+                accentColor = HeroGreen
+            ),
+            FeatureItem(
+                icon = Icons.Outlined.ImageSearch,
+                titleEn = "Google Image Search",
+                titleHi = "गूगल इमेज सर्च",
+                titleHinglish = "Google Image Search",
+                badge = "Core",
+                descEn = "Search images on Google directly by voice — included in the Free plan.",
+                descHi = "आवाज़ से गूगल पर इमेज सर्च करें — फ्री प्लान में शामिल।",
+                descHinglish = "Voice se direct Google par photos/images search karo.",
+                examples = listOf("\"Google par photo search karo\"", "\"Image search\""),
+                accentColor = HeroBlue
+            ),
+            FeatureItem(
+                icon = Icons.Outlined.BatteryChargingFull,
+                titleEn = "Charging Voice Alerts",
+                titleHi = "चार्जिंग वॉयस अलर्ट",
+                titleHinglish = "Charger Connect Alerts",
+                badge = "Utility",
+                descEn = "Announces aloud whenever your charger is plugged in or disconnected.",
+                descHi = "चार्जर लगाने या निकालने पर तुरंत बोलकर बताता है।",
+                descHinglish = "Charger connect ya disconnect hone par bolkar alert deta hai.",
+                examples = listOf("\"Charger connect alert\""),
+                accentColor = HeroGreen
+            ),
+            FeatureItem(
+                icon = Icons.Outlined.VisibilityOff,
+                titleEn = "Privacy Shield Overlay",
+                titleHi = "प्राइवेसी शील्ड ओवरले",
+                titleHinglish = "Privacy Shield",
+                badge = "Security",
+                descEn = "Protect your screen from shoulder-surfing with a smart privacy shield overlay when someone peeks.",
+                descHi = "आस-पास कोई स्क्रीन देखे तो स्मार्ट प्राइवेसी शील्ड से अपनी स्क्रीन सुरक्षित रखें।",
+                descHinglish = "Koi peeche se phone dekhe to screen ko privacy shield se protect karta hai.",
+                examples = listOf("\"Privacy shield on karo\""),
+                accentColor = HeroPurple
+            ),
+            FeatureItem(
+                icon = Icons.Outlined.PhoneInTalk,
+                titleEn = "Speakerphone Call Control",
+                titleHi = "स्पीकरफ़ोन कॉल कंट्रोल",
+                titleHinglish = "Speakerphone Calls",
+                badge = "Calls",
+                descEn = "Place calls directly on speakerphone or turn speaker on/off during active calls by voice.",
+                descHi = "सीधे स्पीकरफ़ोन पर कॉल लगाएं या चालू कॉल में स्पीकर ऑन/ऑफ करें।",
+                descHinglish = "Direct speaker par call lagao ya chalte call me speaker on/off karo.",
+                examples = listOf("\"Speaker pe call lagao\"", "\"Speaker on karo\""),
+                accentColor = HeroGreen
+            ),
+            FeatureItem(
+                icon = Icons.Outlined.Backspace,
+                titleEn = "Clear Text & Smart Auto-Scroll",
+                titleHi = "टेक्स्ट क्लियर और स्मार्ट स्क्रॉल",
+                titleHinglish = "Clear Text & Smart Scroll",
+                badge = "Utility",
+                descEn = "Clear typed text fields instantly and smoothly auto-scroll long pages or chats.",
+                descHi = "टाइप किया हुआ टेक्स्ट तुरंत साफ करें और लंबे पेज ऑटो-स्क्रॉल करें।",
+                descHinglish = "Input box clear karo ya lambi chat/page ko smart auto-scroll karo.",
+                examples = listOf("\"Text clear karo\"", "\"Smart scroll start karo\""),
+                accentColor = HeroCyan
+            ),
+            FeatureItem(
+                icon = Icons.Outlined.ShoppingBag,
+                titleEn = "Amazon Cart, Orders & Reviews",
+                titleHi = "अमेज़न कार्ट, ऑर्डर और रिव्यू",
+                titleHinglish = "Amazon Cart & Reviews",
+                badge = "Shopping",
+                descEn = "Add items to cart, view orders, browse next/previous products, compare best picks, and read reviews by voice.",
+                descHi = "कार्ट में सामान जोड़ें, ऑर्डर देखें, प्रोडक्ट कंपेयर करें और रिव्यू सुनें।",
+                descHinglish = "Amazon pe product compare karo, reviews suno, cart me add karo ya orders dekho.",
+                examples = listOf("\"Add to cart\"", "\"Mera order dikhao\"", "\"Best option batao\""),
+                accentColor = HeroOrange
+            ),
+            FeatureItem(
+                icon = Icons.Outlined.Tune,
+                titleEn = "In-App Voice Navigation",
+                titleHi = "इन-ऐप वॉयस नेविगेशन",
+                titleHinglish = "Voice App Navigation",
+                badge = "Core",
+                descEn = "Jump directly to Settings, History, Profile, Help, FAQ, or toggle app switches hands-free by voice.",
+                descHi = "वॉयस से सीधे सेटिंग्स, हिस्ट्री, प्रोफ़ाइल या किसी भी टॉगल को खोलें और बदलें।",
+                descHinglish = "Bolkar seedha Settings, History, Profile ya koi bhi app toggle on/off karo.",
+                examples = listOf("\"Open settings\"", "\"Show history\"", "\"Open profile\""),
+                accentColor = HeroPurple
+            ),
+            FeatureItem(
+                icon = Icons.Outlined.Monitor,
+                titleEn = "Screen Monitor Quality Control",
+                titleHi = "स्क्रीन मॉनिटर क्वालिटी कंट्रोल",
+                titleHinglish = "Screen Monitor Settings",
+                badge = "Vision",
+                descEn = "Switch monitored displays and tune live screen awareness capture quality anytime by voice.",
+                descHi = "स्क्रीन अवेयरनेस की क्वालिटी और डिस्प्ले सेटिंग्स को आवाज़ से कंट्रोल करें।",
+                descHinglish = "Live screen awareness ki display aur capture quality voice se adjust karo.",
+                examples = listOf("\"Screen monitor quality high karo\""),
+                accentColor = HeroCyan
             )
         )
     }
@@ -575,7 +827,7 @@ fun FeaturesScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .rubberStretchScrollFeedback(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 20.dp)
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 148.dp)
         ) {
             // CLEAN EDITORIAL EXPLORE HEADER + COMPACT STATUS PILLS
             item {

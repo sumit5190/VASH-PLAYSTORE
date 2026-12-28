@@ -4,6 +4,7 @@ import android.R
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.*
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -399,6 +400,7 @@ class WakeWordService : Service(),
         setupNotificationListener()
         setupChargingReceiver()
         setupCallReceiver()
+        setupUserPresentReceiver()
         VoiceSessionController.transitionTo(VoiceSessionState.IDLE, caller = "onCreate", reason = "Service created")
 
         // ⚡ Persistent Audio Capture Engine & Eager Offline TTS Setup
@@ -470,6 +472,7 @@ class WakeWordService : Service(),
         // Unregister receivers
         try { unregisterReceiver(chargingReceiver) } catch (e: Exception) {}
         try { unregisterReceiver(callReceiver) } catch (e: Exception) {}
+        try { unregisterReceiver(userPresentReceiver) } catch (e: Exception) {}
 
         // Stop Vosk and release persistent audio engine
         stopVoskListening()
@@ -1351,6 +1354,147 @@ class WakeWordService : Service(),
         }
         registerReceiver(chargingReceiver, filter)
         Log.d(TAG, "🔌 ChargingReceiver registered")
+    }
+
+    // ══════════════════════════════════════════════════════
+    // PHONE UNLOCK RECEIVER (Pending WhatsApp Auto-Replies)
+    // ══════════════════════════════════════════════════════
+
+    private val userPresentReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_USER_PRESENT) {
+                Log.d(TAG, "🔓 Phone unlocked — checking pending WhatsApp auto-replies")
+                mainScope.launch {
+                    delay(1200L)
+                    checkAndAnnouncePendingWhatsAppAutoReplies()
+                }
+            }
+        }
+    }
+
+    private fun setupUserPresentReceiver() {
+        try {
+            val filter = IntentFilter(Intent.ACTION_USER_PRESENT)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(userPresentReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(userPresentReceiver, filter)
+            }
+            Log.d(TAG, "🔓 UserPresentReceiver registered")
+        } catch (e: Exception) {
+            Log.e(TAG, "❌ Failed to register UserPresentReceiver: ${e.message}")
+        }
+    }
+
+    private suspend fun checkAndAnnouncePendingWhatsAppAutoReplies() {
+        val raw = prefs.pendingWhatsAppAutoReplies
+        if (raw.isBlank() || raw == "[]") return
+
+        val entries = try {
+            org.json.JSONArray(raw)
+        } catch (_: Exception) {
+            prefs.pendingWhatsAppAutoReplies = "[]"
+            return
+        }
+        if (entries.length() == 0) return
+
+        // Clear immediately so the user is never told twice
+        prefs.pendingWhatsAppAutoReplies = "[]"
+
+        val senders = mutableListOf<String>()
+        for (i in 0 until entries.length()) {
+            val obj = entries.optJSONObject(i) ?: continue
+            val sender = obj.optString("sender").trim()
+            if (sender.isNotBlank() && senders.none { it.equals(sender, ignoreCase = true) }) {
+                senders.add(sender)
+            }
+        }
+        if (senders.isEmpty()) return
+
+        val callName = prefs.callName
+        val hinglishSummary = if (senders.size == 1) {
+            "$callName, jab phone lock tha tab WhatsApp pe ${senders[0]} ka message aaya tha. Maine unko reply de diya hai."
+        } else {
+            val namesText = if (senders.size == 2) {
+                "${senders[0]} aur ${senders[1]}"
+            } else {
+                senders.dropLast(1).joinToString(", ") + " aur " + senders.last()
+            }
+            "$callName, jab phone lock tha tab WhatsApp pe $namesText ke messages aaye thay. Maine sabko reply de diya hai."
+        }
+
+        val summaryMsg = translateEventMessage(hinglishSummary)
+        val notifTitle = if (senders.size == 1) {
+            "WhatsApp Auto-Reply sent to ${senders[0]}"
+        } else {
+            "WhatsApp Auto-Replies sent (${senders.size})"
+        }
+        postWhatsAppAutoReplySummaryNotification(notifTitle, summaryMsg)
+
+        // Skip voice announcement if phone is completely silent or a call is active
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        if (audioManager.ringerMode == AudioManager.RINGER_MODE_SILENT) {
+            Log.d(TAG, "🔕 Phone silent — posted notification only for WhatsApp auto-reply summary")
+            return
+        }
+        if (CallReceiver.isRingingOrOffhook() || CallAnswerManager.isCallActive(applicationContext)) {
+            Log.d(TAG, "📞 Call active — posted notification only for WhatsApp auto-reply summary")
+            return
+        }
+
+        if (geminiSession != null && VoiceSessionController.isConversationActive()) {
+            geminiSession?.injectMessage("[SYSTEM] $summaryMsg")
+        } else if (notifSessionActive) {
+            pendingNotifications.add(Triple("WhatsApp Auto-Reply", notifTitle, summaryMsg))
+        } else {
+            boostAnnouncementVolume()
+            startOneShot(summaryMsg, isReminder = false, fallbackText = summaryMsg)
+        }
+    }
+
+    private fun postWhatsAppAutoReplySummaryNotification(title: String, message: String) {
+        try {
+            val channelId = "max_proactive_channel"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    channelId,
+                    "MAX Check-ins",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "MAX alerts and WhatsApp auto-reply summaries"
+                    enableVibration(true)
+                }
+                getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
+            }
+
+            val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                this,
+                2005,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val notif = NotificationCompat.Builder(this, channelId)
+                .setContentTitle(title)
+                .setContentText(message)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+                .setSmallIcon(com.max.assistant.R.drawable.ic_notification_vash)
+                .setColor(0xFFF3C64F.toInt())
+                .setLargeIcon(android.graphics.BitmapFactory.decodeResource(resources, com.max.assistant.R.drawable.app_logo))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+                .build()
+
+            val notifManager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            notifManager?.notify(2005, notif)
+            Log.i(TAG, "📲 WhatsApp auto-reply summary notification posted: '$title'")
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to post WhatsApp auto-reply summary notification: ${e.message}")
+        }
     }
 
     private suspend fun translateEventMessage(hinglishMsg: String): String {

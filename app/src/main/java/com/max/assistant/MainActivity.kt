@@ -1882,7 +1882,7 @@ fun BottomNav(
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 14.dp + navBarInset)
+                .padding(bottom = 4.dp + navBarInset)
                 .size(width = 76.dp, height = 64.dp)
                 .graphicsLayer {
                     val breath = 1f + 0.035f * kotlin.math.sin(masterPhase * 4f)

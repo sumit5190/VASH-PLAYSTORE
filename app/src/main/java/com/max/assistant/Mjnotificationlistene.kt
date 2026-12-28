@@ -188,32 +188,7 @@ class MJNotificationListener : NotificationListenerService() {
             "com.max.assistant",
             "android",
             "com.android.systemui",
-            "com.android.phone",
-            "com.google.android.gms",
-            "com.android.vending",
-            "com.miui.securitycenter",
-            "com.android.providers.downloads",
-            "com.vivo.pushclient",
-            "com.bbk.account",
-            "com.google.android.googlequicksearchbox",
-            "com.oppo.market",
-            "com.heytap.market",
-            "com.heytap.browser",
-            "com.heytap.pictorial",
-            "com.heytap.usercenter",
-            "com.coloros.safecenter",
-            "com.coloros.oshare",
-            "com.vivo.appstore",
-            "com.vivo.browser",
-            "com.vivo.space",
-            "com.bbk.theme",
-            "com.bbk.cloud",
-            "com.bbk.appstore",
-            "com.xiaomi.market",
-            "com.mi.globalbrowser",
-            "com.miui.analytics",
-            "com.miui.msa.global",
-            "com.miui.weather2"
+            "com.android.phone"
         )
 
         private data class NotificationRecord(
@@ -223,7 +198,7 @@ class MJNotificationListener : NotificationListenerService() {
         )
 
         private val recentNotifications = ConcurrentHashMap<String, NotificationRecord>()
-        private const val DEDUP_WINDOW_MS = 25_000L
+        private const val DEDUP_WINDOW_MS = 2_000L
 
         private val whatsAppAutoReplyTimes = ConcurrentHashMap<String, Long>()
         private const val WHATSAPP_AUTO_REPLY_COOLDOWN_MS = 5 * 60 * 1000L
@@ -286,29 +261,20 @@ class MJNotificationListener : NotificationListenerService() {
                 val combinedContent = "$title $text $subText $convTitle $bigTitle $bigText".lowercase()
                 val isCallCategory = category == Notification.CATEGORY_CALL || category == "call"
                 val isCallChannel = channelId.contains("call")
-                val isCallText = combinedContent.contains("call") ||
-                        combinedContent.contains("incoming") ||
-                        combinedContent.contains("ringing") ||
-                        combinedContent.contains("video call") ||
-                        combinedContent.contains("audio call") ||
-                        combinedContent.contains("vc") ||
-                        combinedContent.contains("वीडियो") ||
-                        combinedContent.contains("कॉल")
+                val isOutgoingOrOngoing = combinedContent.contains("ongoing") ||
+                        combinedContent.contains("calling") ||
+                        combinedContent.contains("dialing") ||
+                        combinedContent.contains("connecting") ||
+                        combinedContent.contains("reconnecting") ||
+                        combinedContent.contains("on hold") ||
+                        combinedContent.contains("कॉल हो रही") ||
+                        combinedContent.contains("चालू कॉल")
+                val isIncomingText = combinedContent.contains("incoming") ||
+                        combinedContent.contains("इनकमिंग") ||
+                        combinedContent.contains("का कॉल")
 
-                if (isCallCategory || isCallChannel || hasIncomingAction || isCallText) {
-                    // Ignore outgoing/ongoing WhatsApp calls (e.g., when user placed the call themselves)
-                    val isOutgoingOrOngoing = combinedContent.contains("ongoing") ||
-                            combinedContent.contains("calling") ||
-                            combinedContent.contains("dialing") ||
-                            combinedContent.contains("connecting") ||
-                            combinedContent.contains("reconnecting") ||
-                            combinedContent.contains("on hold") ||
-                            combinedContent.contains("कॉल हो रही") ||
-                            combinedContent.contains("चालू कॉल")
-                    val isIncomingText = combinedContent.contains("incoming") ||
-                            combinedContent.contains("इनकमिंग") ||
-                            combinedContent.contains("का कॉल")
-
+                // Only intercept actual call notifications — never drop normal chat messages containing "call" or "vc"
+                if (isCallCategory || isCallChannel || hasIncomingAction || isIncomingText) {
                     if (isOutgoingOrOngoing || (!hasIncomingAction && !isIncomingText)) {
                         Log.d(TAG, "📵 Ignoring outgoing/ongoing WhatsApp call notification: title='$title' text='$text'")
                         return
@@ -356,25 +322,20 @@ class MJNotificationListener : NotificationListenerService() {
             return
         }
 
-        // 2. Check importance level to filter background/silent alerts (Android Oreo+)
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-            val rankingMap = currentRanking
-            if (rankingMap != null) {
-                val ranking = NotificationListenerService.Ranking()
-                if (rankingMap.getRanking(sbn.key, ranking)) {
-                    if (ranking.importance < android.app.NotificationManager.IMPORTANCE_DEFAULT) {
-                        Log.d(TAG, "🤫 Low importance notification skipped: ${sbn.key}")
-                        return
-                    }
-                }
-            }
-        }
-
         val extras: Bundle = sbn.notification.extras ?: return
 
-        // 3. Extract title and text to filter sync/background spam
-        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
-        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim() ?: ""
+        // 2. Extract title and text (with fallbacks so no app notification is skipped)
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
+            ?: extras.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString()?.trim()
+            ?: ""
+        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()
+                ?.takeIf { it.isNotBlank() }
+            ?: extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim()
+                ?.takeIf { it.isNotBlank() }
+            ?: sbn.notification.tickerText?.toString()?.trim()
+            ?: ""
 
         // ── Emergency 'help max' trigger check ──
         if (HelpMaxEmergencyManager.isHelpMaxCommand(this, text)) {
@@ -394,19 +355,10 @@ class MJNotificationListener : NotificationListenerService() {
         }
 
         if (title.isBlank() && text.isBlank()) return
-        if (title.length < 2) return
 
         val combined = "$title $text".lowercase()
         if (combined.contains("checking for new messages") ||
-            combined.contains("syncing") ||
-            combined.contains("running in the background") ||
-            combined.contains("backup") ||
-            combined.contains("transferring") ||
-            combined.contains("downloading") ||
-            combined.contains("uploading") ||
-            combined.contains("connecting") ||
-            combined.contains("is active") ||
-            combined.contains("quick settings")
+            combined.contains("running in the background")
         ) {
             Log.d(TAG, "🤫 Sync/Background notification skipped: $title - $text")
             return
@@ -511,12 +463,11 @@ class MJNotificationListener : NotificationListenerService() {
             val prefs = AppPreferences.getInstance(applicationContext)
             if (!prefs.isServiceEnabled || !prefs.whatsAppAwayAutoReply) return
 
-            // Only auto-reply when user is NOT actively using the phone (screen off OR locked)
+            // Only auto-reply when the phone is LOCKED (never when unlocked)
             val powerManager = getSystemService(POWER_SERVICE) as PowerManager
             val keyguardManager = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
-            val isPhoneInUse = powerManager.isInteractive && !keyguardManager.isKeyguardLocked
-            if (isPhoneInUse) {
-                Log.d(TAG, "📱 User is actively using phone — skipping WhatsApp away auto-reply")
+            if (!keyguardManager.isKeyguardLocked) {
+                Log.d(TAG, "🔓 Phone is unlocked — skipping WhatsApp away auto-reply")
                 return
             }
 
@@ -598,12 +549,72 @@ class MJNotificationListener : NotificationListenerService() {
                 }
 
                 replyAction.actionIntent.send(applicationContext, 0, replyIntent)
+                recordPendingWhatsAppAutoReply(prefs, title, text, replyMessage)
                 Log.i(TAG, "✅ Sent WhatsApp away auto-reply to '$title': \"$replyMessage\"")
             } finally {
                 if (wakeLock.isHeld) wakeLock.release()
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ Failed to send WhatsApp away auto-reply: ${e.message}")
+        }
+    }
+
+    private fun recordPendingWhatsAppAutoReply(
+        prefs: AppPreferences,
+        sender: String,
+        incomingMessage: String,
+        sentReply: String
+    ) {
+        try {
+            val cleanSender = sender.trim()
+            if (cleanSender.isBlank()) return
+
+            val existing = try {
+                org.json.JSONArray(prefs.pendingWhatsAppAutoReplies)
+            } catch (_: Exception) {
+                org.json.JSONArray()
+            }
+
+            val updated = org.json.JSONArray()
+            val entry = org.json.JSONObject().apply {
+                put("sender", cleanSender)
+                put("message", incomingMessage.trim())
+                put("reply", sentReply.trim())
+                put("timestamp", System.currentTimeMillis())
+            }
+
+            // Replace previous entry from the same sender so we don't repeat names on unlock
+            var replaced = false
+            for (i in 0 until existing.length()) {
+                val obj = existing.optJSONObject(i) ?: continue
+                if (obj.optString("sender").equals(cleanSender, ignoreCase = true)) {
+                    if (!replaced) {
+                        updated.put(entry)
+                        replaced = true
+                    }
+                } else {
+                    updated.put(obj)
+                }
+            }
+            if (!replaced) {
+                updated.put(entry)
+            }
+
+            // Keep only the most recent 20 entries
+            val finalArray = if (updated.length() > 20) {
+                val trimmed = org.json.JSONArray()
+                for (i in (updated.length() - 20) until updated.length()) {
+                    trimmed.put(updated.get(i))
+                }
+                trimmed
+            } else {
+                updated
+            }
+
+            prefs.pendingWhatsAppAutoReplies = finalArray.toString()
+            Log.d(TAG, "📝 Recorded pending WhatsApp auto-reply for '$cleanSender' (total=${finalArray.length()})")
+        } catch (e: Exception) {
+            Log.e(TAG, "❌ Failed to record pending WhatsApp auto-reply: ${e.message}")
         }
     }
 

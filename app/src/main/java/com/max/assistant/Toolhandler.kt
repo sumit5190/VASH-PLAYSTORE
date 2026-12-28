@@ -260,7 +260,7 @@ object ToolHandler {
     }
 
     /**
-     * Free Plan: Torch / Flashlight, Web Search, and Phone Calling.
+     * Free Plan: Torch / Flashlight, Screenshot, Web Search, and Phone Calling.
      */
     fun isFreeTierTool(tool: String): Boolean {
         val t = tool.lowercase().trim()
@@ -270,6 +270,9 @@ object ToolHandler {
                 t == "torch_on" ||
                 t == "torch_off" ||
                 t == "torch_toggle" ||
+                t == "take_screenshot" ||
+                t == "screenshot" ||
+                t == "ss" ||
                 t.startsWith("search:") ||
                 t.startsWith("google:") ||
                 t.startsWith("google_search:") ||
@@ -679,7 +682,7 @@ object ToolHandler {
             val rawMsg = if (activePlan == PlanTier.BASIC) {
                 "$callName, aap abhi Basic Plan par hain. Yeh feature Standard (149) ya Max (239) plan mein unlock hota hai — Profile section se upgrade kar sakte hain."
             } else {
-                "$callName, aap abhi Free Plan par hain jisme Torch, Web Search aur Phone Calls milte hain. Basic (59), Standard (149) ya Max (239) plan Profile se upgrade karein."
+                "$callName, aap abhi Free Plan par hain jisme Torch, Screenshot, Web Search aur Phone Calls milte hain. Basic (59), Standard (149) ya Max (239) plan Profile se upgrade karein."
             }
             return if (userLang.lowercase() == "hinglish" || userLang.lowercase() == "hindi") {
                 rawMsg
@@ -690,7 +693,7 @@ object ToolHandler {
                     if (activePlan == PlanTier.BASIC) {
                         "$callName, this feature requires the Standard or Max plan. You can upgrade anytime from your Profile tab."
                     } else {
-                        "$callName, on the Free Plan only Torch, Web Search, and Phone Calls are available. Upgrade to Basic, Standard, or Max from your Profile tab."
+                        "$callName, on the Free Plan only Torch, Screenshot, Web Search, and Phone Calls are available. Upgrade to Basic, Standard, or Max from your Profile tab."
                     }
                 }
             }

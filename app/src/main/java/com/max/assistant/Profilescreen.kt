@@ -83,6 +83,17 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.*
 
+private enum class ProfileSubPage {
+    MAIN,
+    FEATURES,
+    EDIT_PROFILE,
+    LOGOUT,
+    HELP,
+    ABOUT,
+    FAQ,
+    SECURITY
+}
+
 @Composable
 fun ProfileScreen(
     prefs: AppPreferences,
@@ -91,72 +102,30 @@ fun ProfileScreen(
     onLoggedOut: () -> Unit = {},
     onGeminiKeySaved: () -> Unit = {}
 ) {
-    var showFeatures by remember { mutableStateOf(false) }
-
-    BackHandler(enabled = showFeatures) {
-        showFeatures = false
-    }
-
-    AnimatedContent(
-        targetState = showFeatures,
-        transitionSpec = {
-            if (targetState) {
-                (slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it / 4 } + fadeIn(tween(240))) togetherWith
-                    (slideOutHorizontally(tween(240)) { -it / 6 } + fadeOut(tween(180)))
-            } else {
-                (slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { -it / 4 } + fadeIn(tween(240))) togetherWith
-                    (slideOutHorizontally(tween(240)) { it / 6 } + fadeOut(tween(180)))
-            }
-        },
-        label = "profile_features_switch"
-    ) { showingFeatures ->
-        if (showingFeatures) {
-            FeaturesScreen(
-                highlightGeminiSetup = highlightGeminiSetup,
-                onOpenSubscription = onOpenSubscription,
-                onGeminiKeySaved = onGeminiKeySaved,
-                onBack = { showFeatures = false }
-            )
-        } else {
-            ProfileMainContent(
-                prefs = prefs,
-                onOpenFeatures = { showFeatures = true },
-                onOpenSubscription = onOpenSubscription,
-                onLoggedOut = onLoggedOut
-            )
-        }
-    }
-}
-
-@Composable
-private fun ProfileMainContent(
-    prefs: AppPreferences,
-    onOpenFeatures: () -> Unit,
-    onOpenSubscription: () -> Unit,
-    onLoggedOut: () -> Unit
-) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val colors = LocalAppColors.current
     val isDark = colors.isDark
     val goldAccent = if (isDark) Color(0xFFF3C64F) else colors.glowColor
-    val silverAccent = if (isDark) Color(0xFFE2E8F0) else Color(0xFF8B7355)
     val proGreen = goldAccent
-    val warnAmber = Color(0xFFFBBF24)
 
     val isSubscribed by SubscriptionManager.isSubscribed.collectAsState()
-    val activePlan by SubscriptionManager.activePlan.collectAsState()
-    val freeCreditsUsed by SubscriptionManager.freeCreditsUsed.collectAsState()
-    val freeCreditsLimit by SubscriptionManager.freeCreditsLimit.collectAsState()
-    val freeTalkSecondsUsed by SubscriptionManager.freeTalkSecondsUsed.collectAsState()
     val userDataVersion by OnboardingSyncManager.userDataVersion.collectAsState()
-    val freeCreditsRemaining = (freeCreditsLimit - freeCreditsUsed).coerceAtLeast(0)
+
+    var currentPage by remember { mutableStateOf(ProfileSubPage.MAIN) }
+    var helpInitialCategory by remember { mutableStateOf("Account & Login") }
 
     var displayName by remember { mutableStateOf(prefs.fullName.ifBlank { prefs.userName.ifBlank { "Vash User" } }) }
     var userEmail by remember { mutableStateOf(prefs.userEmail.trim()) }
     var userPhone by remember { mutableStateOf(prefs.userPhone.trim()) }
     var userPhotoPath by remember { mutableStateOf(prefs.userPhotoPath.trim()) }
     var userPhotoUrl by remember { mutableStateOf(prefs.userPhotoUrl.trim()) }
+
+    val appVersion = remember(context) {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0"
+        }.getOrDefault("1.0")
+    }
 
     LaunchedEffect(Unit) {
         AuthManager.refreshSessionIfLoggedIn(context)
@@ -170,13 +139,6 @@ private fun ProfileMainContent(
             userPhotoUrl = prefs.userPhotoUrl.trim()
         }
     }
-    var showEditNameDialog by remember { mutableStateOf(false) }
-    var showLogoutDialog by remember { mutableStateOf(false) }
-    var showHelpDialog by remember { mutableStateOf(false) }
-    var helpInitialCategory by remember { mutableStateOf("Account & Login") }
-    var showAboutUsDialog by remember { mutableStateOf(false) }
-    var showFaqDialog by remember { mutableStateOf(false) }
-    var showSecurityInfoDialog by remember { mutableStateOf(false) }
 
     val pendingProfileNav by InAppNavigator.pendingProfileCommand.collectAsState()
     LaunchedEffect(pendingProfileNav?.id) {
@@ -184,19 +146,164 @@ private fun ProfileMainContent(
         when (cmd.profileAction) {
             "HELP" -> {
                 helpInitialCategory = "Account & Login"
-                showHelpDialog = true
+                currentPage = ProfileSubPage.HELP
             }
-            "FAQ" -> showFaqDialog = true
-            "ABOUT" -> showAboutUsDialog = true
-            "SECURITY" -> showSecurityInfoDialog = true
-            "EDIT_NAME" -> showEditNameDialog = true
-            "LOGOUT" -> showLogoutDialog = true
+            "FAQ" -> currentPage = ProfileSubPage.FAQ
+            "ABOUT" -> currentPage = ProfileSubPage.ABOUT
+            "SECURITY" -> currentPage = ProfileSubPage.SECURITY
+            "EDIT_NAME" -> currentPage = ProfileSubPage.EDIT_PROFILE
+            "LOGOUT" -> currentPage = ProfileSubPage.LOGOUT
             "RESTORE" -> SubscriptionManager.queryActiveSubscriptions()
             "PRIVACY_POLICY" -> runCatching { uriHandler.openUri(AppConfig.PRIVACY_POLICY_URL) }
             "TERMS" -> runCatching { uriHandler.openUri(AppConfig.TERMS_OF_SERVICE_URL) }
         }
         InAppNavigator.consumeProfileCommand(cmd.id)
     }
+
+    BackHandler(enabled = currentPage != ProfileSubPage.MAIN) {
+        currentPage = ProfileSubPage.MAIN
+    }
+
+    AnimatedContent(
+        targetState = currentPage,
+        transitionSpec = {
+            if (targetState != ProfileSubPage.MAIN) {
+                (slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it / 4 } + fadeIn(tween(240))) togetherWith
+                    (slideOutHorizontally(tween(240)) { -it / 6 } + fadeOut(tween(180)))
+            } else {
+                (slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { -it / 4 } + fadeIn(tween(240))) togetherWith
+                    (slideOutHorizontally(tween(240)) { it / 6 } + fadeOut(tween(180)))
+            }
+        },
+        label = "profile_subpage_switch"
+    ) { page ->
+        when (page) {
+            ProfileSubPage.MAIN -> {
+                ProfileMainContent(
+                    prefs = prefs,
+                    displayName = displayName,
+                    userEmail = userEmail,
+                    userPhone = userPhone,
+                    userPhotoPath = userPhotoPath,
+                    userPhotoUrl = userPhotoUrl,
+                    appVersion = appVersion,
+                    onOpenFeatures = { currentPage = ProfileSubPage.FEATURES },
+                    onOpenEditProfile = { currentPage = ProfileSubPage.EDIT_PROFILE },
+                    onOpenHelp = { cat ->
+                        helpInitialCategory = cat
+                        currentPage = ProfileSubPage.HELP
+                    },
+                    onOpenFaq = { currentPage = ProfileSubPage.FAQ },
+                    onOpenAboutUs = { currentPage = ProfileSubPage.ABOUT },
+                    onOpenSecurity = { currentPage = ProfileSubPage.SECURITY },
+                    onOpenLogout = { currentPage = ProfileSubPage.LOGOUT },
+                    onOpenSubscription = onOpenSubscription
+                )
+            }
+            ProfileSubPage.FEATURES -> {
+                FeaturesScreen(
+                    highlightGeminiSetup = highlightGeminiSetup,
+                    onOpenSubscription = onOpenSubscription,
+                    onGeminiKeySaved = onGeminiKeySaved,
+                    onBack = { currentPage = ProfileSubPage.MAIN }
+                )
+            }
+            ProfileSubPage.EDIT_PROFILE -> {
+                ProfileEditPage(
+                    prefs = prefs,
+                    isSubscribed = isSubscribed,
+                    initialDisplayName = displayName,
+                    initialEmail = userEmail,
+                    initialPhone = userPhone,
+                    initialPhotoPath = userPhotoPath,
+                    initialPhotoUrl = userPhotoUrl,
+                    goldAccent = goldAccent,
+                    onBack = { currentPage = ProfileSubPage.MAIN },
+                    onSaved = { newName, newEmail, newPhone, newPhoto ->
+                        displayName = newName
+                        userEmail = newEmail
+                        userPhone = newPhone
+                        userPhotoPath = newPhoto
+                        currentPage = ProfileSubPage.MAIN
+                    }
+                )
+            }
+            ProfileSubPage.LOGOUT -> {
+                ProfileLogoutPage(
+                    isDark = isDark,
+                    goldAccent = goldAccent,
+                    onBack = { currentPage = ProfileSubPage.MAIN },
+                    onLoggedOut = {
+                        currentPage = ProfileSubPage.MAIN
+                        onLoggedOut()
+                    }
+                )
+            }
+            ProfileSubPage.HELP -> {
+                ProfileHelpPage(
+                    helpInitialCategory = helpInitialCategory,
+                    userEmail = userEmail,
+                    goldAccent = goldAccent,
+                    proGreen = proGreen,
+                    onBack = { currentPage = ProfileSubPage.MAIN }
+                )
+            }
+            ProfileSubPage.ABOUT -> {
+                ProfileAboutPage(
+                    appVersion = appVersion,
+                    goldAccent = goldAccent,
+                    onBack = { currentPage = ProfileSubPage.MAIN }
+                )
+            }
+            ProfileSubPage.FAQ -> {
+                ProfileFaqPage(
+                    goldAccent = goldAccent,
+                    onBack = { currentPage = ProfileSubPage.MAIN }
+                )
+            }
+            ProfileSubPage.SECURITY -> {
+                ProfileSecurityPage(
+                    userEmail = userEmail,
+                    proGreen = proGreen,
+                    onBack = { currentPage = ProfileSubPage.MAIN }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileMainContent(
+    prefs: AppPreferences,
+    displayName: String,
+    userEmail: String,
+    userPhone: String,
+    userPhotoPath: String,
+    userPhotoUrl: String,
+    appVersion: String,
+    onOpenFeatures: () -> Unit,
+    onOpenEditProfile: () -> Unit,
+    onOpenHelp: (String) -> Unit,
+    onOpenFaq: () -> Unit,
+    onOpenAboutUs: () -> Unit,
+    onOpenSecurity: () -> Unit,
+    onOpenLogout: () -> Unit,
+    onOpenSubscription: () -> Unit
+) {
+    val context = LocalContext.current
+    val colors = LocalAppColors.current
+    val isDark = colors.isDark
+    val goldAccent = if (isDark) Color(0xFFF3C64F) else colors.glowColor
+    val silverAccent = if (isDark) Color(0xFFE2E8F0) else Color(0xFF8B7355)
+    val proGreen = goldAccent
+    val warnAmber = Color(0xFFFBBF24)
+
+    val isSubscribed by SubscriptionManager.isSubscribed.collectAsState()
+    val activePlan by SubscriptionManager.activePlan.collectAsState()
+    val freeCreditsUsed by SubscriptionManager.freeCreditsUsed.collectAsState()
+    val freeCreditsLimit by SubscriptionManager.freeCreditsLimit.collectAsState()
+    val freeTalkSecondsUsed by SubscriptionManager.freeTalkSecondsUsed.collectAsState()
+    val freeCreditsRemaining = (freeCreditsLimit - freeCreditsUsed).coerceAtLeast(0)
 
     val avatarBitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(
         initialValue = null,
@@ -209,11 +316,6 @@ private fun ProfileMainContent(
         }
     }
     val hasApiKey = prefs.googleApiKey.isNotBlank()
-    val appVersion = remember(context) {
-        runCatching {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0"
-        }.getOrDefault("1.0")
-    }
     val expiryLabel = remember(prefs.subscriptionExpiryMs, isSubscribed) {
         if (isSubscribed && prefs.subscriptionExpiryMs > 0L) {
             SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(prefs.subscriptionExpiryMs))
@@ -308,7 +410,7 @@ private fun ProfileMainContent(
             silverAccent = silverAccent,
             proGreen = proGreen,
             warnAmber = warnAmber,
-            onEditNameClick = { showEditNameDialog = true }
+            onEditNameClick = onOpenEditProfile
         )
 
         if (!isSubscribed) {
@@ -387,7 +489,7 @@ private fun ProfileMainContent(
                                         .padding(horizontal = 7.dp, vertical = 2.dp)
                                 ) {
                                     Text(
-                                        text = "34+ TOOLS",
+                                        text = "55+ TOOLS",
                                         fontSize = 8.5.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = goldAccent,
@@ -440,63 +542,13 @@ private fun ProfileMainContent(
             proGreen = proGreen,
             warnAmber = warnAmber,
             onOpenFeatures = onOpenFeatures,
-            onOpenHelp = { cat ->
-                helpInitialCategory = cat
-                showHelpDialog = true
-            },
-            onOpenFaq = { showFaqDialog = true },
-            onOpenAboutUs = { showAboutUsDialog = true },
-            onOpenSecurity = { showSecurityInfoDialog = true },
-            onLogoutClick = { showLogoutDialog = true }
+            onOpenHelp = onOpenHelp,
+            onOpenFaq = onOpenFaq,
+            onOpenAboutUs = onOpenAboutUs,
+            onOpenSecurity = onOpenSecurity,
+            onLogoutClick = onOpenLogout
         )
     }
-
-    if (showEditNameDialog) {
-        ProfileEditDialog(
-            prefs = prefs,
-            isSubscribed = isSubscribed,
-            initialDisplayName = displayName,
-            initialEmail = userEmail,
-            initialPhone = userPhone,
-            initialPhotoPath = userPhotoPath,
-            initialPhotoUrl = userPhotoUrl,
-            isDark = isDark,
-            goldAccent = goldAccent,
-            onDismiss = { showEditNameDialog = false },
-            onSaved = { newName, newEmail, newPhone, newPhoto ->
-                displayName = newName
-                userEmail = newEmail
-                userPhone = newPhone
-                userPhotoPath = newPhoto
-                showEditNameDialog = false
-            }
-        )
-    }
-
-    if (showLogoutDialog) {
-        ProfileLogoutDialog(
-            isDark = isDark,
-            onDismiss = { showLogoutDialog = false },
-            onLoggedOut = onLoggedOut
-        )
-    }
-
-    ProfileSupportAndInfoDialogs(
-        showHelpDialog = showHelpDialog,
-        onDismissHelp = { showHelpDialog = false },
-        helpInitialCategory = helpInitialCategory,
-        showAboutUsDialog = showAboutUsDialog,
-        onDismissAboutUs = { showAboutUsDialog = false },
-        showFaqDialog = showFaqDialog,
-        onDismissFaq = { showFaqDialog = false },
-        showSecurityInfoDialog = showSecurityInfoDialog,
-        onDismissSecurityInfo = { showSecurityInfoDialog = false },
-        userEmail = userEmail,
-        appVersion = appVersion,
-        isDark = isDark,
-        goldAccent = goldAccent,
-        proGreen = proGreen
-    )
 }
 
 @Composable
@@ -1099,7 +1151,56 @@ private fun ProfileBottomSections(
 }
 
 @Composable
-private fun ProfileEditDialog(
+private fun ProfileSubPageHeader(
+    title: String,
+    subtitle: String? = null,
+    accent: Color,
+    onBack: () -> Unit
+) {
+    val colors = LocalAppColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .novaInteractiveTouch { onBack() }
+                .novaSmokedGlass(radius = 19.dp, accent = accent),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                contentDescription = "Back to Profile",
+                tint = colors.textDark,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                text = title,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = colors.textDark,
+                letterSpacing = (-0.3).sp
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    fontSize = 11.5.sp,
+                    color = accent,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileEditPage(
     prefs: AppPreferences,
     isSubscribed: Boolean,
     initialDisplayName: String,
@@ -1107,9 +1208,8 @@ private fun ProfileEditDialog(
     initialPhone: String,
     initialPhotoPath: String,
     initialPhotoUrl: String = "",
-    isDark: Boolean,
     goldAccent: Color,
-    onDismiss: () -> Unit,
+    onBack: () -> Unit,
     onSaved: (String, String, String, String) -> Unit
 ) {
     val context = LocalContext.current
@@ -1151,500 +1251,358 @@ private fun ProfileEditDialog(
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .rubberStretchScrollFeedback()
+            .verticalScroll(rememberScrollState())
+            .statusBarsPadding()
+            .padding(horizontal = NovaTokens.Spacing.ScreenHorizontal)
+            .padding(top = 12.dp, bottom = 140.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Box(
+        ProfileSubPageHeader(
+            title = "Edit Profile",
+            subtitle = "Update your photo & personal details",
+            accent = goldAccent,
+            onBack = onBack
+        )
+
+        Column(
             modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.65f))
-                .clickable { onDismiss() }
-                .padding(horizontal = 20.dp),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .novaSmokedGlass(radius = 24.dp, accent = goldAccent)
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            val shape = RoundedCornerShape(26.dp)
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(shape)
-                    .background(
-                        Brush.verticalGradient(
-                            if (isDark) listOf(Color(0xFF161A25), Color(0xFF0C0F16))
-                            else listOf(Color.White, Color(0xFFFFF8EA))
-                        ),
-                        shape
-                    )
-                    .border(1.dp, goldAccent.copy(alpha = 0.55f), shape)
-                    .clickable(enabled = false) {}
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Box(
+                    modifier = Modifier
+                        .size(92.dp)
+                        .novaInteractiveTouch { photoPicker.launch("image/*") }
+                        .clip(CircleShape)
+                        .background(colors.inputBg, CircleShape)
+                        .border(2.dp, goldAccent, CircleShape),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text("Edit Profile", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = colors.textDark)
-                    Box(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .novaInteractiveTouch { onDismiss() }
-                            .background(colors.inputBg, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Outlined.Close, null, tint = colors.textMuted, modifier = Modifier.size(16.dp))
-                    }
-                }
-
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(78.dp)
-                            .novaInteractiveTouch { photoPicker.launch("image/*") }
-                            .clip(CircleShape)
-                            .background(colors.inputBg, CircleShape)
-                            .border(1.5.dp, goldAccent, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        val bmp = previewBitmap
-                        if (bmp != null) {
-                            Image(
-                                bitmap = bmp,
-                                contentDescription = "Selected Photo",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize().clip(CircleShape)
-                            )
-                        } else {
-                            Icon(Icons.Outlined.AddAPhoto, "Pick Photo", tint = goldAccent, modifier = Modifier.size(28.dp))
-                        }
-                    }
-                    Text("Tap to change photo", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = goldAccent)
-                }
-
-                OutlinedTextField(
-                    value = nameInput,
-                    onValueChange = { nameInput = it },
-                    singleLine = true,
-                    label = { Text("Full Name") },
-                    leadingIcon = { Icon(Icons.Outlined.PersonOutline, null, tint = goldAccent) },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = colors.textDark,
-                        unfocusedTextColor = colors.textDark,
-                        focusedBorderColor = goldAccent,
-                        unfocusedBorderColor = colors.lineCol,
-                        focusedLabelColor = goldAccent
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                OutlinedTextField(
-                    value = nicknameInput,
-                    onValueChange = { nicknameInput = it },
-                    singleLine = true,
-                    enabled = isSubscribed,
-                    label = {
-                        Text(
-                            if (isSubscribed) "Nickname (Max calls you)"
-                            else "Nickname (Premium only)"
+                    val bmp = previewBitmap
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp,
+                            contentDescription = "Selected Photo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize().clip(CircleShape)
                         )
-                    },
-                    placeholder = { Text("e.g. Boss, Bhai, Jaan...") },
-                    leadingIcon = { Icon(Icons.Outlined.Badge, null, tint = goldAccent) },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = colors.textDark,
-                        unfocusedTextColor = colors.textDark,
-                        focusedBorderColor = goldAccent,
-                        unfocusedBorderColor = colors.lineCol,
-                        focusedLabelColor = goldAccent
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                OutlinedTextField(
-                    value = emailInput,
-                    onValueChange = { emailInput = it },
-                    singleLine = true,
-                    label = { Text("Email Address") },
-                    leadingIcon = { Icon(Icons.Outlined.Email, null, tint = goldAccent) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = colors.textDark,
-                        unfocusedTextColor = colors.textDark,
-                        focusedBorderColor = goldAccent,
-                        unfocusedBorderColor = colors.lineCol,
-                        focusedLabelColor = goldAccent
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                OutlinedTextField(
-                    value = phoneInput,
-                    onValueChange = { phoneInput = it },
-                    singleLine = true,
-                    label = { Text("Mobile Number") },
-                    leadingIcon = { Icon(Icons.Outlined.Phone, null, tint = goldAccent) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = colors.textDark,
-                        unfocusedTextColor = colors.textDark,
-                        focusedBorderColor = goldAccent,
-                        unfocusedBorderColor = colors.lineCol,
-                        focusedLabelColor = goldAccent
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .novaInteractiveTouch { onDismiss() }
-                            .background(colors.inputBg, RoundedCornerShape(14.dp))
-                            .border(0.8.dp, colors.lineCol, RoundedCornerShape(14.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("Cancel", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.textMuted)
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .novaInteractiveTouch {
-                                val cleanName = nameInput.trim()
-                                val finalName = if (cleanName.length >= 2) {
-                                    prefs.fullName = cleanName
-                                    cleanName
-                                } else initialDisplayName
-                                if (isSubscribed) {
-                                    val cleanNickname = nicknameInput.trim().ifBlank { "Boss" }
-                                    prefs.userName = cleanNickname
-                                    prefs.onboardingCallName = cleanNickname
-                                }
-                                val cleanEmail = emailInput.trim()
-                                prefs.userEmail = cleanEmail
-                                val cleanPhone = phoneInput.trim()
-                                prefs.userPhone = cleanPhone
-                                prefs.userPhotoPath = photoPathInput
-                                OnboardingSyncManager.saveFullUserDetailsBackground(context)
-                                onSaved(finalName, cleanEmail, cleanPhone, photoPathInput)
-                            }
-                            .background(Brush.horizontalGradient(listOf(goldAccent, Color(0xFFE5A93C))), RoundedCornerShape(14.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("Save Profile", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF0A0B10))
+                    } else {
+                        Icon(Icons.Outlined.AddAPhoto, "Pick Photo", tint = goldAccent, modifier = Modifier.size(30.dp))
                     }
                 }
+                Text("Tap to change photo", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = goldAccent)
+            }
+
+            OutlinedTextField(
+                value = nameInput,
+                onValueChange = { nameInput = it },
+                singleLine = true,
+                label = { Text("Full Name") },
+                leadingIcon = { Icon(Icons.Outlined.PersonOutline, null, tint = goldAccent) },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = colors.textDark,
+                    unfocusedTextColor = colors.textDark,
+                    focusedBorderColor = goldAccent,
+                    unfocusedBorderColor = colors.lineCol,
+                    focusedLabelColor = goldAccent
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = nicknameInput,
+                onValueChange = { nicknameInput = it },
+                singleLine = true,
+                enabled = isSubscribed,
+                label = {
+                    Text(
+                        if (isSubscribed) "Nickname (Max calls you)"
+                        else "Nickname (Premium only)"
+                    )
+                },
+                placeholder = { Text("e.g. Boss, Bhai, Jaan...") },
+                leadingIcon = { Icon(Icons.Outlined.Badge, null, tint = goldAccent) },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = colors.textDark,
+                    unfocusedTextColor = colors.textDark,
+                    focusedBorderColor = goldAccent,
+                    unfocusedBorderColor = colors.lineCol,
+                    focusedLabelColor = goldAccent
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = emailInput,
+                onValueChange = { emailInput = it },
+                singleLine = true,
+                label = { Text("Email Address") },
+                leadingIcon = { Icon(Icons.Outlined.Email, null, tint = goldAccent) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = colors.textDark,
+                    unfocusedTextColor = colors.textDark,
+                    focusedBorderColor = goldAccent,
+                    unfocusedBorderColor = colors.lineCol,
+                    focusedLabelColor = goldAccent
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = phoneInput,
+                onValueChange = { phoneInput = it },
+                singleLine = true,
+                label = { Text("Mobile Number") },
+                leadingIcon = { Icon(Icons.Outlined.Phone, null, tint = goldAccent) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = colors.textDark,
+                    unfocusedTextColor = colors.textDark,
+                    focusedBorderColor = goldAccent,
+                    unfocusedBorderColor = colors.lineCol,
+                    focusedLabelColor = goldAccent
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .novaInteractiveTouch { onBack() }
+                    .background(colors.inputBg, RoundedCornerShape(14.dp))
+                    .border(0.8.dp, colors.lineCol, RoundedCornerShape(14.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("Cancel", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colors.textMuted)
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1.3f)
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .novaInteractiveTouch {
+                        val cleanName = nameInput.trim()
+                        val finalName = if (cleanName.length >= 2) {
+                            prefs.fullName = cleanName
+                            cleanName
+                        } else initialDisplayName
+                        if (isSubscribed) {
+                            val cleanNickname = nicknameInput.trim().ifBlank { "Boss" }
+                            prefs.userName = cleanNickname
+                            prefs.onboardingCallName = cleanNickname
+                        }
+                        val cleanEmail = emailInput.trim()
+                        prefs.userEmail = cleanEmail
+                        val cleanPhone = phoneInput.trim()
+                        prefs.userPhone = cleanPhone
+                        prefs.userPhotoPath = photoPathInput
+                        OnboardingSyncManager.saveFullUserDetailsBackground(context)
+                        onSaved(finalName, cleanEmail, cleanPhone, photoPathInput)
+                    }
+                    .background(Brush.horizontalGradient(listOf(goldAccent, Color(0xFFE5A93C))), RoundedCornerShape(14.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("Save Profile", fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF0A0B10))
             }
         }
     }
 }
 
 @Composable
-private fun ProfileLogoutDialog(
+private fun ProfileLogoutPage(
     isDark: Boolean,
-    onDismiss: () -> Unit,
+    goldAccent: Color,
+    onBack: () -> Unit,
     onLoggedOut: () -> Unit
 ) {
     val context = LocalContext.current
+    val colors = LocalAppColors.current
     val haptic = LocalHapticFeedback.current
-    val reduceMotion = rememberIsReduceMotionEnabled()
     val logoutScope = rememberCoroutineScope()
     var isLoggingOut by remember { mutableStateOf(false) }
-
-    val cardShape = RoundedCornerShape(28.dp)
-    val goldAccent = if (isDark) Color(0xFFD4AF37) else Color(0xFFB5891C)
     val crimson = Color(0xFFEF4444)
 
-    var visible by remember { mutableStateOf(reduceMotion) }
-    var exiting by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        if (!reduceMotion) visible = true
-    }
-
-    fun dismissWithExit(after: () -> Unit) {
-        if (isLoggingOut) return
-        if (reduceMotion) {
-            after()
-            return
-        }
-        if (exiting) return
-        exiting = true
-        visible = false
-        logoutScope.launch {
-            delay(130L)
-            after()
-        }
-    }
-
-    Dialog(
-        onDismissRequest = { dismissWithExit(onDismiss) },
-        properties = DialogProperties(
-            dismissOnBackPress = !isLoggingOut,
-            dismissOnClickOutside = !isLoggingOut,
-            usePlatformDefaultWidth = false
-        )
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .rubberStretchScrollFeedback()
+            .verticalScroll(rememberScrollState())
+            .statusBarsPadding()
+            .padding(horizontal = NovaTokens.Spacing.ScreenHorizontal)
+            .padding(top = 12.dp, bottom = 140.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
-        val isBlurSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-        DisposableEffect(dialogWindow) {
-            dialogWindow?.let { win ->
-                if (isBlurSupported) {
-                    win.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-                    win.attributes = win.attributes.apply {
-                        blurBehindRadius = 44
-                    }
-                    win.setDimAmount(0.45f)
-                } else {
-                    win.setDimAmount(0.72f)
-                }
-            }
-            onDispose {}
-        }
+        ProfileSubPageHeader(
+            title = "Sign Out",
+            subtitle = "Manage your session on this device",
+            accent = crimson,
+            onBack = { if (!isLoggingOut) onBack() }
+        )
 
-        Box(
+        Column(
             modifier = Modifier
-                .fillMaxSize()
-                .background(if (isBlurSupported) Color.Black.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.30f))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) { dismissWithExit(onDismiss) }
-                .padding(horizontal = 24.dp),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .novaSmokedGlass(radius = 26.dp, accent = crimson)
+                .padding(horizontal = 22.dp, vertical = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            AnimatedVisibility(
-                visible = visible,
-                enter = if (reduceMotion) {
-                    EnterTransition.None
-                } else {
-                    fadeIn(tween(180)) + scaleIn(
-                        initialScale = 0.92f,
-                        animationSpec = spring(dampingRatio = 0.68f, stiffness = 380f)
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(crimson.copy(alpha = 0.24f), crimson.copy(alpha = 0.10f))
+                        ),
+                        RoundedCornerShape(18.dp)
                     )
-                },
-                exit = if (reduceMotion) ExitTransition.None else fadeOut(tween(120))
+                    .border(
+                        1.dp,
+                        Brush.verticalGradient(
+                            listOf(Color.White.copy(alpha = 0.36f), crimson.copy(alpha = 0.55f))
+                        ),
+                        RoundedCornerShape(18.dp)
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.Logout,
+                    contentDescription = null,
+                    tint = crimson,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "Sign Out?",
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = colors.textDark
+                )
+                Text(
+                    text = "Are you sure you want to log out of your Vash AI account on this device?",
+                    fontSize = 13.5.sp,
+                    lineHeight = 19.sp,
+                    textAlign = TextAlign.Center,
+                    color = colors.textMuted
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .shadow(
-                            elevation = 24.dp,
-                            shape = cardShape,
-                            ambientColor = goldAccent.copy(alpha = 0.24f),
-                            spotColor = Color.Black.copy(alpha = 0.40f)
+                        .weight(1f)
+                        .height(48.dp)
+                        .liquidGlassElastic(
+                            shape = RoundedCornerShape(100.dp),
+                            intensity = LiquidGlassElasticIntensity.MEDIUM,
+                            glowColor = Color.White
                         )
-                        .clip(cardShape)
+                        .clip(RoundedCornerShape(100.dp))
                         .background(
                             Brush.verticalGradient(
-                                if (isDark) listOf(Color(0xDC1B1F29), Color(0xD410131B), Color(0xDC0B0D14))
-                                else listOf(Color(0xF0FFFFFF), Color(0xE8F8F6F0))
+                                if (isDark) listOf(Color(0x24FFFFFF), Color(0x10FFFFFF))
+                                else listOf(Color(0xCCFFFFFF), Color(0x99ECEFF4))
                             ),
-                            cardShape
+                            RoundedCornerShape(100.dp)
                         )
                         .border(
-                            width = 1.dp,
-                            brush = Brush.verticalGradient(
+                            1.dp,
+                            Brush.verticalGradient(
                                 listOf(
-                                    Color.White.copy(alpha = if (isDark) 0.48f else 0.92f),
-                                    goldAccent.copy(alpha = 0.42f),
-                                    Color.White.copy(alpha = if (isDark) 0.10f else 0.45f)
+                                    Color.White.copy(alpha = if (isDark) 0.36f else 0.90f),
+                                    Color.White.copy(alpha = if (isDark) 0.12f else 0.45f)
                                 )
                             ),
-                            shape = cardShape
+                            RoundedCornerShape(100.dp)
                         )
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) {}
+                        .clickable(enabled = !isLoggingOut) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            SoftSwitchSound.playTap(context, withHaptic = false)
+                            onBack()
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
-                    // Soft top glass sheen highlight
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .fillMaxWidth()
-                            .height(28.dp)
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(Color.White.copy(alpha = if (isDark) 0.15f else 0.45f), Color.Transparent)
-                                )
-                            )
+                    Text(
+                        text = "Cancel",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isDark) Color(0xFFE5E7EB) else Color(0xFF334155)
                     )
+                }
 
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 22.dp, vertical = 22.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        // Glass Icon Badge
-                        Box(
-                            modifier = Modifier
-                                .size(52.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(crimson.copy(alpha = 0.24f), crimson.copy(alpha = 0.10f))
-                                    ),
-                                    RoundedCornerShape(16.dp)
-                                )
-                                .border(
-                                    1.dp,
-                                    Brush.verticalGradient(
-                                        listOf(Color.White.copy(alpha = 0.36f), crimson.copy(alpha = 0.55f))
-                                    ),
-                                    RoundedCornerShape(16.dp)
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.Logout,
-                                contentDescription = null,
-                                tint = crimson,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Text(
-                                text = "Sign Out?",
-                                fontSize = 19.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = if (isDark) Color(0xFFF8F6F1) else Color(0xFF0F172A)
-                            )
-                            Text(
-                                text = "Are you sure you want to log out of your Vash AI account on this device?",
-                                fontSize = 13.sp,
-                                lineHeight = 18.sp,
-                                textAlign = TextAlign.Center,
-                                color = if (isDark) Color(0xFFB8C0CC) else Color(0xFF475569)
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            // Cancel — clear glass pill
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(46.dp)
-                                    .liquidGlassElastic(
-                                        shape = RoundedCornerShape(100.dp),
-                                        intensity = LiquidGlassElasticIntensity.MEDIUM,
-                                        glowColor = Color.White
-                                    )
-                                    .clip(RoundedCornerShape(100.dp))
-                                    .background(
-                                        Brush.verticalGradient(
-                                            if (isDark) listOf(Color(0x24FFFFFF), Color(0x10FFFFFF))
-                                            else listOf(Color(0xCCFFFFFF), Color(0x99ECEFF4))
-                                        ),
-                                        RoundedCornerShape(100.dp)
-                                    )
-                                    .border(
-                                        1.dp,
-                                        Brush.verticalGradient(
-                                            listOf(
-                                                Color.White.copy(alpha = if (isDark) 0.36f else 0.90f),
-                                                Color.White.copy(alpha = if (isDark) 0.12f else 0.45f)
-                                            )
-                                        ),
-                                        RoundedCornerShape(100.dp)
-                                    )
-                                    .clickable(enabled = !isLoggingOut) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        SoftSwitchSound.playTap(context, withHaptic = false)
-                                        dismissWithExit(onDismiss)
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "Cancel",
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (isDark) Color(0xFFE5E7EB) else Color(0xFF334155)
-                                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .liquidGlassElastic(
+                            shape = RoundedCornerShape(100.dp),
+                            intensity = LiquidGlassElasticIntensity.MEDIUM,
+                            glowColor = crimson
+                        )
+                        .clip(RoundedCornerShape(100.dp))
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xFFF87171), Color(0xFFDC2626), Color(0xFF991B1B))
+                            ),
+                            RoundedCornerShape(100.dp)
+                        )
+                        .border(
+                            1.dp,
+                            Brush.verticalGradient(
+                                listOf(Color.White.copy(alpha = 0.55f), crimson.copy(alpha = 0.65f))
+                            ),
+                            RoundedCornerShape(100.dp)
+                        )
+                        .clickable(enabled = !isLoggingOut) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            SoftSwitchSound.playTap(context, withHaptic = false)
+                            isLoggingOut = true
+                            logoutScope.launch {
+                                AuthManager.signOutAndAwait(context)
+                                isLoggingOut = false
+                                onLoggedOut()
                             }
-
-                            // Sign Out — glossy crimson glass pill
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(46.dp)
-                                    .liquidGlassElastic(
-                                        shape = RoundedCornerShape(100.dp),
-                                        intensity = LiquidGlassElasticIntensity.MEDIUM,
-                                        glowColor = crimson
-                                    )
-                                    .clip(RoundedCornerShape(100.dp))
-                                    .background(
-                                        Brush.verticalGradient(
-                                            listOf(Color(0xFFF87171), Color(0xFFDC2626), Color(0xFF991B1B))
-                                        ),
-                                        RoundedCornerShape(100.dp)
-                                    )
-                                    .border(
-                                        1.dp,
-                                        Brush.verticalGradient(
-                                            listOf(Color.White.copy(alpha = 0.55f), crimson.copy(alpha = 0.65f))
-                                        ),
-                                        RoundedCornerShape(100.dp)
-                                    )
-                                    .clickable(enabled = !isLoggingOut) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        SoftSwitchSound.playTap(context, withHaptic = false)
-                                        isLoggingOut = true
-                                        logoutScope.launch {
-                                            AuthManager.signOutAndAwait(context)
-                                            isLoggingOut = false
-                                            onDismiss()
-                                            onLoggedOut()
-                                        }
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopCenter)
-                                        .fillMaxWidth()
-                                        .height(18.dp)
-                                        .background(
-                                            Brush.verticalGradient(
-                                                listOf(Color.White.copy(alpha = 0.28f), Color.Transparent)
-                                            )
-                                        )
-                                )
-                                if (isLoggingOut) {
-                                    CircularProgressIndicator(
-                                        color = Color.White,
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                } else {
-                                    Text(
-                                        text = "Sign Out",
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White
-                                    )
-                                }
-                            }
-                        }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isLoggingOut) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else {
+                        Text(
+                            text = "Sign Out",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
                     }
                 }
             }
@@ -1814,326 +1772,422 @@ private fun ProfileFreeCreditsCard(
 }
 
 @Composable
-private fun ProfileSupportAndInfoDialogs(
-    showHelpDialog: Boolean,
-    onDismissHelp: () -> Unit,
+private fun ProfileHelpPage(
     helpInitialCategory: String,
-    showAboutUsDialog: Boolean,
-    onDismissAboutUs: () -> Unit,
-    showFaqDialog: Boolean,
-    onDismissFaq: () -> Unit,
-    showSecurityInfoDialog: Boolean,
-    onDismissSecurityInfo: () -> Unit,
     userEmail: String,
-    appVersion: String,
-    isDark: Boolean,
     goldAccent: Color,
-    proGreen: Color
+    proGreen: Color,
+    onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val colors = LocalAppColors.current
+    val helpScope = rememberCoroutineScope()
+    val categories = remember {
+        listOf("Account & Login", "Plan & Payment", "Voice / API Key", "Feature Feedback", "Bug Report", "Other")
+    }
+    var selectedCategory by remember(helpInitialCategory) { mutableStateOf(helpInitialCategory) }
+    var helpMessage by remember { mutableStateOf("") }
+    var isSendingHelp by remember { mutableStateOf(false) }
+    var helpError by remember { mutableStateOf<String?>(null) }
+    var submittedTicketId by remember { mutableStateOf<String?>(null) }
 
-    if (showHelpDialog) {
-        val helpScope = rememberCoroutineScope()
-        val categories = remember {
-            listOf("Account & Login", "Plan & Payment", "Voice / API Key", "Feature Feedback", "Bug Report", "Other")
-        }
-        var selectedCategory by remember(helpInitialCategory) { mutableStateOf(helpInitialCategory) }
-        var helpMessage by remember { mutableStateOf("") }
-        var isSendingHelp by remember { mutableStateOf(false) }
-        var helpError by remember { mutableStateOf<String?>(null) }
-        var submittedTicketId by remember { mutableStateOf<String?>(null) }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .rubberStretchScrollFeedback()
+            .verticalScroll(rememberScrollState())
+            .statusBarsPadding()
+            .padding(horizontal = NovaTokens.Spacing.ScreenHorizontal)
+            .padding(top = 12.dp, bottom = 140.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        ProfileSubPageHeader(
+            title = if (selectedCategory == "Feature Feedback") "Send App Feedback" else "Help & Support",
+            subtitle = "Team replies within 24 hours",
+            accent = goldAccent,
+            onBack = { if (!isSendingHelp) onBack() }
+        )
 
-        Dialog(
-            onDismissRequest = { if (!isSendingHelp) onDismissHelp() },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .novaSmokedGlass(radius = 24.dp, accent = goldAccent)
+                .padding(20.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .novaSmokedGlass(radius = 24.dp, accent = goldAccent)
-                    .padding(20.dp)
-            ) {
-                if (submittedTicketId != null) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+            if (submittedTicketId != null) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(60.dp)
+                            .background(proGreen.copy(alpha = 0.16f), CircleShape)
+                            .border(1.dp, proGreen.copy(alpha = 0.5f), CircleShape),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(54.dp)
-                                .background(proGreen.copy(alpha = 0.16f), CircleShape)
-                                .border(1.dp, proGreen.copy(alpha = 0.5f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.CheckCircle,
-                                contentDescription = "Sent",
-                                tint = proGreen,
-                                modifier = Modifier.size(30.dp)
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Outlined.CheckCircle,
+                            contentDescription = "Sent",
+                            tint = proGreen,
+                            modifier = Modifier.size(32.dp)
+                        )
+                    }
+                    Text(
+                        text = "Help Request Sent!",
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textDark
+                    )
+                    Text(
+                        text = "Ticket #$submittedTicketId aapki email ID (${userEmail.ifBlank { "account" }}) ke saath save ho gaya hai.\n\nHamari team 24 hours ke andar aapse contact karegi aur aapki help karegi.",
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        textAlign = TextAlign.Center,
+                        color = colors.textMuted
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .novaInteractiveTouch { onBack() }
+                            .background(
+                                Brush.horizontalGradient(listOf(goldAccent, Color(0xFFE5A93C))),
+                                RoundedCornerShape(14.dp)
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Done", fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF0A0B10))
+                    }
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(goldAccent.copy(alpha = 0.08f))
+                            .border(0.7.dp, goldAccent.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         Text(
-                            text = "Help Request Sent!",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
+                            text = "Email ID: ${userEmail.ifBlank { "Google Account" }}",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = colors.textDark
                         )
                         Text(
-                            text = "Ticket #$submittedTicketId aapki email ID (${userEmail.ifBlank { "account" }}) ke saath save ho gaya hai.\n\nHamari team 24 hours ke andar aapse contact karegi aur aapki help karegi.",
-                            fontSize = 12.5.sp,
-                            lineHeight = 18.5.sp,
+                            text = "Aapka message is ID ke saath store hoga. Team 24 hrs mein contact karegi.",
+                            fontSize = 11.sp,
                             color = colors.textMuted
                         )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        categories.forEach { cat ->
+                            val isSel = selectedCategory == cat
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(100.dp))
+                                    .clickable(enabled = !isSendingHelp) { selectedCategory = cat }
+                                    .background(
+                                        if (isSel) goldAccent.copy(alpha = 0.22f)
+                                        else colors.inputBg.copy(alpha = 0.7f)
+                                    )
+                                    .border(
+                                        0.8.dp,
+                                        if (isSel) goldAccent else colors.lineCol,
+                                        RoundedCornerShape(100.dp)
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    text = cat,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSel) goldAccent else colors.textMuted
+                                )
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = helpMessage,
+                        onValueChange = {
+                            helpMessage = it
+                            if (helpError != null) helpError = null
+                        },
+                        enabled = !isSendingHelp,
+                        minLines = 5,
+                        maxLines = 8,
+                        label = { Text("Aapko kya help chahiye?") },
+                        placeholder = { Text("Apna issue ya message detail mein likhein...") },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = colors.textDark,
+                            unfocusedTextColor = colors.textDark,
+                            focusedBorderColor = goldAccent,
+                            unfocusedBorderColor = colors.lineCol,
+                            focusedLabelColor = goldAccent
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    if (!helpError.isNullOrBlank()) {
+                        Text(
+                            text = helpError ?: "",
+                            fontSize = 11.5.sp,
+                            color = Color(0xFFF87171)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth()
+                                .weight(1f)
                                 .height(46.dp)
                                 .clip(RoundedCornerShape(14.dp))
-                                .novaInteractiveTouch { onDismissHelp() }
+                                .clickable(enabled = !isSendingHelp) { onBack() }
+                                .background(colors.inputBg, RoundedCornerShape(14.dp))
+                                .border(0.8.dp, colors.lineCol, RoundedCornerShape(14.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("Cancel", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.textMuted)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1.3f)
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(enabled = !isSendingHelp) {
+                                    if (helpMessage.trim().length < 5) {
+                                        helpError = "Kripya kam se kam thoda detail mein message likhein."
+                                        return@clickable
+                                    }
+                                    isSendingHelp = true
+                                    helpError = null
+                                    helpScope.launch {
+                                        val result = OnboardingSyncManager.submitHelpRequest(
+                                            context = context,
+                                            category = selectedCategory,
+                                            message = helpMessage
+                                        )
+                                        isSendingHelp = false
+                                        if (result.success) {
+                                            submittedTicketId = result.ticketId
+                                        } else {
+                                            helpError = result.errorMessage ?: "Send failed. Dobara try karein."
+                                        }
+                                    }
+                                }
                                 .background(
                                     Brush.horizontalGradient(listOf(goldAccent, Color(0xFFE5A93C))),
                                     RoundedCornerShape(14.dp)
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("Done", fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF0A0B10))
-                        }
-                    }
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .background(goldAccent.copy(alpha = 0.16f), RoundedCornerShape(10.dp)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(Icons.Outlined.Chat, null, tint = goldAccent, modifier = Modifier.size(18.dp))
-                                }
-                                Column {
-                                    Text(
-                                        text = if (selectedCategory == "Feature Feedback") "Send App Feedback" else "Help & Support",
-                                        fontSize = 16.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = colors.textDark
-                                    )
-                                    Text(
-                                        text = "Team replies within 24 hours",
-                                        fontSize = 11.sp,
-                                        color = goldAccent
-                                    )
-                                }
-                            }
-                            Icon(
-                                imageVector = Icons.Outlined.Close,
-                                contentDescription = "Close",
-                                tint = colors.textMuted,
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .clickable(enabled = !isSendingHelp) { onDismissHelp() }
-                            )
-                        }
-
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(goldAccent.copy(alpha = 0.08f))
-                                .border(0.7.dp, goldAccent.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
                             Text(
-                                text = "Email ID: ${userEmail.ifBlank { "Google Account" }}",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.textDark
+                                text = if (isSendingHelp) "Sending..." else "Send Request",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFF0A0B10)
                             )
-                            Text(
-                                text = "Aapka message is ID ke saath store hoga. Team 24 hrs mein contact karegi.",
-                                fontSize = 10.5.sp,
-                                color = colors.textMuted
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            categories.forEach { cat ->
-                                val isSel = selectedCategory == cat
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(100.dp))
-                                        .clickable(enabled = !isSendingHelp) { selectedCategory = cat }
-                                        .background(
-                                            if (isSel) goldAccent.copy(alpha = 0.22f)
-                                            else colors.inputBg.copy(alpha = 0.7f)
-                                        )
-                                        .border(
-                                            0.8.dp,
-                                            if (isSel) goldAccent else colors.lineCol,
-                                            RoundedCornerShape(100.dp)
-                                        )
-                                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                                ) {
-                                    Text(
-                                        text = cat,
-                                        fontSize = 11.sp,
-                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isSel) goldAccent else colors.textMuted
-                                    )
-                                }
-                            }
-                        }
-
-                        OutlinedTextField(
-                            value = helpMessage,
-                            onValueChange = {
-                                helpMessage = it
-                                if (helpError != null) helpError = null
-                            },
-                            enabled = !isSendingHelp,
-                            minLines = 4,
-                            maxLines = 6,
-                            label = { Text("Aapko kya help chahiye?") },
-                            placeholder = { Text("Apna issue ya message detail mein likhein...") },
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = colors.textDark,
-                                unfocusedTextColor = colors.textDark,
-                                focusedBorderColor = goldAccent,
-                                unfocusedBorderColor = colors.lineCol,
-                                focusedLabelColor = goldAccent
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-
-                        if (!helpError.isNullOrBlank()) {
-                            Text(
-                                text = helpError ?: "",
-                                fontSize = 11.5.sp,
-                                color = Color(0xFFF87171)
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(44.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable(enabled = !isSendingHelp) { onDismissHelp() }
-                                    .background(colors.inputBg, RoundedCornerShape(14.dp))
-                                    .border(0.8.dp, colors.lineCol, RoundedCornerShape(14.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text("Cancel", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.textMuted)
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .weight(1.3f)
-                                    .height(44.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable(enabled = !isSendingHelp) {
-                                        if (helpMessage.trim().length < 5) {
-                                            helpError = "Kripya kam se kam thoda detail mein message likhein."
-                                            return@clickable
-                                        }
-                                        isSendingHelp = true
-                                        helpError = null
-                                        helpScope.launch {
-                                            val result = OnboardingSyncManager.submitHelpRequest(
-                                                context = context,
-                                                category = selectedCategory,
-                                                message = helpMessage
-                                            )
-                                            isSendingHelp = false
-                                            if (result.success) {
-                                                submittedTicketId = result.ticketId
-                                            } else {
-                                                helpError = result.errorMessage ?: "Send failed. Dobara try karein."
-                                            }
-                                        }
-                                    }
-                                    .background(
-                                        Brush.horizontalGradient(listOf(goldAccent, Color(0xFFE5A93C))),
-                                        RoundedCornerShape(14.dp)
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = if (isSendingHelp) "Sending..." else "Send Request",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color(0xFF0A0B10)
-                                )
-                            }
                         }
                     }
                 }
             }
         }
     }
+}
 
-    if (showAboutUsDialog) {
-        LiquidGlassDialog(
+@Composable
+private fun ProfileAboutPage(
+    appVersion: String,
+    goldAccent: Color,
+    onBack: () -> Unit
+) {
+    val colors = LocalAppColors.current
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .rubberStretchScrollFeedback()
+            .verticalScroll(rememberScrollState())
+            .statusBarsPadding()
+            .padding(horizontal = NovaTokens.Spacing.ScreenHorizontal)
+            .padding(top = 12.dp, bottom = 140.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        ProfileSubPageHeader(
             title = "About Vash AI & Max",
-            icon = Icons.Outlined.AutoAwesome,
-            accentColor = goldAccent,
-            message = "Vash AI aapka voice-first personal AI companion hai — jisme Max aur Nova milkar aapke roz ke kaam, calls, navigation, shopping, reminders aur smart automation ko aasaan banate hain.\n\nPowered by Google Gemini • 34+ Smart Tools\nApp Version: v$appVersion\nBuilt with care for fast, reliable voice assistance.",
-            confirmText = "Close",
-            onConfirm = onDismissAboutUs,
-            onDismiss = onDismissAboutUs
+            subtitle = "Version v$appVersion",
+            accent = goldAccent,
+            onBack = onBack
         )
-    }
 
-    if (showFaqDialog) {
-        LiquidGlassDialog(
-            title = "FAQs & Quick Guide",
-            icon = Icons.Outlined.Lightbulb,
-            accentColor = goldAccent,
-            confirmText = "Got It",
-            onConfirm = onDismissFaq,
-            onDismiss = onDismissFaq,
-            bodyContent = {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(top = 4.dp)
-                ) {
-                    Text("1. Free Plan Credits: Roz 100 voice credits milte hain jo midnight par automatic reset hote hain. Paid plans par Unlimited talk milta hai.", fontSize = 12.sp, lineHeight = 17.sp, color = colors.textMuted)
-                    Text("2. Gemini API Key: Settings se apni Google Gemini API key add karke Max & Nova ki full voice power chalayein.", fontSize = 12.sp, lineHeight = 17.sp, color = colors.textMuted)
-                    Text("3. Single-Device Login: Ek Google email ek time par 1 phone mein active rehta hai. Naye phone mein login karne par purana phone auto-logout ho jata hai.", fontSize = 12.sp, lineHeight = 17.sp, color = colors.textMuted)
-                    Text("4. Koi aur help chahiye? Profile > Send a Help Request use karein, hamari team 24 hrs mein contact karegi.", fontSize = 12.sp, lineHeight = 17.sp, color = goldAccent)
-                }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .novaSmokedGlass(radius = 24.dp, accent = goldAccent)
+                .padding(22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .background(goldAccent.copy(alpha = 0.16f), CircleShape)
+                    .border(1.2.dp, goldAccent.copy(alpha = 0.55f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.AutoAwesome,
+                    contentDescription = null,
+                    tint = goldAccent,
+                    modifier = Modifier.size(30.dp)
+                )
             }
+            Text(
+                text = "Vash AI",
+                fontSize = 20.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = colors.textDark
+            )
+            Text(
+                text = "Vash AI aapka voice-first personal AI companion hai — jisme Max aur Nova milkar aapke roz ke kaam, calls, navigation, shopping, reminders aur smart automation ko aasaan banate hain.\n\nPowered by Google Gemini • 34+ Smart Tools\nApp Version: v$appVersion\nBuilt with care for fast, reliable voice assistance.",
+                fontSize = 13.5.sp,
+                lineHeight = 20.sp,
+                color = colors.textMuted
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProfileFaqPage(
+    goldAccent: Color,
+    onBack: () -> Unit
+) {
+    val colors = LocalAppColors.current
+    val faqs = remember {
+        listOf(
+            "1. Free Plan Credits" to "Roz 100 voice credits milte hain jo midnight par automatic reset hote hain. Paid plans par Unlimited talk milta hai.",
+            "2. Gemini API Key" to "Settings se apni Google Gemini API key add karke Max & Nova ki full voice power chalayein.",
+            "3. Single-Device Login" to "Ek Google email ek time par 1 phone mein active rehta hai. Naye phone mein login karne par purana phone auto-logout ho jata hai.",
+            "4. Need More Help?" to "Profile > Send a Help Request use karein, hamari team 24 hrs mein contact karegi."
         )
     }
 
-    if (showSecurityInfoDialog) {
-        LiquidGlassDialog(
-            title = "Account & Device Protection",
-            icon = Icons.Outlined.Security,
-            accentColor = proGreen,
-            message = "Aapka Vash AI account (${userEmail.ifBlank { "Google Account" }}) single-device protection ke saath secure hai.\n\nAgar aap kisi naye phone mein same email se login karte hain, toh aapko warning milegi aur confirm karne par purane phone se session automatically logout ho jayega.",
-            confirmText = "OK",
-            onConfirm = onDismissSecurityInfo,
-            onDismiss = onDismissSecurityInfo
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .rubberStretchScrollFeedback()
+            .verticalScroll(rememberScrollState())
+            .statusBarsPadding()
+            .padding(horizontal = NovaTokens.Spacing.ScreenHorizontal)
+            .padding(top = 12.dp, bottom = 140.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        ProfileSubPageHeader(
+            title = "FAQs & Quick Guide",
+            subtitle = "Common questions answered",
+            accent = goldAccent,
+            onBack = onBack
         )
+
+        faqs.forEach { (question, answer) ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .novaSmokedGlass(radius = 20.dp, accent = goldAccent)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = question,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = goldAccent
+                )
+                Text(
+                    text = answer,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    color = colors.textMuted
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileSecurityPage(
+    userEmail: String,
+    proGreen: Color,
+    onBack: () -> Unit
+) {
+    val colors = LocalAppColors.current
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .rubberStretchScrollFeedback()
+            .verticalScroll(rememberScrollState())
+            .statusBarsPadding()
+            .padding(horizontal = NovaTokens.Spacing.ScreenHorizontal)
+            .padding(top = 12.dp, bottom = 140.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        ProfileSubPageHeader(
+            title = "Account & Device Protection",
+            subtitle = "Single-device login security",
+            accent = proGreen,
+            onBack = onBack
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .novaSmokedGlass(radius = 24.dp, accent = proGreen)
+                .padding(22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .background(proGreen.copy(alpha = 0.16f), CircleShape)
+                    .border(1.2.dp, proGreen.copy(alpha = 0.55f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Security,
+                    contentDescription = null,
+                    tint = proGreen,
+                    modifier = Modifier.size(30.dp)
+                )
+            }
+            Text(
+                text = "Protected Account",
+                fontSize = 19.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = colors.textDark
+            )
+            Text(
+                text = "Aapka Vash AI account (${userEmail.ifBlank { "Google Account" }}) single-device protection ke saath secure hai.\n\nAgar aap kisi naye phone mein same email se login karte hain, toh aapko warning milegi aur confirm karne par purane phone se session automatically logout ho jayega.",
+                fontSize = 13.5.sp,
+                lineHeight = 20.sp,
+                color = colors.textMuted
+            )
+        }
     }
 }
 
