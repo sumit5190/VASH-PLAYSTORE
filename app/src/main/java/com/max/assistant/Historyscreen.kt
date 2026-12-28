@@ -177,7 +177,11 @@ private fun gradientEndpoints155(size: Size): Pair<Offset, Offset> {
 // ─────────────────────────────────────────────────────────────
 
 @Composable
-private fun ChatGlassBubble(msg: Message, goldAccent: Color) {
+private fun ChatGlassBubble(
+    msg: Message,
+    goldAccent: Color,
+    animateTypewriter: Boolean = false
+) {
     val colors = LocalAppColors.current
     val isDark = colors.isDark
     val isUser = msg.role == "user"
@@ -362,8 +366,24 @@ private fun ChatGlassBubble(msg: Message, goldAccent: Color) {
 
                 Spacer(Modifier.height(3.dp))
 
+                val displayedText = if (animateTypewriter && !isUser && msg.content.length > 1) {
+                    var visibleChars by remember(msg.id, msg.content) { mutableIntStateOf(0) }
+                    LaunchedEffect(msg.id, msg.content) {
+                        val total = msg.content.length
+                        // Smooth reveal capped so even long replies finish crisply (~0.35s - 0.85s)
+                        val step = (total / 26).coerceIn(2, 16)
+                        while (visibleChars < total) {
+                            visibleChars = (visibleChars + step).coerceAtMost(total)
+                            kotlinx.coroutines.delay(18L)
+                        }
+                    }
+                    msg.content.substring(0, visibleChars.coerceIn(0, msg.content.length))
+                } else {
+                    msg.content
+                }
+
                 Text(
-                    text = msg.content,
+                    text = displayedText,
                     fontSize = 13.5.sp,
                     lineHeight = 19.5.sp,
                     fontWeight = FontWeight.Normal,
@@ -1320,27 +1340,51 @@ fun HistoryScreen(
                                     }
                                 }
                                 Box(modifier = Modifier.weight(1f)) {
-                                    ChatGlassBubble(msg = msg, goldAccent = goldAccent)
+                                    ChatGlassBubble(
+                                        msg = msg,
+                                        goldAccent = goldAccent,
+                                        animateTypewriter = isNewMessage && msg.role != "user"
+                                    )
                                 }
                             }
                         }
 
                         val isDeleting = msgKey in deletingMsgKeys
+                        val isUserMsg = msg.role == "user"
                         var shown by remember { mutableStateOf(!isNewMessage) }
                         LaunchedEffect(isNewMessage) {
                             if (isNewMessage) shown = true
                         }
                         AnimatedVisibility(
                             visible = shown && !isDeleting,
-                            enter = fadeIn(Motion.FadeSpec) + slideInVertically(Motion.MoveOffsetSpring) { it / 3 },
-                            exit = fadeOut(tween(220)) + slideOutHorizontally(tween(220)) { it / 2 } + shrinkVertically(tween(240))
+                            enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                                slideInVertically(Motion.MoveOffsetSpring) { it / 2 } +
+                                slideInHorizontally(Motion.MoveOffsetSpring) {
+                                    if (isUserMsg) it / 5 else -it / 5
+                                } +
+                                scaleIn(
+                                    initialScale = 0.92f,
+                                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f)
+                                ),
+                            exit = fadeOut(tween(220)) +
+                                slideOutHorizontally(tween(220)) { it / 2 } +
+                                shrinkVertically(tween(240))
                         ) {
                             rowContent()
                         }
                     }
 
-                    if (showThinkingHere) {
-                        item(key = "chat_thinking", contentType = "thinking") {
+                    item(key = "chat_thinking_slot", contentType = "thinking") {
+                        AnimatedVisibility(
+                            visible = showThinkingHere,
+                            enter = fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                                slideInVertically(Motion.MoveOffsetSpring) { it / 2 } +
+                                scaleIn(
+                                    initialScale = 0.90f,
+                                    animationSpec = spring(dampingRatio = 0.75f, stiffness = 420f)
+                                ),
+                            exit = fadeOut(tween(150)) + shrinkVertically(tween(180))
+                        ) {
                             ThinkingIndicatorBubble(goldAccent = goldAccent)
                         }
                     }
