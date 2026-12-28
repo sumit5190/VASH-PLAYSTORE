@@ -775,7 +775,9 @@ fun HistoryScreen(
     val todayKey = remember { formatDateKey(System.currentTimeMillis()) }
     val deleteScope = rememberCoroutineScope()
 
-    val dayGroups = remember(messages) { groupMessagesByDate(messages) }
+    val dayGroups by remember(messages) {
+        derivedStateOf { groupMessagesByDate(messages.toList()) }
+    }
     var selectedDateKey by remember { mutableStateOf<String?>(null) }
     var isSelectionMode by remember { mutableStateOf(false) }
     var selectedMsgKeys by remember { mutableStateOf(setOf<String>()) }
@@ -863,7 +865,6 @@ fun HistoryScreen(
                         deleteScope.launch {
                             kotlinx.coroutines.delay(260L)
                             onDeleteMessages(toDelete)
-                            deletingMsgKeys = deletingMsgKeys - keysToDelete
                         }
                     }
                 }

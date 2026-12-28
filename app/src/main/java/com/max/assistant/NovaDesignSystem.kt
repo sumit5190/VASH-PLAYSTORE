@@ -76,83 +76,74 @@ fun Modifier.novaSmokedGlass(
     accent: Color = Color(0xFFF3C64F)
 ): Modifier = composed {
     val colors = LocalAppColors.current
-    val shape = RoundedCornerShape(radius)
-    val top = if (colors.isDark) Color(0xBF161A24) else Color(0xD9FFFFFF)
-    val mid = if (colors.isDark) Color(0x9E0E1118) else Color(0xB8FFFDF8)
-    val bot = if (colors.isDark) Color(0xA8080A0E) else Color(0xA6FFF8E8)
-    val sheenState = LocalNovaShimmerState.current
+    val isDark = colors.isDark
+    val shape = remember(radius) { RoundedCornerShape(radius) }
+    val bgBrush = remember(isDark) {
+        Brush.verticalGradient(
+            listOf(
+                if (isDark) Color(0xBF161A24) else Color(0xD9FFFFFF),
+                if (isDark) Color(0x9E0E1118) else Color(0xB8FFFDF8),
+                if (isDark) Color(0xA8080A0E) else Color(0xA6FFF8E8)
+            )
+        )
+    }
+    val topDomeBrush = remember(isDark) {
+        Brush.verticalGradient(
+            0f to Color.White.copy(alpha = if (isDark) 0.11f else 0.38f),
+            1f to Color.Transparent
+        )
+    }
+    val topRimBrush = remember(isDark, accent) {
+        Brush.horizontalGradient(
+            listOf(
+                Color.Transparent,
+                Color.White.copy(alpha = if (isDark) 0.36f else 0.90f),
+                accent.copy(alpha = if (isDark) 0.38f else 0.45f),
+                Color.Transparent
+            )
+        )
+    }
+    val bottomRimBrush = remember(isDark, accent) {
+        Brush.horizontalGradient(
+            listOf(
+                Color.Transparent,
+                accent.copy(alpha = if (isDark) 0.24f else 0.28f),
+                Color.Transparent
+            )
+        )
+    }
+    val borderBrush = remember(isDark, accent) {
+        Brush.linearGradient(
+            listOf(
+                Color.White.copy(alpha = if (isDark) 0.28f else 0.90f),
+                accent.copy(alpha = if (isDark) 0.38f else 0.58f),
+                Color.White.copy(alpha = if (isDark) 0.08f else 0.25f)
+            )
+        )
+    }
 
     this
-        .shadow(
-            elevation = if (colors.isDark) 10.dp else 6.dp,
-            shape = shape,
-            ambientColor = Color.Black.copy(alpha = 0.45f),
-            spotColor = Color.Black.copy(alpha = 0.65f)
-        )
         .clip(shape)
-        .background(Brush.verticalGradient(listOf(top, mid, bot)), shape)
+        .background(bgBrush, shape)
         .drawWithContent {
             drawContent()
-            // Living internal color-matched shimmer sweep (draw-phase only, zero recomposition)
-            val sx = size.width * sheenState.value
             drawRect(
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        accent.copy(alpha = if (colors.isDark) 0.11f else 0.16f),
-                        Color.White.copy(alpha = if (colors.isDark) 0.06f else 0.14f),
-                        Color.Transparent
-                    ),
-                    start = Offset(sx - size.width * 0.32f, 0f),
-                    end = Offset(sx + size.width * 0.32f, size.height)
-                )
-            )
-            // Liquid glass top dome reflection
-            drawRect(
-                brush = Brush.verticalGradient(
-                    0f to Color.White.copy(alpha = if (colors.isDark) 0.11f else 0.38f),
-                    1f to Color.Transparent
-                ),
+                brush = topDomeBrush,
                 topLeft = Offset.Zero,
                 size = Size(size.width, size.height * 0.42f)
             )
-            // Crisp specular top rim
             drawRect(
-                brush = Brush.horizontalGradient(
-                    listOf(
-                        Color.Transparent,
-                        Color.White.copy(alpha = if (colors.isDark) 0.36f else 0.90f),
-                        accent.copy(alpha = if (colors.isDark) 0.38f else 0.45f),
-                        Color.Transparent
-                    )
-                ),
+                brush = topRimBrush,
                 topLeft = Offset.Zero,
                 size = Size(size.width, 1.3.dp.toPx())
             )
-            // Subtle bottom refraction bounce
             drawRect(
-                brush = Brush.horizontalGradient(
-                    listOf(
-                        Color.Transparent,
-                        accent.copy(alpha = if (colors.isDark) 0.24f else 0.28f),
-                        Color.Transparent
-                    )
-                ),
+                brush = bottomRimBrush,
                 topLeft = Offset(0f, size.height - 1.2.dp.toPx()),
                 size = Size(size.width, 1.2.dp.toPx())
             )
         }
-        .border(
-            width = 0.9.dp,
-            brush = Brush.linearGradient(
-                listOf(
-                    Color.White.copy(alpha = if (colors.isDark) 0.28f else 0.90f),
-                    accent.copy(alpha = if (colors.isDark) 0.38f else 0.58f),
-                    Color.White.copy(alpha = if (colors.isDark) 0.08f else 0.25f)
-                )
-            ),
-            shape = shape
-        )
+        .border(width = 0.9.dp, brush = borderBrush, shape = shape)
 }
 
 /**
@@ -162,60 +153,48 @@ fun Modifier.novaAtmosphericGlass(
     radius: Dp = NovaTokens.Radius.Card
 ): Modifier = composed {
     val colors = LocalAppColors.current
-    val shape = RoundedCornerShape(radius)
-    val top = if (colors.isDark) Color(0xBF1B2434) else Color(0xD9F0F6FF)
-    val mid = if (colors.isDark) Color(0x9E121926) else Color(0xB8FFFFFF)
-    val bot = if (colors.isDark) Color(0xB30B0F17) else Color(0xA6E6EEF8)
-    val sheenState = LocalNovaShimmerState.current
+    val isDark = colors.isDark
+    val shape = remember(radius) { RoundedCornerShape(radius) }
+    val bgBrush = remember(isDark) {
+        Brush.verticalGradient(
+            listOf(
+                if (isDark) Color(0xBF1B2434) else Color(0xD9F0F6FF),
+                if (isDark) Color(0x9E121926) else Color(0xB8FFFFFF),
+                if (isDark) Color(0xB30B0F17) else Color(0xA6E6EEF8)
+            )
+        )
+    }
+    val topRimBrush = remember(isDark) {
+        Brush.horizontalGradient(
+            listOf(
+                Color.Transparent,
+                Color.White.copy(alpha = if (isDark) 0.28f else 0.85f),
+                Color.Transparent
+            )
+        )
+    }
+    val borderBrush = remember(isDark) {
+        Brush.linearGradient(
+            listOf(
+                Color.White.copy(alpha = if (isDark) 0.32f else 0.92f),
+                Color(0xFF94A3B8).copy(alpha = if (isDark) 0.35f else 0.45f),
+                Color.White.copy(alpha = if (isDark) 0.10f else 0.20f)
+            )
+        )
+    }
 
     this
-        .shadow(
-            elevation = if (colors.isDark) 10.dp else 6.dp,
-            shape = shape,
-            ambientColor = Color(0xFF38BDF8).copy(alpha = 0.14f),
-            spotColor = Color.Black.copy(alpha = 0.55f)
-        )
         .clip(shape)
-        .background(Brush.verticalGradient(listOf(top, mid, bot)), shape)
+        .background(bgBrush, shape)
         .drawWithContent {
             drawContent()
-            // Living sky-mist shimmer sweep (draw-phase only, zero recomposition)
-            val sx = size.width * sheenState.value
             drawRect(
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        Color(0xFF38BDF8).copy(alpha = if (colors.isDark) 0.11f else 0.14f),
-                        Color.White.copy(alpha = if (colors.isDark) 0.08f else 0.16f),
-                        Color.Transparent
-                    ),
-                    start = Offset(sx - size.width * 0.35f, 0f),
-                    end = Offset(sx + size.width * 0.35f, size.height)
-                )
-            )
-            drawRect(
-                brush = Brush.horizontalGradient(
-                    listOf(
-                        Color.Transparent,
-                        Color.White.copy(alpha = if (colors.isDark) 0.28f else 0.85f),
-                        Color.Transparent
-                    )
-                ),
+                brush = topRimBrush,
                 topLeft = Offset.Zero,
                 size = Size(size.width, 1.2.dp.toPx())
             )
         }
-        .border(
-            width = 0.9.dp,
-            brush = Brush.linearGradient(
-                listOf(
-                    Color.White.copy(alpha = if (colors.isDark) 0.32f else 0.92f),
-                    Color(0xFF94A3B8).copy(alpha = if (colors.isDark) 0.35f else 0.45f),
-                    Color.White.copy(alpha = if (colors.isDark) 0.10f else 0.20f)
-                )
-            ),
-            shape = shape
-        )
+        .border(width = 0.9.dp, brush = borderBrush, shape = shape)
 }
 
 /**
@@ -452,7 +431,7 @@ fun Modifier.novaInteractiveTouch(
             }
         }
         .pointerInput(onClick) {
-            val touchSlop = viewConfiguration.touchSlop * 1.5f
+            val touchSlop = viewConfiguration.touchSlop
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val startPos = down.position
@@ -531,7 +510,7 @@ fun Modifier.novaInteractiveTouch(
                     val rawDist = (change.position - startPos).getDistance()
 
                     if (!stretchLocked) {
-                        if (rawDist > touchSlop) {
+                        if (change.isConsumed || rawDist > touchSlop) {
                             draggedBeyondSlop = true
                             releaseToRest()
                             break
