@@ -111,6 +111,13 @@ class MainActivity : ComponentActivity() {
 
     // Permission step counter for chained requests
     private var permStep = 0
+    private var runPostChainExtras = false
+
+    /** Triggered only after the user taps "Allow" on the Onboarding Permissions & Privacy page. */
+    fun requestAllPermissionsFromOnboarding() {
+        runPostChainExtras = true
+        startPermissionChain()
+    }
 
     // ══════════════════════════════════════════════════════════════════════════
     // Permission Launchers
@@ -398,7 +405,14 @@ class MainActivity : ComponentActivity() {
             }
 
             // All done
-            else -> autoStartServiceIfNeeded()
+            else -> {
+                if (runPostChainExtras) {
+                    runPostChainExtras = false
+                    requestBatteryOptimizationExemption()
+                    checkNotificationListenerPermission()
+                }
+                autoStartServiceIfNeeded()
+            }
         }
     }
 
@@ -547,15 +561,8 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // ✅ SMART PERMISSION FLOW (After UI loads)
-        // Battery: Ask once, remember decision
-        requestBatteryOptimizationExemption()
-
-        // Notification Listener: Always check (required)
-        checkNotificationListenerPermission()
-
-        // Other permissions: Chain skips already-granted
-        startPermissionChain()
+        // Permissions are now requested only when the user taps "Allow" on the
+        // Onboarding Permissions & Privacy page (or when starting the service).
     }
 
     override fun onStart() {

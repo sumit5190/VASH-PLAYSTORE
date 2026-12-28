@@ -326,6 +326,7 @@ enum class OnboardingScene(val stepIndex: Int) {
     LANGUAGE_SELECT(3),
     CALL_NAME_SETUP(4),
     GOOGLE_API_SETUP(5),
+    PERMISSIONS(11),
     READY(6),
     ACCESS_KEY_SETUP(7),
     OPENROUTER_API_SETUP(8),
@@ -1239,6 +1240,7 @@ fun OnboardingScreen(
             3 -> OnboardingScene.LANGUAGE_SELECT
             4 -> OnboardingScene.CALL_NAME_SETUP
             5 -> OnboardingScene.GOOGLE_API_SETUP
+            11 -> OnboardingScene.PERMISSIONS
             6 -> OnboardingScene.READY
             else -> OnboardingScene.ARRIVAL
         }
@@ -1393,6 +1395,7 @@ fun OnboardingScreen(
         OnboardingScene.LANGUAGE_SELECT -> "STEP 02 / 05"
         OnboardingScene.CALL_NAME_SETUP -> "STEP 03 / 05"
         OnboardingScene.GOOGLE_API_SETUP -> "STEP 04 / 05"
+        OnboardingScene.PERMISSIONS -> "STEP 05 / 05 • PRIVACY & ACCESS"
         OnboardingScene.READY -> "FINAL STEP • BEGIN WITH MAX"
         else -> "SETUP"
     }
@@ -1405,6 +1408,7 @@ fun OnboardingScreen(
         OnboardingScene.LANGUAGE_SELECT -> "Choose your\nlanguage."
         OnboardingScene.CALL_NAME_SETUP -> "What should Max\ncall you?"
         OnboardingScene.GOOGLE_API_SETUP -> "Connect your\nGoogle API key."
+        OnboardingScene.PERMISSIONS -> "Allow tools\nto help you."
         OnboardingScene.READY -> "Begin with\nMax."
         else -> "Let's step in."
     }
@@ -1421,6 +1425,7 @@ fun OnboardingScreen(
             "Pick any name or nickname Max will use when talking with you."
         }
         OnboardingScene.GOOGLE_API_SETUP -> "Powers real-time Gemini Live voice, search, and multimodal intelligence."
+        OnboardingScene.PERMISSIONS -> "To run voice commands, calls, reminders, and smart tools, Vash needs these permissions."
         OnboardingScene.READY -> "Everything is saved and synced. Tap below to launch Max."
         else -> "Everything is ready."
     }
@@ -1969,7 +1974,7 @@ fun OnboardingScreen(
                                             audioSystem.playButtonClick()
                                             audioSystem.playSuccess()
                                             audioSystem.playTransition()
-                                            val nextScene = if (isMaxPlan) OnboardingScene.MICROPHONE_TEST else OnboardingScene.READY
+                                            val nextScene = if (isMaxPlan) OnboardingScene.MICROPHONE_TEST else OnboardingScene.PERMISSIONS
                                             OnboardingSyncManager.syncStepAsync(
                                                 context,
                                                 buildProgress().copy(
@@ -2061,7 +2066,7 @@ fun OnboardingScreen(
                                         audioSystem.playButtonClick()
                                         audioSystem.playSuccess()
                                         audioSystem.playTransition()
-                                        val nextScene = if (isMaxPlan) OnboardingScene.MICROPHONE_TEST else OnboardingScene.READY
+                                        val nextScene = if (isMaxPlan) OnboardingScene.MICROPHONE_TEST else OnboardingScene.PERMISSIONS
                                         OnboardingSyncManager.syncStepAsync(
                                             context,
                                             buildProgress().copy(
@@ -2085,7 +2090,7 @@ fun OnboardingScreen(
                                         .clickable {
                                             keyboardController?.hide()
                                             audioSystem.playSelectionClick()
-                                            val nextScene = if (isMaxPlan) OnboardingScene.MICROPHONE_TEST else OnboardingScene.READY
+                                            val nextScene = if (isMaxPlan) OnboardingScene.MICROPHONE_TEST else OnboardingScene.PERMISSIONS
                                             OnboardingSyncManager.syncStepAsync(
                                                 context,
                                                 buildProgress().copy(
@@ -2211,14 +2216,14 @@ fun OnboardingScreen(
                                                 isMicTested = true
                                                 audioSystem.playSuccess()
                                                 audioSystem.playTransition()
-                                                scene = OnboardingScene.READY
+                                                scene = OnboardingScene.PERMISSIONS
                                             }
                                         )
                                         androidx.compose.material3.TextButton(
                                             onClick = {
                                                 audioSystem.playButtonClick()
                                                 audioSystem.playTransition()
-                                                scene = OnboardingScene.READY
+                                                scene = OnboardingScene.PERMISSIONS
                                             }
                                         ) {
                                             Text(
@@ -2231,7 +2236,7 @@ fun OnboardingScreen(
                                     }
                                 } else {
                                     LaunchedEffect(Unit) {
-                                        scene = OnboardingScene.READY
+                                        scene = OnboardingScene.PERMISSIONS
                                     }
                                 }
                             }
@@ -2293,9 +2298,149 @@ fun OnboardingScreen(
                                     onClick = {
                                         audioSystem.playButtonClick()
                                         audioSystem.playTransition()
-                                        scene = OnboardingScene.READY
+                                        scene = OnboardingScene.PERMISSIONS
                                     }
                                 )
+                            }
+
+                            OnboardingScene.PERMISSIONS -> {
+                                val permItems = remember {
+                                    listOf(
+                                        Triple(Icons.Outlined.Mic, "Microphone", "Voice commands, wake word & live talk"),
+                                        Triple(Icons.Outlined.Notifications, "Notifications", "Read & summarize notifications when asked"),
+                                        Triple(Icons.Outlined.Phone, "Phone & Contacts", "Call contacts & announce incoming calls"),
+                                        Triple(Icons.Outlined.Layers, "Display Over Apps", "Floating liquid glass voice bar"),
+                                        Triple(Icons.Outlined.CameraAlt, "Camera", "Visual help, QR pay & Privacy Shield"),
+                                        Triple(Icons.Outlined.LocationOn, "Location", "Local weather, maps & SOS safety"),
+                                        Triple(Icons.Outlined.Alarm, "Alarms & System", "Reminders, brightness & background reliability")
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    permItems.forEach { (icon, title, desc) ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(DarkTokens.InputSurface.copy(alpha = 0.85f))
+                                                .border(0.8.dp, DarkTokens.BorderSubtle, RoundedCornerShape(14.dp))
+                                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(32.dp)
+                                                    .clip(CircleShape)
+                                                    .background(DarkTokens.AccentPurple.copy(alpha = 0.14f)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = icon,
+                                                    contentDescription = null,
+                                                    tint = DarkTokens.AccentPurple,
+                                                    modifier = Modifier.size(17.dp)
+                                                )
+                                            }
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = title,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontFamily = AppFontFamily,
+                                                    color = DarkTokens.TextPrimary
+                                                )
+                                                Text(
+                                                    text = desc,
+                                                    fontSize = 11.sp,
+                                                    fontFamily = AppFontFamily,
+                                                    color = DarkTokens.TextSecondary
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    // Privacy Notice Card
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(DarkTokens.AccentPurple.copy(alpha = 0.08f))
+                                            .border(0.9.dp, DarkTokens.BorderCard, RoundedCornerShape(14.dp))
+                                            .padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Shield,
+                                                contentDescription = null,
+                                                tint = DarkTokens.AccentPurple,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "Privacy Notice",
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                fontFamily = AppFontFamily,
+                                                color = DarkTokens.AccentPurple
+                                            )
+                                        }
+                                        Text(
+                                            text = "These permissions are used only to power the tools you ask Vash to run. We never sell or share your contacts, audio, notifications, or screen data. You can turn off or revoke any permission anytime in Android Settings.",
+                                            fontSize = 11.5.sp,
+                                            lineHeight = 16.sp,
+                                            fontFamily = AppFontFamily,
+                                            color = DarkTokens.TextSecondary
+                                        )
+                                    }
+
+                                    Spacer(Modifier.height(6.dp))
+
+                                    DarkPrimaryButton(
+                                        label = "Allow & Continue",
+                                        enabled = true,
+                                        leadingIcon = Icons.Outlined.VerifiedUser,
+                                        trailingIcon = Icons.AutoMirrored.Outlined.ArrowForward,
+                                        onClick = {
+                                            audioSystem.playButtonClick()
+                                            MainActivity.activeInstance?.requestAllPermissionsFromOnboarding()
+                                            OnboardingSyncManager.syncStepAsync(
+                                                context,
+                                                buildProgress().copy(
+                                                    currentStep = OnboardingScene.READY.stepIndex,
+                                                    currentScene = OnboardingScene.READY.name
+                                                ),
+                                                completedStepName = OnboardingScene.PERMISSIONS.name
+                                            )
+                                            scene = OnboardingScene.READY
+                                        }
+                                    )
+
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(40.dp)
+                                            .clip(RoundedCornerShape(100.dp))
+                                            .clickable {
+                                                audioSystem.playButtonClick()
+                                                scene = OnboardingScene.READY
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "Skip for now",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            fontFamily = AppFontFamily,
+                                            color = DarkTokens.TextTertiary
+                                        )
+                                    }
+                                }
                             }
 
                             OnboardingScene.READY -> {
@@ -2436,7 +2581,8 @@ fun OnboardingScreen(
                     OnboardingScene.OPENROUTER_API_SETUP -> scene = OnboardingScene.GOOGLE_API_SETUP
                     OnboardingScene.MICROPHONE_TEST -> scene = OnboardingScene.GOOGLE_API_SETUP
                     OnboardingScene.CONFIRMATION -> scene = if (isMaxPlan) OnboardingScene.MICROPHONE_TEST else OnboardingScene.GOOGLE_API_SETUP
-                    OnboardingScene.READY -> scene = if (isMaxPlan) OnboardingScene.MICROPHONE_TEST else OnboardingScene.GOOGLE_API_SETUP
+                    OnboardingScene.PERMISSIONS -> scene = if (isMaxPlan) OnboardingScene.MICROPHONE_TEST else OnboardingScene.GOOGLE_API_SETUP
+                    OnboardingScene.READY -> scene = OnboardingScene.PERMISSIONS
                 }
             }
 
