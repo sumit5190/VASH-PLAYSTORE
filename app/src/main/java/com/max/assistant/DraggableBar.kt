@@ -98,6 +98,59 @@ object DraggableBar {
         var downY = 0f
         var moved = false
 
+        fun relayoutAndClamp(v: View) {
+            val metrics = v.resources.displayMetrics
+            val maxX = (metrics.widthPixels - params.width).coerceAtLeast(0)
+            val maxY = (metrics.heightPixels - params.height).coerceAtLeast(0)
+            val clampedX = params.x.coerceIn(0, maxX)
+            val clampedY = params.y.coerceIn(0, maxY)
+            params.x = clampedX
+            params.y = clampedY
+            if (v.isAttachedToWindow) {
+                runCatching {
+                    windowManager.updateViewLayout(v, params)
+                    v.requestLayout()
+                    v.invalidate()
+                }
+            }
+        }
+
+        val layoutListener = View.OnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            val metrics = v.resources.displayMetrics
+            val maxX = (metrics.widthPixels - params.width).coerceAtLeast(0)
+            val maxY = (metrics.heightPixels - params.height).coerceAtLeast(0)
+            if (params.x !in 0..maxX || params.y !in 0..maxY) {
+                relayoutAndClamp(v)
+            }
+        }
+
+        view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                // Re-sync layout when Android restores the overlay after Settings/system windows hide it
+                v.post { relayoutAndClamp(v) }
+                v.addOnLayoutChangeListener(layoutListener)
+            }
+
+            override fun onViewDetachedFromWindow(v: View) {
+                v.removeOnLayoutChangeListener(layoutListener)
+            }
+        })
+
+        // Also re-sync immediately after returning from hidden overlay states (e.g. Android Settings)
+        view.viewTreeObserver.addOnWindowFocusChangeListener {
+            view.post { relayoutAndClamp(view) }
+        }
+        view.viewTreeObserver.addOnGlobalLayoutListener {
+            if (view.isAttachedToWindow && view.visibility == View.VISIBLE) {
+                val metrics = view.resources.displayMetrics
+                val maxX = (metrics.widthPixels - params.width).coerceAtLeast(0)
+                val maxY = (metrics.heightPixels - params.height).coerceAtLeast(0)
+                if (params.x !in 0..maxX || params.y !in 0..maxY) {
+                    relayoutAndClamp(view)
+                }
+            }
+        }
+
         view.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {

@@ -44,6 +44,41 @@ class GeminiLiveSession(
     private val forcedPersonaIsNova: Boolean? = null
 ) {
     companion object {
+        fun friendlyErrorMessage(
+            closeCode: Int?,
+            rawError: String?,
+            hasInternet: Boolean
+        ): String {
+            val err = rawError.orEmpty()
+            return when {
+                !hasInternet ||
+                    err.contains("UnknownHostException", ignoreCase = true) ||
+                    err.contains("Unable to resolve host", ignoreCase = true) ||
+                    err.contains("No address associated", ignoreCase = true) ||
+                    err.contains("Network is unreachable", ignoreCase = true) ||
+                    err.contains("ConnectException", ignoreCase = true) ||
+                    err.contains("no internet", ignoreCase = true) ->
+                    "Turn on your internet to talk with Max!"
+                err.contains("API key not valid", ignoreCase = true) || closeCode == 1007 || err.contains("code=1007") ->
+                    "Invalid API Key! Please update your key in Settings."
+                closeCode == 1000 || err.contains("code=1000") ||
+                    closeCode == 1001 || err.contains("code=1001") ->
+                    "Connection closed unexpectedly. Please try again."
+                closeCode == 1011 || err.contains("code=1011") ||
+                    closeCode == 1013 || err.contains("code=1013") ||
+                    err.contains("quota", ignoreCase = true) ||
+                    err.contains("exceeded", ignoreCase = true) ||
+                    err.contains("resource", ignoreCase = true) ->
+                    "Server is busy right now. Please try again in a moment."
+                closeCode == 1006 || err.contains("code=1006") ||
+                    err.contains("timed out", ignoreCase = true) ||
+                    err.contains("timeout", ignoreCase = true) ->
+                    "Connection lost. Please check your internet and try again."
+                else ->
+                    "Connection lost. Please try again."
+            }
+        }
+
         private const val TAG = "GeminiLiveSession"
         private const val MODEL = "gemini-4-live"
         private const val FALLBACK_MODEL = "gemini-2.5-flash-native-audio-preview-12-2025"
@@ -52,6 +87,8 @@ class GeminiLiveSession(
         private const val TOOL_TAG = "[TOOL:"
         private const val TOOL_TAG_END = "]"
         private val TOOL_REGEX = Regex("\\[\\s*[tT][oO][oO][lL]\\s*[:=-]\\s*([a-zA-Z0-9_-]+(?:\\s*:\\s*[^\\]]+)?)\\s*\\]")
+        private val TOOL_START_REGEX = Regex("\\[\\s*[tT][oO][oO][lL]\\s*[:=-]")
+        private val PARTIAL_TOOL_REGEX = Regex("\\[\\s*[tT][oO][oO][lL]\\s*[:=-][^\\]]*$")
 
         @Volatile private var cachedDnsAddress: InetAddress? = null
         @Volatile private var dnsCacheTimestamp: Long = 0L
@@ -318,6 +355,8 @@ class GeminiLiveSession(
     val connectionState: StateFlow<ConnectionState> = _connectionState
 
     var lastError: String? = null
+    var lastCloseCode: Int? = null
+    @Volatile var wasManuallyDisconnected: Boolean = false
         private set
 
     enum class ConnectionState {
@@ -360,6 +399,8 @@ class GeminiLiveSession(
         }
         isManuallyDisconnected = false
         lastError = null
+        lastCloseCode = null
+        wasManuallyDisconnected = false
         Log.d("VoiceSession", "[GEMINI_CONNECT_START]")
         Log.d("latency", "[REQUEST_STARTED] [Timestamp: ${System.currentTimeMillis()}] Connecting to Gemini WebSocket")
         val keyLength = apiKey.length
@@ -428,13 +469,19 @@ class GeminiLiveSession(
                 Log.d("latency", "[REQUEST_FAILED] [Timestamp: ${System.currentTimeMillis()}] WebSocket closed: $errorMsg")
                 Log.e("VoiceSession", "[GEMINI_ACTIVATION_FAILED] reason=$errorMsg")
                 lastError = errorMsg
+                lastCloseCode = code
+                wasManuallyDisconnected = isManuallyDisconnected
                 setupSent = false
                 stopKeepAlive()
                 try {
                     ActiveContextManager.clearWorkingContext()
                 } catch (e: Exception) { }
                 _connectionState.value = ConnectionState.DISCONNECTED
-                onStatusChanged("❌ Disconnect ho gayi: ${reason ?: "No reason"}")
+                if (!isManuallyDisconnected) {
+                    onStatusChanged(friendlyErrorMessage(code, errorMsg, hasInternet = true))
+                } else {
+                    onStatusChanged("Disconnected")
+                }
             }
             override fun onError(ex: Exception?) {
                 val errorMsg = ex?.message ?: ex?.javaClass?.simpleName ?: "Unknown WebSocket Error"
@@ -442,9 +489,11 @@ class GeminiLiveSession(
                 Log.d("latency", "[REQUEST_FAILED] [Timestamp: ${System.currentTimeMillis()}] WebSocket error: $errorMsg")
                 Log.e("VoiceSession", "[GEMINI_ACTIVATION_FAILED] reason=$errorMsg")
                 lastError = errorMsg
+                lastCloseCode = null
+                wasManuallyDisconnected = isManuallyDisconnected
                 stopKeepAlive()
                 _connectionState.value = ConnectionState.ERROR
-                onStatusChanged("⚠️ Error: $errorMsg")
+                onStatusChanged(friendlyErrorMessage(null, errorMsg, hasInternet = true))
             }
         }
 
@@ -626,6 +675,8 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
     private val pendingAudioQueue = java.util.LinkedList<String>()
     private var hasReceivedAudioThisTurn = false
     @Volatile private var suppressAudioThisTurn = false
+    @Volatile private var fastDispatchJob: Job? = null
+    @Volatile private var executedToolCountThisTurn = 0
     private var audioBytesThisTurn = 0
     private val audioBatchBuffer = java.io.ByteArrayOutputStream(1600)
 
@@ -983,15 +1034,18 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                     }
 
                     if (!suppressAudioThisTurn) {
-                        val streamedTools = extractAllTools(currentAssistantResponse.toString())
-                        if (streamedTools.isNotEmpty()) {
-                            Log.d("latency", "[FIRST_TOOL_CALL_RECEIVED] [Timestamp: ${System.currentTimeMillis()}] First tool call tag detected in stream: ${streamedTools.first()}")
-                            Log.d(TAG, "TOOL_STREAM_DETECTED | Silencing audio & waiting for turnComplete to capture all tools: $streamedTools")
+                        val fullTextSoFar = currentAssistantResponse.toString()
+                        val hasPartialTag = TOOL_START_REGEX.containsMatchIn(fullTextSoFar)
+                        val streamedTools = extractAllTools(fullTextSoFar)
+                        if (hasPartialTag || streamedTools.isNotEmpty()) {
+                            Log.d("latency", "[FIRST_TOOL_CALL_RECEIVED] [Timestamp: ${System.currentTimeMillis()}] Tool tag stream detected (complete=${streamedTools.size})")
+                            Log.d(TAG, "TOOL_STREAM_DETECTED | Immediately silencing audio on tool tag start")
                             suppressAudioThisTurn = true
                             deferredTurnTools = null
                             onInterrupted?.invoke()
                         }
                     }
+                    scheduleFastToolDispatchIfReady()
                 }
             }
 
@@ -1055,15 +1109,18 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                             }
 
                             if (!suppressAudioThisTurn) {
-                                val streamedTools = extractAllTools(currentAssistantResponse.toString())
-                                if (streamedTools.isNotEmpty()) {
-                                    Log.d("latency", "[FIRST_TOOL_CALL_RECEIVED] [Timestamp: ${System.currentTimeMillis()}] First tool call tag detected in stream: ${streamedTools.first()}")
-                                    Log.d(TAG, "TOOL_STREAM_DETECTED | Silencing audio & waiting for turnComplete to capture all tools: $streamedTools")
+                                val fullTextSoFar = currentAssistantResponse.toString()
+                                val hasPartialTag = TOOL_START_REGEX.containsMatchIn(fullTextSoFar)
+                                val streamedTools = extractAllTools(fullTextSoFar)
+                                if (hasPartialTag || streamedTools.isNotEmpty()) {
+                                    Log.d("latency", "[FIRST_TOOL_CALL_RECEIVED] [Timestamp: ${System.currentTimeMillis()}] Tool tag stream detected (complete=${streamedTools.size})")
+                                    Log.d(TAG, "TOOL_STREAM_DETECTED | Immediately silencing audio on tool tag start")
                                     suppressAudioThisTurn = true
                                     deferredTurnTools = null
                                     onInterrupted?.invoke()
                                 }
                             }
+                            scheduleFastToolDispatchIfReady()
                         }
                     }
                 }
@@ -1116,27 +1173,35 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                     return
                 }
 
-                // ⚡ EXECUTE QUEUED OR FAIL-SAFE TOOLS AFTER SPEECH FINISHES (never cut off audio mid-sentence)
+                // Execute any tools that weren't already fast-dispatched while streaming
                 val queuedTools = deferredTurnTools
                 deferredTurnTools = null
                 if (!queuedTools.isNullOrEmpty()) {
                     Log.d(TAG, "⚡ Executing queued tools after speech turnComplete: $queuedTools (hadAudio=$hadAudioThisTurn)")
-                    runToolsSequential(queuedTools, waitForSpeechFinishMs = if (hadAudioThisTurn) 550L else 0L)
-                } else if (!toolExecutedThisTurn && !userSaid.startsWith("[SYSTEM]")) {
-                    // Trust Gemini's own tool tags as the single source of truth — do NOT run aggressive
-                    // keyword/regex fallback (extractToolFromSpeech) on normal conversation or questions
-                    // like "search kyu kiya?" / "kyu ki?" / "call kyu lagaya?".
+                    runToolsSequential(queuedTools, waitForSpeechFinishMs = if (hadAudioThisTurn) 300L else 0L)
+                } else if (!userSaid.startsWith("[SYSTEM]")) {
                     val finalTools = extractAllTools(maxSaid)
+                    val remainingTools = if (executedToolCountThisTurn > 0 && finalTools.size > executedToolCountThisTurn) {
+                        finalTools.drop(executedToolCountThisTurn)
+                    } else if (!toolExecutedThisTurn) {
+                        finalTools
+                    } else {
+                        emptyList()
+                    }
 
-                    if (finalTools.isNotEmpty()) {
-                        Log.d(TAG, "⚡ Executing all tools for turn: $finalTools")
+                    if (remainingTools.isNotEmpty()) {
+                        Log.d(TAG, "⚡ Executing remaining/final tools for turn: $remainingTools")
                         toolExecutedThisTurn = true
+                        executedToolCountThisTurn += remainingTools.size
                         onInterrupted?.invoke()
-                        TaskOrchestrator.recordToolStart(finalTools.first())
-                        onToolStarted?.invoke(finalTools.first())
-                        runToolsSequential(finalTools, waitForSpeechFinishMs = 0L)
+                        TaskOrchestrator.recordToolStart(remainingTools.first())
+                        onToolStarted?.invoke(remainingTools.first())
+                        runToolsSequential(remainingTools, waitForSpeechFinishMs = 0L)
                     }
                 }
+                fastDispatchJob?.cancel()
+                fastDispatchJob = null
+                executedToolCountThisTurn = 0
 
                 if (byePendingClose) {
                     byePendingClose = false
@@ -1236,8 +1301,37 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
     private fun extractToolFromSpeech(userSpeech: String): String? =
         GeminiLiveSession.extractToolFromSpeech(userSpeech)
 
+    private fun scheduleFastToolDispatchIfReady() {
+        if (toolExecutedThisTurn) return
+        val fullText = currentAssistantResponse.toString()
+        val completeTools = extractAllTools(fullText)
+        if (completeTools.isEmpty()) return
+        // Do not fire while another partial [TOOL: tag is still streaming
+        if (PARTIAL_TOOL_REGEX.containsMatchIn(fullText)) return
+
+        fastDispatchJob?.cancel()
+        fastDispatchJob = scope.launch {
+            // Brief 140ms debounce so multi-step commands ([TOOL:a] [TOOL:b]) batch together cleanly
+            delay(140L)
+            if (toolExecutedThisTurn) return@launch
+            val latestText = currentAssistantResponse.toString()
+            if (PARTIAL_TOOL_REGEX.containsMatchIn(latestText)) return@launch
+            val readyTools = extractAllTools(latestText)
+            if (readyTools.isEmpty()) return@launch
+
+            Log.d(TAG, "⚡ [FAST_TOOL_DISPATCH] Executing immediately without waiting for turnComplete: $readyTools")
+            toolExecutedThisTurn = true
+            executedToolCountThisTurn = readyTools.size
+            suppressAudioThisTurn = true
+            onInterrupted?.invoke()
+            TaskOrchestrator.recordToolStart(readyTools.first())
+            onToolStarted?.invoke(readyTools.first())
+            runToolsSequential(readyTools, waitForSpeechFinishMs = 0L)
+        }
+    }
+
     private fun cleanToolTag(text: String): String =
-        text.replace(TOOL_REGEX, "").trim()
+        text.replace(TOOL_REGEX, "").replace(PARTIAL_TOOL_REGEX, "").trim()
 
     private fun sendCallTrigger(message: String) {
         injectMessage(message)

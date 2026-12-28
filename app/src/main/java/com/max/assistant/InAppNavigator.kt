@@ -267,6 +267,28 @@ object InAppNavigator {
         }
     }
 
+    private fun bringMainActivityToFront(context: Context) {
+        val currentPkg = try {
+            MJAccessibilityService.instance?.rootInActiveWindow?.packageName?.toString()
+        } catch (_: Exception) {
+            null
+        }
+        if (currentPkg == context.packageName) {
+            return
+        }
+        runCatching {
+            val intent = Intent(context, MainActivity::class.java).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                )
+            }
+            context.startActivity(intent)
+        }
+    }
+
     fun navigate(context: Context, rawDestination: String): InAppDestination? {
         val dest = InAppDestination.resolve(rawDestination) ?: return null
         val cmd = InAppNavCommand(
@@ -289,13 +311,8 @@ object InAppNavigator {
             _pendingProfileCommand.value = cmd
         }
 
-        // Bring Vash AI MainActivity to front if user invoked navigation from another app
-        runCatching {
-            val intent = Intent(context, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-            }
-            context.startActivity(intent)
-        }
+        // Bring existing Vash AI MainActivity to front cleanly without creating a second window
+        bringMainActivityToFront(context)
         return dest
     }
 
@@ -336,12 +353,7 @@ object InAppNavigator {
         _pendingTabCommand.value = cmd
         _pendingSettingsCommand.value = cmd
 
-        runCatching {
-            val intent = Intent(context, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-            }
-            context.startActivity(intent)
-        }
+        bringMainActivityToFront(context)
         return dest
     }
 
@@ -388,12 +400,7 @@ object InAppNavigator {
         _pendingTabCommand.value = cmd
         _pendingSettingsCommand.value = cmd
 
-        runCatching {
-            val intent = Intent(context, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-            }
-            context.startActivity(intent)
-        }
+        bringMainActivityToFront(context)
         return langName
     }
 

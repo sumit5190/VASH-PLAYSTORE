@@ -4582,10 +4582,7 @@ fun SettingsScreen(
         AccessibilityProminentDisclosureDialog(
             onAgree = {
                 showAccessibilityDisclosure = false
-                context.startActivity(
-                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
+                MJAccessibilityService.openAccessibilitySettings(context, skipDisclosure = true)
             },
             onDecline = {
                 showAccessibilityDisclosure = false

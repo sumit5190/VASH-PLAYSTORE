@@ -19,7 +19,7 @@ object YouTubeManager {
     private const val POLL_INTERVAL_MS = 200L
     private const val MAX_POLL_TIME_MS = 15_000L
     private const val MAX_POLL_ATTEMPTS = (MAX_POLL_TIME_MS / POLL_INTERVAL_MS).toInt()
-    private const val STABILIZATION_DELAY_MS = 2500L
+    private const val STABILIZATION_DELAY_MS = 1200L
 
     private var currentQuery: String = ""
 
@@ -285,7 +285,7 @@ object YouTubeManager {
         val regularVideos = analysis.videos
         val adsSkipped = analysis.adsSkipped
 
-        Log.d(TAG, "📊 Screen analysis: ${shorts.size} shorts, ${regularVideos.size} regular long videos, $adsSkipped ads skipped")
+        Log.d(TAG, "📊 Screen analysis: ${shorts.size} shorts, ${regularVideos.size} regular long videos, $adsSkipped ads skipped, query='$currentQuery'")
 
         val minShortsTop = if (shorts.isNotEmpty()) {
             shorts.minOf {
@@ -304,7 +304,7 @@ object YouTubeManager {
         val shortsAtTop = shorts.isNotEmpty() && (
             regularVideos.isEmpty() ||
             minShortsTop < firstVideoBounds.top ||
-            firstVideoBounds.top > 1400
+            firstVideoBounds.top > 1600
         )
         val shouldScrollPastTopAdsOrShorts = (shortsAtTop || (regularVideos.isEmpty() && adsSkipped > 0)) && scrollCount < 10
 
@@ -312,9 +312,9 @@ object YouTubeManager {
             // Case 1: Shorts or Ads are at the top with no clean organic video -> SCROLL DOWN!
             shouldScrollPastTopAdsOrShorts -> {
                 Log.d(TAG, "⚠️ Shorts/Ads detected at top (shortsTop=$minShortsTop, adsSkipped=$adsSkipped, videoTop=${firstVideoBounds.top}) - scrolling down (scroll #$scrollCount)...")
-                shorts.forEach { it.recycle() }
-                regularVideos.forEach { it.recycle() }
-                root.recycle()
+                shorts.forEach { safeRecycle(it) }
+                regularVideos.forEach { safeRecycle(it) }
+                safeRecycle(root)
 
                 // Swipe up to scroll down through the feed past the Shorts
                 performScrollDown(service)
@@ -330,20 +330,34 @@ object YouTubeManager {
                 val targetVideo = regularVideos.first()
                 val targetBounds = Rect()
                 targetVideo.getBoundsInScreen(targetBounds)
+                val targetText = extractCardText(targetVideo).take(100)
 
                 if (firstDetection) {
-                    Log.d(TAG, "✅ Clean regular long video found at y=${targetBounds.top}! Stabilizing before click...")
-                    targetVideo.recycle()
-                    regularVideos.drop(1).forEach { it.recycle() }
-                    shorts.forEach { it.recycle() }
-                    root.recycle()
+                    Log.d(TAG, "✅ Best matched regular video found at y=${targetBounds.top}: '$targetText'! Stabilizing before click...")
+                    regularVideos.forEach { safeRecycle(it) }
+                    shorts.forEach { safeRecycle(it) }
+                    safeRecycle(root)
 
                     Handler(Looper.getMainLooper()).postDelayed({
                         startSmartFirstVideoPolling(onResult, 0, firstDetection = false, scrollCount = scrollCount)
                     }, STABILIZATION_DELAY_MS)
                 } else {
-                    Log.d(TAG, "✅ Clicking regular long video at (${targetBounds.centerX()}, ${targetBounds.centerY()})")
+                    Log.d(TAG, "✅ Clicking best matched regular video at (${targetBounds.centerX()}, ${targetBounds.centerY()}): '$targetText'")
                     var clicked = targetVideo.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    if (!clicked) {
+                        var p = targetVideo.parent
+                        var depth = 0
+                        while (p != null && depth < 3 && !clicked) {
+                            if (p.isClickable) {
+                                clicked = p.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                            }
+                            val next = p.parent
+                            safeRecycle(p)
+                            p = next
+                            depth++
+                        }
+                        if (p != null) safeRecycle(p)
+                    }
                     if (!clicked) {
                         Log.d(TAG, "⚠️ Accessibility node click returned false, tapping via coordinates...")
                         clicked = service.tapGestureAt(targetBounds.centerX().toFloat(), targetBounds.centerY().toFloat())
@@ -351,15 +365,14 @@ object YouTubeManager {
 
                     Log.d(TAG, if (clicked) "✅ Regular video clicked successfully!" else "❌ Video click failed!")
 
-                    targetVideo.recycle()
-                    regularVideos.drop(1).forEach { it.recycle() }
-                    shorts.forEach { it.recycle() }
-                    root.recycle()
+                    regularVideos.forEach { safeRecycle(it) }
+                    shorts.forEach { safeRecycle(it) }
+                    safeRecycle(root)
 
                     if (clicked) {
-                        onResult("Boss, YouTube pe video chala diya!")
+                        onResult("YouTube pe video chala diya Boss!")
                     } else {
-                        onResult("Boss, video play karne mein dikkat aayi.")
+                        onResult("Video play karne mein dikkat aayi Boss.")
                     }
                 }
             }
@@ -496,15 +509,96 @@ object YouTubeManager {
             }
         }
 
-        // Sort videos by their vertical Y position so the topmost long video is first
+        // Sort videos by semantic text relevance against currentQuery, then vertical position
         shorts.sortBy { val b = Rect(); it.getBoundsInScreen(b); b.top }
-        videos.sortBy {
-            val b = Rect()
-            it.getBoundsInScreen(b)
-            b.top
+        val scoredVideos = videos.map { node ->
+            val bounds = Rect()
+            node.getBoundsInScreen(bounds)
+            val cardText = extractCardText(node)
+            val score = scoreVideoMatch(cardText, currentQuery, bounds.top)
+            Log.d(TAG, "🎯 Video candidate score=$score y=${bounds.top} text='${cardText.take(80)}'")
+            Triple(node, score, bounds.top)
+        }.sortedWith(compareByDescending<Triple<AccessibilityNodeInfo, Int, Int>> { it.second }.thenBy { it.third })
+
+        val rankedVideos = scoredVideos.map { it.first }
+        return ScreenAnalysisResult(shorts = shorts, videos = rankedVideos, adsSkipped = adsSkipped)
+    }
+
+    private fun safeRecycle(node: AccessibilityNodeInfo?) {
+        if (node == null) return
+        try { node.recycle() } catch (_: Exception) {}
+    }
+
+    private fun extractCardText(node: AccessibilityNodeInfo, maxDepth: Int = 6): String {
+        val parts = mutableListOf<String>()
+        val seen = mutableSetOf<String>()
+        fun walk(curr: AccessibilityNodeInfo?, depth: Int) {
+            if (curr == null || depth > maxDepth) return
+            val t = curr.text?.toString()?.trim()
+            val d = curr.contentDescription?.toString()?.trim()
+            if (!t.isNullOrBlank() && seen.add(t.lowercase())) parts.add(t)
+            if (!d.isNullOrBlank() && seen.add(d.lowercase())) parts.add(d)
+            for (i in 0 until curr.childCount) {
+                val c = curr.getChild(i) ?: continue
+                walk(c, depth + 1)
+                safeRecycle(c)
+            }
+        }
+        walk(node, 0)
+        return parts.joinToString(" ")
+    }
+
+    private fun scoreVideoMatch(cardText: String, query: String, topY: Int): Int {
+        val lowerCard = cardText.lowercase()
+        val lowerQuery = query.lowercase().trim()
+        if (lowerQuery.isBlank()) return 0
+
+        var score = 0
+
+        // Penalize non-video/channel-only/mix cards
+        if (lowerCard.contains("subscribe") && !lowerCard.contains("views") && !lowerCard.contains("ago")) {
+            score -= 80
+        }
+        if (lowerCard.contains("short") && lowerCard.contains("views") && !lowerCard.contains("minutes")) {
+            score -= 40
         }
 
-        return ScreenAnalysisResult(shorts = shorts, videos = videos, adsSkipped = adsSkipped)
+        // Exact phrase match bonus
+        if (lowerCard.contains(lowerQuery)) {
+            score += 120
+        }
+
+        val stopWords = setOf(
+            "the", "a", "an", "on", "in", "of", "for", "to", "and", "or",
+            "youtube", "yt", "video", "play", "chalao", "chala", "baja", "bajao",
+            "ka", "ki", "ko", "ke", "me", "mein", "par", "pe", "se", "dikhao", "show"
+        )
+        val queryTokens = lowerQuery.split(Regex("[^a-z0-9]+"))
+            .filter { it.length >= 2 && it !in stopWords }
+            .distinct()
+
+        var matchedTokens = 0
+        for (tok in queryTokens) {
+            if (lowerCard.contains(tok)) {
+                matchedTokens++
+                score += 30
+            }
+        }
+        if (queryTokens.isNotEmpty() && matchedTokens == queryTokens.size) {
+            score += 50
+        }
+
+        // Reward cards that clearly look like playable YouTube videos (duration/views/timestamp metadata)
+        if (lowerCard.contains("views") || lowerCard.contains("ago") ||
+            lowerCard.contains("minute") || lowerCard.contains("second") ||
+            Regex("\\b\\d{1,2}:\\d{2}\\b").containsMatchIn(lowerCard)
+        ) {
+            score += 20
+        }
+
+        // Small position tie-breaker favoring higher results on screen
+        score += (3000 - topY.coerceIn(0, 3000)) / 300
+        return score
     }
 
     private fun isShortsContent(node: AccessibilityNodeInfo, bounds: Rect, screenWidth: Int): Boolean {
@@ -787,7 +881,8 @@ object YouTubeManager {
     private fun checkAccessibilityService(context: Context, onResult: (String) -> Unit): Boolean {
         val service = MJAccessibilityService.instance
         if (service == null) {
-            onResult("Boss, accessibility service off hai sir! Kripya settings mein jaakar ise ON karein, nahi to ye work nahi ho payega.")
+            MJAccessibilityService.openAccessibilitySettings(context)
+            onResult("Accessibility service abhi off hai Boss! Maine disclosure open kar diya hai, 'Agree & Continue' karke Settings se Vash AI Voice Assistant ON kar dein.")
             return false
         }
         return true

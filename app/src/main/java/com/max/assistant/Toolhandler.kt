@@ -253,6 +253,17 @@ object ToolHandler {
         val t = tool.lowercase().trim()
         return t == "read_screen" || t == "screen_read" || t == "screen_batao" ||
                t.startsWith("read_app:") ||
+               t == "go_back" || t == "back" || t == "back_karo" || t == "back_jao" ||
+               t == "piche_jao" || t == "peeche_jao" || t == "navigate_back" ||
+               t.startsWith("go_back:") || t.startsWith("back:") ||
+               t == "open_notifications" || t == "show_notifications" || t == "notification_panel" ||
+               t == "notifications" || t == "notification" || t == "open_notification" ||
+               t == "show_notification" || t == "notification_shade" || t == "pull_notifications" ||
+               t == "notification_dikhao" || t == "quick_settings" || t == "control_center" ||
+               t == "open_quick_settings" ||
+               t == "clear_recent_apps" || t == "clear_recents" || t == "close_all_apps" ||
+               t == "close_recent_apps" || t == "clear_background_apps" ||
+               t == "phone_off_confirm" || t == "power_menu" || t == "power_dialog" ||
                t.startsWith("click:") ||
                t.startsWith("tap:") ||
                t.startsWith("type:") ||
@@ -260,6 +271,10 @@ object ToolHandler {
                t == "clear_text" ||
                t.contains("scroll") || t.contains("reel") ||
                t.startsWith("whatsapp:") || t.startsWith("whatsapp_business:") || t.startsWith("whatsapp_select:") ||
+               t.startsWith("whatsapp_open_chat:") || t.startsWith("whatsapp_open:") || t.startsWith("whatsapp_group:") ||
+               t.startsWith("open_whatsapp_chat:") ||
+               t == "whatsapp_voice_call_current" || t == "whatsapp_video_call_current" ||
+               t == "whatsapp_open_profile" || t == "swipe_left" || t == "swipe_right" ||
                t.startsWith("whatsapp_call:") || t.startsWith("whatsapp_video:") ||
                t.startsWith("whatsapp_call_select:") || t.startsWith("whatsapp_video_select:") ||
                t == "youtube_like" || t == "yt_like" || t.startsWith("youtube:like") || t == "like_video" ||
@@ -329,6 +344,22 @@ object ToolHandler {
         return t.startsWith("open_app:") ||
                 t == "go_home" ||
                 t == "go_back" ||
+                t.startsWith("go_back:") ||
+                t == "open_notifications" ||
+                t == "show_notifications" ||
+                t == "notification_panel" ||
+                t == "notifications" ||
+                t == "notification" ||
+                t == "open_notification" ||
+                t == "notification_shade" ||
+                t == "notification_dikhao" ||
+                t == "quick_settings" ||
+                t == "control_center" ||
+                t == "clear_recent_apps" ||
+                t == "clear_recents" ||
+                t == "close_all_apps" ||
+                t == "close_recent_apps" ||
+                t == "clear_background_apps" ||
                 t == "take_screenshot" ||
                 t == "screenshot" ||
                 t == "ss" ||
@@ -353,6 +384,15 @@ object ToolHandler {
                 t.startsWith("sms_select:") ||
                 t.startsWith("whatsapp:") ||
                 t.startsWith("whatsapp_business:") ||
+                t.startsWith("whatsapp_open_chat:") ||
+                t.startsWith("whatsapp_open:") ||
+                t.startsWith("whatsapp_group:") ||
+                t.startsWith("open_whatsapp_chat:") ||
+                t == "whatsapp_voice_call_current" ||
+                t == "whatsapp_video_call_current" ||
+                t == "whatsapp_open_profile" ||
+                t == "swipe_left" ||
+                t == "swipe_right" ||
                 t.startsWith("whatsapp_call:") ||
                 t.startsWith("whatsapp_video:") ||
                 t.startsWith("whatsapp_select:") ||
@@ -761,14 +801,8 @@ object ToolHandler {
         // ══════════════════════════════════════════════════════════════
         if (requiresAccessibility(tool) && MJAccessibilityService.instance == null) {
             Log.d(TAG, "⚠️ Tool '$tool' requires Accessibility Service, but it is OFF.")
-            runCatching {
-                context.startActivity(
-                    Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                )
-            }
-            val rawMsg = "$callName, accessibility service off hai sir, use turn ON karo nahi to ye work nahi ho payega."
+            MJAccessibilityService.openAccessibilitySettings(context)
+            val rawMsg = "$callName, accessibility service abhi off hai. Maine disclosure screen open kar di hai — 'Agree & Continue' tap karke Settings se Vash AI Voice Assistant ON kar dein."
             val finalMsg = if (userLang.lowercase() == "hinglish" || userLang.lowercase() == "hindi") {
                 rawMsg
             } else {
@@ -1743,25 +1777,76 @@ object ToolHandler {
                 if (ok) {
                     if (count > 1) "$count baar back kar diya Boss!" else "Back kar diya Boss!"
                 } else {
-                    "Back karne ke liye Accessibility ON karo Boss!"
+                    "Accessibility service off hai Boss! Maine disclosure open kar diya hai, 'Agree & Continue' karke ON kar dein."
                 }
+            }
+
+            tool == "open_notifications" || tool == "show_notifications" || tool == "notification_panel" ||
+                    tool == "notifications" || tool == "notification" || tool == "open_notification" ||
+                    tool == "show_notification" || tool == "notification_shade" || tool == "pull_notifications" ||
+                    tool == "notification_dikhao" -> {
+                val service = MJAccessibilityService.instance
+                if (service == null) {
+                    MJAccessibilityService.openAccessibilitySettings(context)
+                    "Accessibility service off hai Boss! Maine disclosure open kar diya hai, 'Agree & Continue' karke ON kar dein."
+                } else {
+                    var ok = service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
+                    if (!ok) {
+                        val dm = service.resources.displayMetrics
+                        ok = service.performSwipe(dm.widthPixels / 2f, 10f, dm.widthPixels / 2f, dm.heightPixels * 0.55f, 280L)
+                    }
+                    if (ok) "Notification panel khol diya Boss!" else "Notification panel open nahi ho paya Boss."
+                }
+            }
+
+            tool == "quick_settings" || tool == "control_center" || tool == "open_quick_settings" -> {
+                val service = MJAccessibilityService.instance
+                if (service == null) {
+                    MJAccessibilityService.openAccessibilitySettings(context)
+                    "Accessibility service off hai Boss! Maine disclosure open kar diya hai, 'Agree & Continue' karke ON kar dein."
+                } else {
+                    var ok = service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS)
+                    if (!ok) {
+                        val dm = service.resources.displayMetrics
+                        ok = service.performSwipe(dm.widthPixels * 0.78f, 10f, dm.widthPixels * 0.78f, dm.heightPixels * 0.55f, 280L)
+                    }
+                    if (ok) "Quick Settings khol diya Boss!" else "Quick Settings open nahi ho paya Boss."
+                }
+            }
+
+            tool == "clear_recent_apps" || tool == "clear_recents" || tool == "close_all_apps" ||
+                    tool == "close_recent_apps" || tool == "clear_background_apps" -> {
+                val ok = performClearRecentApps(context)
+                if (ok) "Saare recent apps clear kar diye Boss!" else "Recent apps ka Clear All button nahi mila Boss."
             }
 
             tool == "take_screenshot" || tool == "screenshot" || tool == "ss" ||
                     tool == "take_ss" || tool == "capture_screen" || tool == "screen_shot" -> {
                 val ok = performTakeScreenshot(context)
-                if (ok) "Screenshot le liya Boss!" else "Screenshot lene ke liye Accessibility ON karo Boss!"
+                if (ok) "Screenshot le liya Boss!" else "Accessibility service off hai Boss! Maine disclosure open kar diya hai, 'Agree & Continue' karke ON kar dein."
             }
 
-            tool == "phone_off" || tool == "screen_off" || tool == "lock_screen" -> {
+            tool == "screen_off" || tool == "lock_screen" -> {
                 lockOrPowerOff(context)
             }
 
-            tool == "power_menu" || tool == "power_dialog" -> {
-                MJAccessibilityService.instance?.performGlobalAction(
-                    AccessibilityService.GLOBAL_ACTION_POWER_DIALOG
-                )
-                "Power menu khol diya Boss!"
+            tool == "phone_off" || tool == "switch_off" || tool == "power_off" || tool == "shutdown" -> {
+                "CONFIRM_REQUIRED: Kya main phone switch off karne ke liye Power Menu khol doon $callName? Confirm karne ke liye 'haan' boliye."
+            }
+
+            tool == "phone_off_confirm" || tool == "power_menu" || tool == "power_dialog" -> {
+                val service = MJAccessibilityService.instance
+                if (service == null) {
+                    MJAccessibilityService.openAccessibilitySettings(context)
+                    "Accessibility service off hai Boss! Maine disclosure open kar diya hai, 'Agree & Continue' karke ON kar dein."
+                } else {
+                    val ok = service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_POWER_DIALOG)
+                    if (ok) {
+                        "Power menu khol diya $callName! Yahan se Power Off par tap kar dijiye."
+                    } else {
+                        "Power menu open nahi ho paya $callName."
+                    }
+                }
             }
 
             // ══════════════════════════════════════════════════════════
@@ -1792,69 +1877,33 @@ object ToolHandler {
             tool == "spotify_pause" || tool == "spotify_stop" || tool == "pause_music" || tool == "music_pause" ||
                     tool == "stop_music" || tool == "music_stop" || tool == "song_stop" ||
                     tool == "pause_song" || tool == "gaana_band" || tool == "gaana_roko" || tool == "stop" -> {
-                try {
-                    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-                    audioManager.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MEDIA_PAUSE))
-                    audioManager.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_MEDIA_PAUSE))
-                    if (prefs.toolSpotify) {
-                        SpotifyManager.pauseCurrentSong(context, taskId) { _, _ -> }
-                    }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Media pause error: ${e.message}")
-                }
-                "Music stop kar diya Boss!"
+                val ok = SpotifyManager.sendMediaControl(context, "pause")
+                if (ok) "Music pause kar diya Boss!" else "Music pause nahi ho paya Boss!"
+            }
+
+            tool == "music_play" || tool == "play_music" || tool == "resume_music" || tool == "music_resume" ||
+                    tool == "resume_song" || tool == "gaana_chalao" -> {
+                val ok = SpotifyManager.sendMediaControl(context, "play")
+                if (ok) "Music play kar diya Boss!" else "Music play nahi ho paya Boss!"
             }
 
             tool == "spotify_next" || tool == "next_song" || tool == "skip_song" ||
                     tool == "next_music" || tool == "music_next" || tool == "song_next" || tool == "agla_gaana" -> {
-                try {
-                    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-                    audioManager.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MEDIA_NEXT))
-                    audioManager.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_MEDIA_NEXT))
-                    "Next song laga diya Boss!"
-                } catch (e: Exception) {
-                    Log.e(TAG, "Media next error: ${e.message}")
-                    if (prefs.toolSpotify) {
-                        val deferred = CompletableDeferred<String>()
-                        SpotifyManager.nextSong(context, taskId) { _, msg -> deferred.complete(msg) }
-                        deferred.await()
-                    } else {
-                        "Next song nahi ho paya Boss!"
-                    }
-                }
+                val ok = SpotifyManager.sendMediaControl(context, "next")
+                if (ok) "Next song laga diya Boss!" else "Next song nahi ho paya Boss!"
             }
 
             tool == "spotify_previous" || tool == "spotify_back" || tool == "previous_song" ||
                     tool == "last_song" || tool == "back_song" || tool == "back_music" ||
                     tool == "music_back" || tool == "music_previous" || tool == "song_back" ||
                     tool == "song_previous" || tool == "pichla_gaana" -> {
-                try {
-                    val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-                    audioManager.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS))
-                    audioManager.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS))
-                    "Previous song laga diya Boss!"
-                } catch (e: Exception) {
-                    Log.e(TAG, "Media previous error: ${e.message}")
-                    if (prefs.toolSpotify) {
-                        val deferred = CompletableDeferred<String>()
-                        SpotifyManager.previousSong(context, taskId) { _, msg -> deferred.complete(msg) }
-                        deferred.await()
-                    } else {
-                        "Previous song nahi ho paya Boss!"
-                    }
-                }
+                val ok = SpotifyManager.sendMediaControl(context, "previous")
+                if (ok) "Previous song laga diya Boss!" else "Previous song nahi ho paya Boss!"
             }
 
             tool == "spotify_toggle" || tool == "play_pause" || tool == "toggle_music" -> {
-                if (!prefs.toolSpotify) {
-                    "Spotify control settings mein off hai Boss!"
-                } else {
-                    val deferred = CompletableDeferred<String>()
-                    SpotifyManager.playPauseToggle(context, taskId) { success, msg ->
-                        deferred.complete(msg)
-                    }
-                    deferred.await()
-                }
+                val ok = SpotifyManager.sendMediaControl(context, "togglepause")
+                if (ok) "Music play/pause toggle kar diya Boss!" else "Music control nahi ho paya Boss!"
             }
 
             // ══════════════════════════════════════════════════════════
@@ -2398,6 +2447,67 @@ object ToolHandler {
             // ══════════════════════════════════════════════════════════
             // WHATSAPP
             // ══════════════════════════════════════════════════════════
+
+            tool == "whatsapp_voice_call_current" -> {
+                val ok = WhatsAppManager.clickCallInCurrentChat(context, isVideo = false)
+                if (ok) "WhatsApp voice call laga diya Boss!" else "Active WhatsApp chat mein voice call button nahi mila Boss."
+            }
+
+            tool == "whatsapp_video_call_current" -> {
+                val ok = WhatsAppManager.clickCallInCurrentChat(context, isVideo = true)
+                if (ok) "WhatsApp video call laga diya Boss!" else "Active WhatsApp chat mein video call button nahi mila Boss."
+            }
+
+            tool == "whatsapp_open_profile" -> {
+                val ok = WhatsAppManager.openProfileInCurrentChat(context)
+                if (ok) "Profile open kar diya Boss!" else "Active WhatsApp chat ka profile header nahi mila Boss."
+            }
+
+            tool == "swipe_left" -> {
+                val svc = MJAccessibilityService.instance
+                if (svc == null) {
+                    MJAccessibilityService.openAccessibilitySettings(context)
+                    "Accessibility service off hai Boss! Maine disclosure open kar diya hai."
+                } else {
+                    val dm = svc.resources.displayMetrics
+                    val ok = svc.performSwipe(dm.widthPixels * 0.85f, dm.heightPixels * 0.5f, dm.widthPixels * 0.15f, dm.heightPixels * 0.5f, 220L)
+                    if (ok) "Left swipe kar diya Boss!" else "Left swipe nahi ho paya Boss."
+                }
+            }
+
+            tool == "swipe_right" -> {
+                val svc = MJAccessibilityService.instance
+                if (svc == null) {
+                    MJAccessibilityService.openAccessibilitySettings(context)
+                    "Accessibility service off hai Boss! Maine disclosure open kar diya hai."
+                } else {
+                    val dm = svc.resources.displayMetrics
+                    val ok = svc.performSwipe(dm.widthPixels * 0.15f, dm.heightPixels * 0.5f, dm.widthPixels * 0.85f, dm.heightPixels * 0.5f, 220L)
+                    if (ok) "Right swipe kar diya Boss!" else "Right swipe nahi ho paya Boss."
+                }
+            }
+
+            tool.startsWith("whatsapp_open_chat:") || tool.startsWith("whatsapp_open:") ||
+                    tool.startsWith("whatsapp_group:") || tool.startsWith("open_whatsapp_chat:") -> {
+                if (!prefs.toolWhatsApp) {
+                    "WhatsApp feature settings mein off hai Boss!"
+                } else {
+                    val targetName = toolName.substringAfter(":").trim()
+                    if (targetName.isBlank()) {
+                        "Kaunsi chat ya group open karna hai Boss?"
+                    } else {
+                        val deferred = CompletableDeferred<String>()
+                        WhatsAppManager.openChat(context, targetName, taskId, isBusiness = false) { res ->
+                            when (res) {
+                                is WhatsAppManager.WhatsAppResult.Success -> deferred.complete("WhatsApp par '${res.name}' open kar diya Boss!")
+                                is WhatsAppManager.WhatsAppResult.Error -> deferred.complete(res.reason)
+                                else -> deferred.complete("WhatsApp par '$targetName' nahi mila Boss.")
+                            }
+                        }
+                        deferred.await()
+                    }
+                }
+            }
 
             tool.startsWith("whatsapp:") || tool.startsWith("whatsapp_business:") || tool.startsWith("whatsapp_select:") ||
                     tool.startsWith("whatsapp_call:") || tool.startsWith("whatsapp_video:") ||
@@ -3324,13 +3434,7 @@ object ToolHandler {
     private suspend fun performBackAction(context: Context, count: Int = 1): Boolean {
         val service = MJAccessibilityService.instance
         if (service == null) {
-            runCatching {
-                context.startActivity(
-                    Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                )
-            }
+            MJAccessibilityService.openAccessibilitySettings(context)
             return false
         }
         var anyOk = false
@@ -3342,16 +3446,135 @@ object ToolHandler {
         return anyOk
     }
 
+    private suspend fun performClearRecentApps(context: Context): Boolean {
+        val service = MJAccessibilityService.instance
+        if (service == null) {
+            MJAccessibilityService.openAccessibilitySettings(context)
+            return false
+        }
+
+        val openedRecents = service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
+        if (!openedRecents) return false
+        delay(650L)
+
+        val clearIds = listOf(
+            "com.android.launcher3:id/clear_all",
+            "com.google.android.apps.nexuslauncher:id/clear_all",
+            "com.sec.android.app.launcher:id/clear_all",
+            "com.sec.android.app.launcher:id/button_clear_all",
+            "com.miui.home:id/clearAnimView",
+            "com.miui.home:id/btn_clear",
+            "com.oplus.launcher:id/btn_clear",
+            "com.oppo.launcher:id/btn_clear",
+            "com.oneplus.launcher:id/clear_all_button",
+            "com.bbk.launcher2:id/clear_all",
+            "com.vivo.launcher:id/clear_all",
+            "com.nothing.launcher:id/clear_all"
+        )
+        val clearKeywords = listOf(
+            "clear all", "close all", "clear recent", "dismiss all",
+            "sab band", "सभी बंद", "सब हटाएं", "साफ़ करें"
+        )
+
+        fun tryFindAndClickClear(root: android.view.accessibility.AccessibilityNodeInfo): Boolean {
+            // 1. Known launcher view IDs
+            for (id in clearIds) {
+                val nodes = root.findAccessibilityNodeInfosByViewId(id)
+                for (n in nodes) {
+                    if (n.isVisibleToUser) {
+                        var clicked = n.isClickable && n.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+                        if (!clicked) {
+                            val r = android.graphics.Rect()
+                            n.getBoundsInScreen(r)
+                            if (r.width() > 0 && r.height() > 0) {
+                                clicked = service.performTapGesture(r.centerX().toFloat(), r.centerY().toFloat())
+                            }
+                        }
+                        nodes.forEach { it.recycle() }
+                        if (clicked) return true
+                    }
+                }
+                nodes.forEach { it.recycle() }
+            }
+
+            // 2. Text / contentDescription match
+            for (kw in clearKeywords) {
+                val nodes = root.findAccessibilityNodeInfosByText(kw)
+                for (n in nodes) {
+                    if (n.isVisibleToUser) {
+                        var clicked = n.isClickable && n.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+                        if (!clicked) {
+                            var p = n.parent
+                            var depth = 0
+                            while (p != null && depth < 3 && !clicked) {
+                                if (p.isClickable) clicked = p.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+                                val next = p.parent
+                                p.recycle()
+                                p = next
+                                depth++
+                            }
+                            p?.recycle()
+                        }
+                        if (!clicked) {
+                            val r = android.graphics.Rect()
+                            n.getBoundsInScreen(r)
+                            if (r.width() > 0 && r.height() > 0) {
+                                clicked = service.performTapGesture(r.centerX().toFloat(), r.centerY().toFloat())
+                            }
+                        }
+                        nodes.forEach { it.recycle() }
+                        if (clicked) return true
+                    }
+                }
+                nodes.forEach { it.recycle() }
+            }
+
+            // 3. Fallback: exact "Clear" / "Close" button label
+            fun findExactClearButton(node: android.view.accessibility.AccessibilityNodeInfo): Boolean {
+                val t = node.text?.toString()?.trim()?.lowercase() ?: ""
+                val d = node.contentDescription?.toString()?.trim()?.lowercase() ?: ""
+                if (node.isVisibleToUser && (t == "clear all" || t == "close all" || t == "clear" || d == "clear all" || d == "close all")) {
+                    val ok = node.isClickable && node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+                    if (ok) return true
+                    val r = android.graphics.Rect()
+                    node.getBoundsInScreen(r)
+                    if (r.width() > 0 && r.height() > 0) {
+                        return service.performTapGesture(r.centerX().toFloat(), r.centerY().toFloat())
+                    }
+                }
+                for (i in 0 until node.childCount) {
+                    val c = node.getChild(i) ?: continue
+                    val hit = findExactClearButton(c)
+                    c.recycle()
+                    if (hit) return true
+                }
+                return false
+            }
+            return findExactClearButton(root)
+        }
+
+        // First attempt directly after Recents opens
+        for (attempt in 0..3) {
+            val root = service.rootInActiveWindow
+            if (root != null) {
+                val cleared = tryFindAndClickClear(root)
+                root.recycle()
+                if (cleared) return true
+            }
+            // On Pixel/AOSP launchers, "Clear all" sits at the far left of the horizontal carousel
+            if (attempt == 1 || attempt == 2) {
+                val dm = service.resources.displayMetrics
+                service.performSwipe(dm.widthPixels * 0.15f, dm.heightPixels * 0.48f, dm.widthPixels * 0.90f, dm.heightPixels * 0.48f, 220L)
+            }
+            delay(450L)
+        }
+        return false
+    }
+
     private fun performTakeScreenshot(context: Context): Boolean {
         val service = MJAccessibilityService.instance
         if (service == null) {
-            runCatching {
-                context.startActivity(
-                    Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                )
-            }
+            MJAccessibilityService.openAccessibilitySettings(context)
             return false
         }
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {

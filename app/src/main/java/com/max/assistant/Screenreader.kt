@@ -1,4 +1,4 @@
-﻿package com.max.assistant
+package com.max.assistant
 
 import android.content.Context
 import android.graphics.Rect
@@ -270,15 +270,21 @@ Important points only.
             Log.e(TAG, "Accessibility service not available")
             return false
         }
-        val root = service.rootInActiveWindow ?: run {
+        val roots = service.getAllInteractiveRoots()
+        val activeRoot = service.rootInActiveWindow ?: roots.firstOrNull() ?: run {
             Log.e(TAG, "No active window root")
             return false
         }
 
-        val packageName = root.packageName?.toString() ?: ""
+        val packageName = activeRoot.packageName?.toString() ?: ""
         val isChromeOrBrowser = packageName.contains("chrome", ignoreCase = true) ||
                                 packageName.contains("browser", ignoreCase = true) ||
                                 packageName.contains("webview", ignoreCase = true)
+        val isWhatsApp = packageName.contains("whatsapp", ignoreCase = true)
+        val screenW = context.resources.displayMetrics.widthPixels
+
+        val searchVariants = buildSearchVariants(searchText)
+        Log.d(TAG, "Smart click variants for '$searchText': $searchVariants (scanning ${roots.size} windows)")
 
         val candidates = mutableListOf<AccessibilityNodeInfo>()
         val seenKeys = mutableSetOf<String>()
@@ -286,6 +292,7 @@ Important points only.
         fun addCandidate(node: AccessibilityNodeInfo) {
             val bounds = Rect()
             node.getBoundsInScreen(bounds)
+            if (bounds.width() <= 0 || bounds.height() <= 0) return
             val boundsKey = "${bounds.left},${bounds.top},${bounds.right},${bounds.bottom}:${node.text}:${node.contentDescription}"
             if (!seenKeys.contains(boundsKey)) {
                 seenKeys.add(boundsKey)
@@ -293,32 +300,44 @@ Important points only.
             }
         }
 
-        // 1. Fast path: Built-in Accessibility search (Highly optimized native search)
-        try {
-            val nativeNodes = root.findAccessibilityNodeInfosByText(searchText)
-            if (nativeNodes != null) {
-                for (node in nativeNodes) {
-                    val bounds = Rect()
-                    node.getBoundsInScreen(bounds)
-                    if (node.isVisibleToUser || (bounds.width() > 0 && bounds.height() > 0)) {
-                        addCandidate(node)
+        val scanRoots = if (roots.isNotEmpty()) roots else listOf(activeRoot)
+
+        // 1. Fast path: Built-in Accessibility search across ALL interactive windows & variants
+        for (scanRoot in scanRoots) {
+            for (variant in searchVariants) {
+                try {
+                    val nativeNodes = scanRoot.findAccessibilityNodeInfosByText(variant)
+                    if (nativeNodes != null) {
+                        for (node in nativeNodes) {
+                            val bounds = Rect()
+                            node.getBoundsInScreen(bounds)
+                            if (node.isVisibleToUser || (bounds.width() > 0 && bounds.height() > 0)) {
+                                addCandidate(node)
+                            }
+                            node.recycle()
+                        }
                     }
-                    node.recycle()
+                } catch (e: Exception) {
+                    Log.w(TAG, "Native text search failed for '$variant': ${e.message}")
                 }
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "Native text search failed: ${e.message}")
         }
 
-        // 2. Full traversal path (Fuzzy & Transliterated match)
-        findNodesWithTextSmart(root, searchText) { matchedNode ->
-            addCandidate(matchedNode)
+        // 2. Full traversal path (Fuzzy, Transliterated, & Typo-tolerant match across ALL windows)
+        for (scanRoot in scanRoots) {
+            for (variant in searchVariants) {
+                findNodesWithTextSmart(scanRoot, variant) { matchedNode ->
+                    addCandidate(matchedNode)
+                }
+            }
         }
 
-        root.recycle()
+        if (roots.isEmpty()) {
+            activeRoot.recycle()
+        }
 
         if (candidates.isEmpty()) {
-            Log.w(TAG, "No candidates found for: $searchText")
+            Log.w(TAG, "No candidates found for: $searchText (variants=$searchVariants)")
             return false
         }
 
@@ -329,11 +348,44 @@ Important points only.
             val desc = node.contentDescription?.toString() ?: ""
             val hint = node.hintText?.toString() ?: ""
 
-            // Text match scores
-            if (isExactMatchSmart(text, searchText) || isExactMatchSmart(desc, searchText)) {
-                score += 500
-            } else if (isSubstringMatchSmart(text, searchText) || isSubstringMatchSmart(desc, searchText) || isSubstringMatchSmart(hint, searchText)) {
-                score += 100
+            // Text match scores (exact, prefix, substring, + fuzzy typo tolerance)
+            var bestTextScore = 0
+            for (variant in searchVariants) {
+                if (isExactMatchSmart(text, variant) || isExactMatchSmart(desc, variant)) {
+                    bestTextScore = maxOf(bestTextScore, 500)
+                } else if (text.trim().lowercase().startsWith(variant.lowercase()) || desc.trim().lowercase().startsWith(variant.lowercase())) {
+                    bestTextScore = maxOf(bestTextScore, 260)
+                } else if (isSubstringMatchSmart(text, variant) || isSubstringMatchSmart(desc, variant) || isSubstringMatchSmart(hint, variant)) {
+                    bestTextScore = maxOf(bestTextScore, 140)
+                } else {
+                    val sim = maxOf(fuzzySimilarity(text, variant), fuzzySimilarity(desc, variant))
+                    if (sim >= 0.72f) {
+                        bestTextScore = maxOf(bestTextScore, (sim * 200).toInt())
+                    }
+                }
+            }
+            score += bestTextScore
+            if (node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }) {
+                score += 40
+            }
+            if (node.isVisibleToUser) {
+                score += 30
+            }
+
+            // In WhatsApp, NEVER click the left-side profile photo / avatar (opens popup instead of chat!)
+            if (isWhatsApp) {
+                if (isWhatsAppProfilePhotoNode(node, screenW)) {
+                    score -= 1000
+                }
+                val b = Rect()
+                node.getBoundsInScreen(b)
+                val cls = node.className?.toString() ?: ""
+                if (cls.contains("TextView", ignoreCase = true) && b.left > screenW * 0.14f) {
+                    score += 180
+                }
+                if (b.width() > screenW * 0.45f) {
+                    score += 120
+                }
             }
 
             // Clickability scores
@@ -386,10 +438,17 @@ Important points only.
             val isInWebView = isNodeInWebView(node)
             val useGestureFirst = isChromeOrBrowser || isInWebView
 
+            // On WhatsApp full-width rows, tap the middle/right name area so we never hit the left avatar
+            val tapX = if (isWhatsApp && bounds.left < screenWidth * 0.2f && bounds.width() > screenWidth * 0.5f) {
+                (bounds.left + bounds.width() * 0.55f).toInt()
+            } else {
+                x
+            }
+
             if (useGestureFirst && hasValidBounds) {
                 // WebView/Chrome: Prioritize physical gesture tap to avoid simulated click bypass bugs
-                Log.d(TAG, "WebView/Chrome detected. Prioritizing Gesture Tap Click at ($x, $y)")
-                success = service.performTapGesture(x.toFloat(), y.toFloat())
+                Log.d(TAG, "WebView/Chrome detected. Prioritizing Gesture Tap Click at ($tapX, $y)")
+                success = service.performTapGesture(tapX.toFloat(), y.toFloat())
                 Log.d(TAG, "Gesture Click result: $success")
 
                 // Fallback to accessibility action if gesture failed
@@ -398,41 +457,39 @@ Important points only.
                     Log.d(TAG, "WebView Fallback Direct Click result: $success")
                 }
             } else {
-                // Native apps: Try direct click first if the node itself is clickable
-                if (node.isClickable) {
+                // Native apps (WhatsApp, Settings, etc.):
+                // Strategy 1: Direct ACTION_CLICK if the node itself is clickable (skip WhatsApp avatars)
+                if (node.isClickable && !(isWhatsApp && isWhatsAppProfilePhotoNode(node, screenWidth))) {
                     if (hasValidBounds) {
                         Handler(Looper.getMainLooper()).post {
-                            WakeWordService.ghostPointerCoordinates.value = PointF(x.toFloat(), y.toFloat())
+                            WakeWordService.ghostPointerCoordinates.value = PointF(tapX.toFloat(), y.toFloat())
                         }
                     }
                     success = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                     Log.d(TAG, "Strategy 1 (Direct Click) result: $success")
                 }
 
-                // Strategy 2: Physical Gesture Tap (Mimics real finger touch at exact coordinates)
-                if (!success && hasValidBounds) {
-                    Log.d(TAG, "Strategy 2 (Gesture Tap) at ($x, $y)")
-                    success = service.performTapGesture(x.toFloat(), y.toFloat())
-                    Log.d(TAG, "Strategy 2 result: $success")
-                }
-
-                // Strategy 3: Click nearest clickable parent (Accessibility ACTION_CLICK fallback)
+                // Strategy 2: Click nearest clickable parent FIRST (reliable for WhatsApp Archived/Group rows)
                 if (!success) {
                     var current: AccessibilityNodeInfo? = node.parent
                     var depth = 0
-                    while (current != null && depth < 5) {
-                        if (current.isClickable) {
+                    while (current != null && depth < 6) {
+                        if (current.isClickable && !(isWhatsApp && isWhatsAppProfilePhotoNode(current, screenWidth))) {
                             val pBounds = Rect()
                             current.getBoundsInScreen(pBounds)
                             if (pBounds.width() > 0 && pBounds.height() > 0) {
-                                val px = pBounds.centerX().toFloat()
+                                val px = if (isWhatsApp && pBounds.left < screenWidth * 0.2f && pBounds.width() > screenWidth * 0.5f) {
+                                    pBounds.left + pBounds.width() * 0.55f
+                                } else {
+                                    pBounds.centerX().toFloat()
+                                }
                                 val py = pBounds.centerY().toFloat()
                                 Handler(Looper.getMainLooper()).post {
                                     WakeWordService.ghostPointerCoordinates.value = PointF(px, py)
                                 }
                             }
                             success = current.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                            Log.d(TAG, "Strategy 3 (Parent Click at depth $depth) result: $success")
+                            Log.d(TAG, "Strategy 2 (Parent Click at depth $depth) result: $success")
                             if (success) {
                                 current.recycle()
                                 break
@@ -444,6 +501,13 @@ Important points only.
                         depth++
                     }
                     current?.recycle()
+                }
+
+                // Strategy 3: Physical Gesture Tap fallback (Mimics real finger touch at exact name/row coordinates)
+                if (!success && hasValidBounds && !(isWhatsApp && isWhatsAppProfilePhotoNode(node, screenWidth))) {
+                    Log.d(TAG, "Strategy 3 (Gesture Tap) at ($tapX, $y)")
+                    success = service.performTapGesture(tapX.toFloat(), y.toFloat())
+                    Log.d(TAG, "Strategy 3 result: $success")
                 }
             }
 
@@ -572,6 +636,75 @@ Important points only.
         }
 
         return false
+    }
+
+    private fun fuzzySimilarity(aRaw: String, bRaw: String): Float {
+        val a = aRaw.trim().lowercase()
+        val b = bRaw.trim().lowercase()
+        if (a.isEmpty() || b.isEmpty()) return 0f
+        if (a == b) return 1f
+        val maxLen = maxOf(a.length, b.length)
+        if (maxLen > 60) return 0f
+        val prev = IntArray(b.length + 1) { it }
+        val curr = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            curr[0] = i
+            for (j in 1..b.length) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                curr[j] = minOf(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost)
+            }
+            System.arraycopy(curr, 0, prev, 0, prev.size)
+        }
+        return 1f - (prev[b.length].toFloat() / maxLen.toFloat())
+    }
+
+    private fun isWhatsAppProfilePhotoNode(node: AccessibilityNodeInfo, screenWidth: Int): Boolean {
+        val viewId = node.viewIdResourceName?.lowercase() ?: ""
+        if (viewId.contains("contact_photo") ||
+            viewId.contains("profile_photo") ||
+            viewId.contains("contact_picture") ||
+            viewId.contains("picture") ||
+            viewId.contains("avatar") ||
+            viewId.contains("group_icon") ||
+            viewId.contains("icon_profile")
+        ) {
+            return true
+        }
+        val cls = node.className?.toString()?.lowercase() ?: ""
+        if (cls.contains("imageview")) {
+            val b = Rect()
+            node.getBoundsInScreen(b)
+            val isLeftEdge = b.left < screenWidth * 0.22f
+            val isSmallSquare = b.width() in 40..(screenWidth * 0.26f).toInt() &&
+                b.height() in 40..(screenWidth * 0.26f).toInt() &&
+                kotlin.math.abs(b.width() - b.height()) < (b.width() * 0.35f)
+            if (isLeftEdge && isSmallSquare) return true
+        }
+        return false
+    }
+
+    private fun buildSearchVariants(raw: String): List<String> {
+        val clean = raw.trim()
+        if (clean.isBlank()) return emptyList()
+        val lower = clean.lowercase()
+        val variants = linkedSetOf(clean)
+
+        // Common WhatsApp / UI aliases
+        if (lower.contains("archive") || lower.contains("aerchive")) {
+            variants.add("Archived")
+            variants.add("Archive")
+        }
+
+        // Strip trailing filler words (e.g. "family grp chat" -> "family", "archived chats" -> "archived")
+        val stripped = lower
+            .replace(Regex("\\b(chats?|groups?|grp|messages?|msgs?|button|tab|option|icon|section|folder|open|kholo|click|tap|par|pe|wala|wali|wale)\\b"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (stripped.isNotBlank() && stripped != lower) {
+            variants.add(stripped)
+        }
+
+        return variants.toList()
     }
 
     private fun isNodeInWebView(node: AccessibilityNodeInfo): Boolean {

@@ -85,10 +85,18 @@ object SmartScrollEngine {
         "com.whatsapp" to ScrollProfile(
             packageName = "com.whatsapp",
             mode = ScrollMode.LIST,
-            defaultDurationMs = 250L,
-            settlingDelayMs = 300L,
-            safeRegion = SafeRegion(minXPercent = 0.45f, maxXPercent = 0.55f, minYPercent = 0.25f, maxYPercent = 0.75f),
-            swipeDistanceRatio = 0.40f
+            defaultDurationMs = 200L,
+            settlingDelayMs = 220L,
+            safeRegion = SafeRegion(minXPercent = 0.45f, maxXPercent = 0.55f, minYPercent = 0.24f, maxYPercent = 0.78f),
+            swipeDistanceRatio = 0.52f
+        ),
+        "com.whatsapp.w4b" to ScrollProfile(
+            packageName = "com.whatsapp.w4b",
+            mode = ScrollMode.LIST,
+            defaultDurationMs = 200L,
+            settlingDelayMs = 220L,
+            safeRegion = SafeRegion(minXPercent = 0.45f, maxXPercent = 0.55f, minYPercent = 0.24f, maxYPercent = 0.78f),
+            swipeDistanceRatio = 0.52f
         )
     )
 
@@ -289,21 +297,26 @@ object SmartScrollEngine {
         speed: ScrollSpeed,
         profile: ScrollProfile
     ): Boolean {
-        // Priority 1: Semantic scroll action for normal scrollable pages / lists
-        if (mode == ScrollMode.NORMAL || mode == ScrollMode.LIST) {
+        // Priority 1: Semantic vertical scroll on the largest vertical scrollable container
+        // (avoids WhatsApp horizontal filter chips, ViewPager2 tab switchers, and status strips!)
+        if (mode == ScrollMode.NORMAL || mode == ScrollMode.LIST || mode == ScrollMode.PAGE) {
             val root = try { service.rootInActiveWindow } catch (e: Exception) { null }
             if (root != null) {
-                val scrollable = findScrollableNode(root)
+                val action = when (direction) {
+                    ScrollDirection.NEXT, ScrollDirection.DOWN -> AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                    ScrollDirection.PREVIOUS, ScrollDirection.UP -> AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+                }
+                val screenH = service.resources.displayMetrics.heightPixels
+                val screenW = service.resources.displayMetrics.widthPixels
+                val scrollable = findBestVerticalScrollableNode(root, screenW, screenH, action)
                 if (scrollable != null) {
-                    val action = when (direction) {
-                        ScrollDirection.NEXT, ScrollDirection.DOWN -> AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-                        ScrollDirection.PREVIOUS, ScrollDirection.UP -> AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-                    }
                     val actionSuccess = scrollable.performAction(action)
+                    val cls = scrollable.className?.toString() ?: ""
+                    val id = scrollable.viewIdResourceName ?: ""
                     safeRecycle(scrollable)
                     safeRecycle(root)
                     if (actionSuccess) {
-                        Log.d(TAG, "📜 [SEMANTIC_SCROLL_SUCCESS] Performed action=$action on scrollable container")
+                        Log.d(TAG, "📜 [SEMANTIC_SCROLL_SUCCESS] action=$action cls=$cls id=$id")
                         return true
                     }
                 } else {
@@ -317,7 +330,7 @@ object SmartScrollEngine {
         val adjustedProfile = if (isReelOrShort) {
             profile.copy(swipeDistanceRatio = 0.65f)
         } else {
-            profile.copy(swipeDistanceRatio = 0.40f)
+            profile.copy(swipeDistanceRatio = maxOf(profile.swipeDistanceRatio, 0.48f))
         }
         return dispatchSafeGesture(service, direction, speed, adjustedProfile)
     }
@@ -372,24 +385,46 @@ object SmartScrollEngine {
 
     // ── Helper Inspection Utilities ──────────────────────────────────
 
-    private fun findScrollableNode(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        if (node.isScrollable && node.isVisibleToUser) {
-            val rect = Rect()
-            node.getBoundsInScreen(rect)
-            if (rect.width() > 100 && rect.height() > 100) {
-                return node
+    private fun findBestVerticalScrollableNode(
+        root: AccessibilityNodeInfo,
+        screenW: Int,
+        screenH: Int,
+        desiredAction: Int
+    ): AccessibilityNodeInfo? {
+        val candidates = mutableListOf<Pair<AccessibilityNodeInfo, Long>>()
+
+        fun collect(node: AccessibilityNodeInfo) {
+            if (!node.isVisibleToUser) return
+            val cls = node.className?.toString()?.lowercase() ?: ""
+            val isHorizontalOnly = cls.contains("horizontalscrollview") || cls.contains("viewpager")
+            if (node.isScrollable && !isHorizontalOnly) {
+                val rect = Rect()
+                node.getBoundsInScreen(rect)
+                val w = rect.width()
+                val h = rect.height()
+                val hasDesiredAction = node.actionList.any { it.id == desiredAction }
+                // Must span a meaningful vertical portion of the screen (skips filter chips & status bars)
+                if (w > screenW * 0.35f && h > screenH * 0.25f) {
+                    var score = w.toLong() * h.toLong()
+                    if (hasDesiredAction) score += 100_000_000L
+                    if (cls.contains("recyclerview") || cls.contains("listview") || cls.contains("scrollview")) {
+                        score += 50_000_000L
+                    }
+                    candidates.add(AccessibilityNodeInfo.obtain(node) to score)
+                }
+            }
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                collect(child)
+                safeRecycle(child)
             }
         }
 
-        for (i in 0 until node.childCount) {
-            val child = node.getChild(i) ?: continue
-            val found = findScrollableNode(child)
-            if (found != null) {
-                return found
-            }
-            safeRecycle(child)
-        }
-        return null
+        collect(root)
+        if (candidates.isEmpty()) return null
+        val best = candidates.maxByOrNull { it.second }?.first
+        candidates.forEach { if (it.first !== best) safeRecycle(it.first) }
+        return best
     }
 
     private fun hasMatchingViewId(node: AccessibilityNodeInfo, keywords: List<String>): Boolean {

@@ -96,14 +96,8 @@ object WhatsAppManager {
         val cleanMessage = message.trim()
 
         if (MJAccessibilityService.instance == null) {
-            runCatching {
-                context.startActivity(
-                    Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                )
-            }
-            onResult(WhatsAppResult.Error("Accessibility service off hai Boss! Settings mein jaakar Max Accessibility ON karein."))
+            MJAccessibilityService.openAccessibilitySettings(context)
+            onResult(WhatsAppResult.Error("Accessibility service off hai Boss! Maine disclosure open kar diya hai, 'Agree & Continue' karke Settings se Vash AI Voice Assistant ON kar dein."))
             return
         }
 
@@ -245,14 +239,8 @@ object WhatsAppManager {
 
     private fun launchWhatsAppAndSearchCall(context: Context, contactName: String, isVideo: Boolean) {
         if (MJAccessibilityService.instance == null) {
-            runCatching {
-                context.startActivity(
-                    Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                )
-            }
-            injectReminder("Accessibility service off hai Boss! Settings mein jaakar Max Accessibility ON karein.")
+            MJAccessibilityService.openAccessibilitySettings(context)
+            injectReminder("Accessibility service off hai Boss! Maine disclosure open kar diya hai, 'Agree & Continue' karke Settings se Vash AI Voice Assistant ON kar dein.")
             return
         }
         val intent = context.packageManager.getLaunchIntentForPackage(WHATSAPP_PKG)
@@ -400,9 +388,14 @@ object WhatsAppManager {
 
     private fun findCallButton(root: AccessibilityNodeInfo, isVideo: Boolean): AccessibilityNodeInfo? {
         val targets = if (isVideo) {
-            listOf("Video call", "video call", "वीडियो कॉल", "New video call", "Video Call")
+            listOf("video call", "वीडियो कॉल", "new video call")
         } else {
-            listOf("Voice call", "voice call", "वॉयस कॉल", "Call", "call", "New voice call", "Voice Call")
+            listOf("voice call", "audio call", "वॉयस कॉल", "new voice call", "call")
+        }
+        val excludes = if (isVideo) {
+            listOf("voice", "audio", "वॉयस", "group")
+        } else {
+            listOf("video", "वीडियो", "group")
         }
 
         val ids = if (isVideo) {
@@ -410,20 +403,30 @@ object WhatsAppManager {
                 "com.whatsapp:id/video_call_btn",
                 "com.whatsapp:id/menuitem_video_call",
                 "com.whatsapp:id/video_call",
-                "com.whatsapp:id/call_video"
+                "com.whatsapp:id/call_video",
+                "com.whatsapp.w4b:id/video_call_btn",
+                "com.whatsapp.w4b:id/menuitem_video_call"
             )
         } else {
             listOf(
                 "com.whatsapp:id/voice_call_btn",
                 "com.whatsapp:id/menuitem_voice_call",
+                "com.whatsapp:id/menuitem_audio_call",
+                "com.whatsapp:id/audio_call_btn",
                 "com.whatsapp:id/voice_call",
-                "com.whatsapp:id/call_voice"
+                "com.whatsapp:id/call_voice",
+                "com.whatsapp.w4b:id/voice_call_btn",
+                "com.whatsapp.w4b:id/menuitem_voice_call",
+                "com.whatsapp.w4b:id/menuitem_audio_call"
             )
         }
 
         for (id in ids) {
             val results = root.findAccessibilityNodeInfosByViewId(id)
-            val found = results.firstOrNull { it.isClickable && it.isEnabled }
+            val found = results.firstOrNull { node ->
+                val desc = node.contentDescription?.toString()?.lowercase() ?: ""
+                node.isClickable && node.isEnabled && excludes.none { desc.contains(it) }
+            }
             if (found != null) {
                 results.forEach { if (it != found) it.recycle() }
                 return found
@@ -434,9 +437,25 @@ object WhatsAppManager {
         val candidates = mutableListOf<AccessibilityNodeInfo>()
         collectImageButtons(root, candidates)
 
+        // Pass 1: exact high-confidence match (Voice call / Video call) excluding the opposite type
         for (btn in candidates) {
-            val desc = btn.contentDescription?.toString() ?: ""
-            if (targets.any { desc.contains(it, ignoreCase = true) }) {
+            val desc = btn.contentDescription?.toString()?.lowercase()?.trim() ?: ""
+            val resId = btn.viewIdResourceName?.lowercase() ?: ""
+            if (excludes.any { desc.contains(it) || resId.contains(it) }) continue
+            val isExactVoice = !isVideo && (desc.contains("voice call") || desc.contains("audio call") || desc.contains("वॉयस कॉल"))
+            val isExactVideo = isVideo && (desc.contains("video call") || desc.contains("वीडियो कॉल"))
+            if (isExactVoice || isExactVideo) {
+                candidates.filter { it != btn }.forEach { it.recycle() }
+                return btn
+            }
+        }
+
+        // Pass 2: generic match while strictly excluding the opposite call type
+        for (btn in candidates) {
+            val desc = btn.contentDescription?.toString()?.lowercase()?.trim() ?: ""
+            val resId = btn.viewIdResourceName?.lowercase() ?: ""
+            if (excludes.any { desc.contains(it) || resId.contains(it) }) continue
+            if (targets.any { desc.contains(it) }) {
                 candidates.filter { it != btn }.forEach { it.recycle() }
                 return btn
             }
@@ -1950,5 +1969,397 @@ object WhatsAppManager {
             parent = grandParent
         }
         return null
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // OPEN SPECIFIC CHAT / GROUP / ARCHIVED (SMART: LAUNCH -> SEARCH -> CLICK)
+    // ═══════════════════════════════════════════════════════════════════════
+
+    fun openChat(
+        context: Context,
+        targetName: String,
+        taskId: String,
+        isBusiness: Boolean = false,
+        onResult: (WhatsAppResult) -> Unit
+    ) {
+        val cleanTarget = targetName
+            .replace(Regex("(?i)\\b(wala|wali|wale|group|grp|chat|chats|open|kholo|khol|dikhao|par|pe|ko|mein|me)\\b"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .ifBlank { targetName.trim() }
+
+        val appName = if (isBusiness) "WhatsApp Business" else "WhatsApp"
+        val pkgName = if (isBusiness) WHATSAPP_BUSINESS_PKG else WHATSAPP_PKG
+
+        if (MJAccessibilityService.instance == null) {
+            MJAccessibilityService.openAccessibilitySettings(context)
+            onResult(WhatsAppResult.Error("Accessibility service off hai Boss! Maine disclosure open kar diya hai, 'Agree & Continue' karke Settings se Vash AI Voice Assistant ON kar dein."))
+            return
+        }
+
+        if (cleanTarget.isBlank()) {
+            onResult(WhatsAppResult.Error("Kaunsi chat ya group open karna hai Boss?"))
+            return
+        }
+
+        Log.d(TAG, "📂 openChat: app='$appName', target='$cleanTarget' (raw='$targetName')")
+        cleanupSession()
+
+        val newSessionId = java.util.UUID.randomUUID().toString()
+        currentSessionId = newSessionId
+        isSendingInProgress = true
+        activeTaskId = taskId
+        activeCallback = onResult
+        activeStatusCallback = null
+
+        val currentFgPkg = try {
+            MJAccessibilityService.instance?.rootInActiveWindow?.packageName?.toString() ?: ""
+        } catch (_: Exception) {
+            ""
+        }
+
+        val alreadyInWhatsApp = isPackageMatching(currentFgPkg, isBusiness)
+        if (!alreadyInWhatsApp) {
+            val intent = context.packageManager.getLaunchIntentForPackage(pkgName)
+                ?: context.packageManager.getLaunchIntentForPackage(WHATSAPP_BUSINESS_PKG)
+            if (intent == null) {
+                cleanupSession()
+                onResult(WhatsAppResult.Error("$appName install nahi hai Boss."))
+                return
+            }
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                context.startActivity(intent)
+                Log.d(TAG, "🚀 Launched $appName because active window was '$currentFgPkg'")
+            } catch (e: Exception) {
+                cleanupSession()
+                onResult(WhatsAppResult.Error("$appName open nahi ho paya Boss."))
+                return
+            }
+        }
+
+        val initialDelay = if (alreadyInWhatsApp) 150L else 900L
+        mainHandler.postDelayed({
+            if (currentSessionId == newSessionId && isSendingInProgress) {
+                stepOpenChatEnsureList(context, cleanTarget, isBusiness, newSessionId, attemptCount = 0)
+            }
+        }, initialDelay)
+    }
+
+    private fun stepOpenChatEnsureList(
+        context: Context,
+        targetName: String,
+        isBusiness: Boolean,
+        sessionId: String,
+        attemptCount: Int
+    ) {
+        if (currentSessionId != sessionId || !isSendingInProgress) return
+        if (TaskCancellationManager.isCancelled(activeTaskId)) {
+            cleanupSession()
+            return
+        }
+        val service = MJAccessibilityService.instance ?: run {
+            injectReminder("Accessibility service off hai Boss.")
+            return
+        }
+        if (attemptCount >= MAX_POLL_ATTEMPTS) {
+            injectReminder("WhatsApp open karne mein time lag raha hai Boss.")
+            return
+        }
+
+        val root = service.rootInActiveWindow
+        if (root == null) {
+            mainHandler.postDelayed({
+                stepOpenChatEnsureList(context, targetName, isBusiness, sessionId, attemptCount + 1)
+            }, POLL_INTERVAL_MS)
+            return
+        }
+
+        val pkg = root.packageName?.toString() ?: ""
+        if (!isPackageMatching(pkg, isBusiness) && !pkg.contains("whatsapp")) {
+            root.recycle()
+            mainHandler.postDelayed({
+                stepOpenChatEnsureList(context, targetName, isBusiness, sessionId, attemptCount + 1)
+            }, POLL_INTERVAL_MS)
+            return
+        }
+
+        val targetPkg = if (pkg.contains("w4b")) WHATSAPP_BUSINESS_PKG else WHATSAPP_PKG
+        val isArchiveRequest = targetName.contains("archive", ignoreCase = true) ||
+            targetName.contains("aerchive", ignoreCase = true)
+
+        // If inside a chat already, go back to chat list first
+        val chatInput = findChatInputField(root, targetPkg)
+        if (chatInput != null) {
+            chatInput.recycle()
+            root.recycle()
+            Log.d(TAG, "⬅️ Inside a chat — pressing Back to chat list before opening '$targetName'")
+            service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            mainHandler.postDelayed({
+                stepOpenChatEnsureList(context, targetName, isBusiness, sessionId, attemptCount + 1)
+            }, 450L)
+            return
+        }
+
+        // Archive request: scroll up if needed and click "Archived" directly
+        if (isArchiveRequest) {
+            root.recycle()
+            if (ScreenReader.smartClickText(context, "Archived")) {
+                Log.d(TAG, "✅ Clicked Archived chats directly!")
+                injectSuccess("Archived chats")
+                return
+            }
+            if (attemptCount < 4) {
+                val dm = service.resources.displayMetrics
+                service.performSwipe(dm.widthPixels / 2f, dm.heightPixels * 0.35f, dm.widthPixels / 2f, dm.heightPixels * 0.78f, 250L)
+                mainHandler.postDelayed({
+                    stepOpenChatEnsureList(context, targetName, isBusiness, sessionId, attemptCount + 1)
+                }, 450L)
+            } else {
+                injectReminder("Archived chats screen pe nahi mili Boss.")
+            }
+            return
+        }
+
+        // 1. Check if search field is ALREADY open -> type target directly
+        val existingSearchField = findSearchField(root, targetPkg)
+        if (existingSearchField != null) {
+            Log.d(TAG, "🔍 Search field already open — typing '$targetName'")
+            setNodeText(existingSearchField, targetName)
+            existingSearchField.recycle()
+            root.recycle()
+            mainHandler.postDelayed({
+                stepOpenChatClickResult(context, targetName, isBusiness, sessionId, attemptCount = 0)
+            }, 1100L)
+            return
+        }
+
+        root.recycle()
+
+        // 2. Fast path: Is the chat/group already directly visible on screen?
+        if (ScreenReader.smartClickText(context, targetName)) {
+            Log.d(TAG, "✅ Found and clicked '$targetName' directly on WhatsApp screen!")
+            injectSuccess(targetName)
+            return
+        }
+
+        // 3. Otherwise click Search button and search for the exact group/chat!
+        val rootForSearch = service.rootInActiveWindow
+        if (rootForSearch == null) {
+            mainHandler.postDelayed({
+                stepOpenChatEnsureList(context, targetName, isBusiness, sessionId, attemptCount + 1)
+            }, POLL_INTERVAL_MS)
+            return
+        }
+        val searchBtn = findSearchButton(rootForSearch, targetPkg)
+        if (searchBtn != null) {
+            Log.d(TAG, "🔍 '$targetName' not visible on list — clicking Search icon...")
+            val clicked = performClickSafely(searchBtn)
+            searchBtn.recycle()
+            rootForSearch.recycle()
+            if (clicked) {
+                mainHandler.postDelayed({
+                    stepOpenChatTypeQuery(context, targetName, isBusiness, sessionId, attemptCount = 0)
+                }, 550L)
+            } else {
+                mainHandler.postDelayed({
+                    stepOpenChatEnsureList(context, targetName, isBusiness, sessionId, attemptCount + 1)
+                }, POLL_INTERVAL_MS)
+            }
+        } else {
+            rootForSearch.recycle()
+            mainHandler.postDelayed({
+                stepOpenChatEnsureList(context, targetName, isBusiness, sessionId, attemptCount + 1)
+            }, POLL_INTERVAL_MS)
+        }
+    }
+
+    private fun stepOpenChatTypeQuery(
+        context: Context,
+        targetName: String,
+        isBusiness: Boolean,
+        sessionId: String,
+        attemptCount: Int
+    ) {
+        if (currentSessionId != sessionId || !isSendingInProgress) return
+        if (TaskCancellationManager.isCancelled(activeTaskId)) {
+            cleanupSession()
+            return
+        }
+        val service = MJAccessibilityService.instance ?: return
+        if (attemptCount >= MAX_POLL_ATTEMPTS) {
+            injectReminder("WhatsApp search bar nahi mil raha Boss.")
+            return
+        }
+        val root = service.rootInActiveWindow
+        if (root == null) {
+            mainHandler.postDelayed({
+                stepOpenChatTypeQuery(context, targetName, isBusiness, sessionId, attemptCount + 1)
+            }, POLL_INTERVAL_MS)
+            return
+        }
+        val pkg = root.packageName?.toString() ?: ""
+        val targetPkg = if (pkg.contains("w4b")) WHATSAPP_BUSINESS_PKG else WHATSAPP_PKG
+        val searchField = findSearchField(root, targetPkg)
+        if (searchField != null) {
+            Log.d(TAG, "✏️ Typing '$targetName' into WhatsApp search")
+            val typed = setNodeText(searchField, targetName)
+            searchField.recycle()
+            root.recycle()
+            if (typed) {
+                mainHandler.postDelayed({
+                    stepOpenChatClickResult(context, targetName, isBusiness, sessionId, attemptCount = 0)
+                }, 1100L)
+            } else {
+                mainHandler.postDelayed({
+                    stepOpenChatTypeQuery(context, targetName, isBusiness, sessionId, attemptCount + 1)
+                }, POLL_INTERVAL_MS)
+            }
+        } else {
+            root.recycle()
+            mainHandler.postDelayed({
+                stepOpenChatTypeQuery(context, targetName, isBusiness, sessionId, attemptCount + 1)
+            }, POLL_INTERVAL_MS)
+        }
+    }
+
+    private fun stepOpenChatClickResult(
+        context: Context,
+        targetName: String,
+        isBusiness: Boolean,
+        sessionId: String,
+        attemptCount: Int
+    ) {
+        if (currentSessionId != sessionId || !isSendingInProgress) return
+        if (TaskCancellationManager.isCancelled(activeTaskId)) {
+            cleanupSession()
+            return
+        }
+        val service = MJAccessibilityService.instance ?: return
+        if (attemptCount >= MAX_POLL_ATTEMPTS) {
+            injectReminder("WhatsApp par '$targetName' chat ya group nahi mila Boss.")
+            return
+        }
+        val root = service.rootInActiveWindow
+        if (root == null) {
+            mainHandler.postDelayed({
+                stepOpenChatClickResult(context, targetName, isBusiness, sessionId, attemptCount + 1)
+            }, POLL_INTERVAL_MS)
+            return
+        }
+        val pkg = root.packageName?.toString() ?: ""
+        val targetPkg = if (pkg.contains("w4b")) WHATSAPP_BUSINESS_PKG else WHATSAPP_PKG
+        val resultNode = findSearchResultNode(root, targetPkg, targetName)
+        if (resultNode != null) {
+            Log.d(TAG, "👤 Clicking WhatsApp search result for '$targetName'")
+            val clicked = performClickSafely(resultNode)
+            resultNode.recycle()
+            root.recycle()
+            if (clicked) {
+                injectSuccess(targetName)
+                return
+            }
+        } else {
+            root.recycle()
+        }
+
+        // Fallback: try ScreenReader smart click on the search results list
+        if (attemptCount >= 4 && ScreenReader.smartClickText(context, targetName)) {
+            Log.d(TAG, "✅ Fallback smartClickText opened '$targetName'!")
+            injectSuccess(targetName)
+            return
+        }
+
+        mainHandler.postDelayed({
+            stepOpenChatClickResult(context, targetName, isBusiness, sessionId, attemptCount + 1)
+        }, POLL_INTERVAL_MS)
+    }
+
+    /**
+     * Instantly taps Voice Call or Video Call inside the currently open WhatsApp chat.
+     */
+    fun clickCallInCurrentChat(context: Context, isVideo: Boolean): Boolean {
+        val service = MJAccessibilityService.instance ?: run {
+            MJAccessibilityService.openAccessibilitySettings(context)
+            return false
+        }
+        val root = service.rootInActiveWindow ?: return false
+        val pkg = root.packageName?.toString() ?: ""
+        if (!pkg.contains("whatsapp")) {
+            root.recycle()
+            return false
+        }
+        val callBtn = findCallButton(root, isVideo)
+        if (callBtn != null) {
+            val clicked = performClickSafely(callBtn)
+            callBtn.recycle()
+            root.recycle()
+            if (clicked) {
+                mainHandler.postDelayed({ confirmCallIfPrompted() }, 650L)
+            }
+            return clicked
+        }
+        root.recycle()
+        return false
+    }
+
+    /**
+     * Instantly taps the contact/group header in the currently open WhatsApp chat to open Profile/Info.
+     */
+    fun openProfileInCurrentChat(context: Context): Boolean {
+        val service = MJAccessibilityService.instance ?: run {
+            MJAccessibilityService.openAccessibilitySettings(context)
+            return false
+        }
+        val root = service.rootInActiveWindow ?: return false
+        val pkg = root.packageName?.toString() ?: ""
+        if (!pkg.contains("whatsapp")) {
+            root.recycle()
+            return false
+        }
+        val headerIds = listOf(
+            "$pkg:id/conversation_contact_name",
+            "$pkg:id/conversation_contact_status",
+            "$pkg:id/contact_info_header",
+            "$pkg:id/conversation_toolbar",
+            "com.whatsapp:id/conversation_contact_name",
+            "com.whatsapp:id/conversation_contact_status",
+            "com.whatsapp:id/conversation_toolbar",
+            "com.whatsapp.w4b:id/conversation_contact_name"
+        ).distinct()
+
+        for (id in headerIds) {
+            val nodes = root.findAccessibilityNodeInfosByViewId(id)
+            val node = nodes.firstOrNull { it.isVisibleToUser }
+            if (node != null) {
+                val rect = android.graphics.Rect()
+                node.getBoundsInScreen(rect)
+                var clicked = node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                if (!clicked) {
+                    var p = node.parent
+                    var depth = 0
+                    while (p != null && depth < 3 && !clicked) {
+                        if (p.isClickable) clicked = p.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                        val next = p.parent
+                        p.recycle()
+                        p = next
+                        depth++
+                    }
+                    p?.recycle()
+                }
+                if (!clicked && rect.width() > 0 && rect.height() > 0) {
+                    clicked = service.performTapGesture(rect.centerX().toFloat(), rect.centerY().toFloat())
+                }
+                nodes.forEach { it.recycle() }
+                root.recycle()
+                return clicked
+            }
+            nodes.forEach { it.recycle() }
+        }
+
+        // Fast coordinate fallback: top-center chat header bar
+        val dm = service.resources.displayMetrics
+        root.recycle()
+        return service.performTapGesture(dm.widthPixels * 0.42f, dm.heightPixels * 0.075f)
     }
 }

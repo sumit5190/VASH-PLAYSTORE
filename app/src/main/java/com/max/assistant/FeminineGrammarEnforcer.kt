@@ -108,7 +108,28 @@ object FeminineGrammarEnforcer {
         ReplacementRule(
             Pattern.compile("(?i)\\b(main|mai)\\s+((?:[a-zA-Z0-9_-]+\\s+){0,3}?)karta\\s+(?:hoon|hu|hun)\\b"),
             "$1 $2karti hoon"
-        )
+        ),
+        // 10. Direct self-reference verbs WITHOUT "main" prefix (e.g. "abhi kar raha hoon", "haan kar dunga")
+        ReplacementRule(Pattern.compile("(?i)\\b(?:raha|rha)\\s+(?:hoon|hu|hun)\\b"), "rahi hoon"),
+        ReplacementRule(Pattern.compile("(?i)\\bkarta\\s+(?:hoon|hu|hun)\\b"), "karti hoon"),
+        ReplacementRule(Pattern.compile("(?i)\\bsakta\\s+(?:hoon|hu|hun)\\b"), "sakti hoon"),
+        ReplacementRule(Pattern.compile("(?i)\\bbolta\\s+(?:hoon|hu|hun)\\b"), "bolti hoon"),
+        ReplacementRule(Pattern.compile("(?i)\\bdekhta\\s+(?:hoon|hu|hun)\\b"), "dekhti hoon"),
+        ReplacementRule(Pattern.compile("(?i)\\bsunta\\s+(?:hoon|hu|hun)\\b"), "sunti hoon"),
+        ReplacementRule(Pattern.compile("(?i)\\bdeta\\s+(?:hoon|hu|hun)\\b"), "deti hoon"),
+        ReplacementRule(Pattern.compile("(?i)\\bleta\\s+(?:hoon|hu|hun)\\b"), "leti hoon"),
+        ReplacementRule(Pattern.compile("(?i)\\b(?:dunga|doonga|duga)\\b"), "dungi"),
+        ReplacementRule(Pattern.compile("(?i)\\bkarunga\\b"), "karungi"),
+        ReplacementRule(Pattern.compile("(?i)\\bdekhunga\\b"), "dekhungi"),
+        ReplacementRule(Pattern.compile("(?i)\\bbataunga\\b"), "bataungi"),
+        ReplacementRule(Pattern.compile("(?i)\\bchalaunga\\b"), "chalaungi"),
+        ReplacementRule(Pattern.compile("(?i)\\bbhejunga\\b"), "bhejungi"),
+        ReplacementRule(Pattern.compile("(?i)\\bsochunga\\b"), "sochungi"),
+        ReplacementRule(Pattern.compile("(?i)\\bkholunga\\b"), "kholungi"),
+        ReplacementRule(Pattern.compile("(?i)\\blagaunga\\b"), "lagaungi"),
+        ReplacementRule(Pattern.compile("(?i)\\bsamajh\\s+(?:gaya|gya)\\b"), "samajh gayi"),
+        ReplacementRule(Pattern.compile("(?i)\\b(?:nahi|nhi)\\s+kar\\s+(?:sakta|skta)\\b"), "nahi kar sakti"),
+        ReplacementRule(Pattern.compile("(?i)\\bwala\\s+(hoon|hu|hun)\\b"), "wali $1")
     )
 
     private val MASCULINE_RULES = listOf(
@@ -180,9 +201,12 @@ object FeminineGrammarEnforcer {
         if (text.isBlank()) return text
         val isNova = runCatching {
             val svc = WakeWordService.activeInstance
-            val ctx = context ?: svc ?: MainActivity.activeInstance
-            (svc != null && svc.isNovaActiveNow()) ||
-                (ctx != null && AppPreferences.getInstance(ctx).isNovaActive)
+            if (svc != null) {
+                svc.isNovaActiveNow()
+            } else {
+                val ctx = context ?: MainActivity.activeInstance
+                ctx != null && AppPreferences.getInstance(ctx).isNovaActive
+            }
         }.getOrDefault(false)
 
         val rules = if (isNova) MASCULINE_RULES else RULES

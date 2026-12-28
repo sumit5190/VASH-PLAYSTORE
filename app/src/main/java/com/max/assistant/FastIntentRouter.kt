@@ -121,7 +121,13 @@ object FastIntentRouter {
             IntentType.DEVICE_DRIVING_MODE_OFF -> "Driving mode off kar rahi hoon..."
             IntentType.DEVICE_FIND_MY_DEVICE_ON -> "Find my device mode on kar rahi hoon..."
             IntentType.DEVICE_FIND_MY_DEVICE_OFF -> "Find my device mode off kar rahi hoon..."
-            IntentType.GO_HOME -> "Home screen khol rahi hoon..."
+            IntentType.GO_HOME -> when (intent.matchedTarget) {
+                "open_notifications" -> "Notification panel khol rahi hoon..."
+                "quick_settings" -> "Quick Settings khol rahi hoon..."
+                "clear_recent_apps" -> "Recent apps clear kar rahi hoon..."
+                "go_back" -> "Back kar rahi hoon..."
+                else -> "Home screen khol rahi hoon..."
+            }
             IntentType.SCROLL_STOP -> "Scroll rok rahi hoon..."
             IntentType.SCROLL_ACTION -> {
                 val count = (intent.parameters["count"] as? Int) ?: 1

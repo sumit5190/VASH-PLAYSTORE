@@ -28,6 +28,7 @@ class MJAccessibilityService : AccessibilityService() {
 
     companion object {
         const val TAG = "MJAccessibilityService"
+        @Volatile
         var instance: MJAccessibilityService? = null
         @Volatile
         var isSpeakerEnforcerRunning = false
@@ -74,24 +75,31 @@ class MJAccessibilityService : AccessibilityService() {
             return keyguardManager.isKeyguardLocked
         }
 
-        // Open Accessibility Settings
-        fun openAccessibilitySettings(context: Context) {
-            try {
-                val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M && pm != null && !pm.isIgnoringBatteryOptimizations(context.packageName)) {
-                    val bIntent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                        data = Uri.parse("package:${context.packageName}")
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    context.startActivity(bIntent)
+        // Show prominent disclosure inside Vash AI before launching Android Accessibility Settings
+        fun openAccessibilitySettings(context: Context, skipDisclosure: Boolean = false) {
+            if (!skipDisclosure) {
+                try {
+                    InAppNavigator.navigate(context, "accessibility")
+                    return
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to open in-app accessibility disclosure: ${e.message}")
                 }
-            } catch (e: Exception) { }
+            }
 
             try {
                 val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 context.startActivity(intent)
+                Handler(Looper.getMainLooper()).post {
+                    try {
+                        android.widget.Toast.makeText(
+                            context.applicationContext,
+                            "Installed apps / Downloaded services mein 'Vash AI Voice Assistant' ON karein",
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                    } catch (_: Exception) {}
+                }
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to open accessibility settings: ${e.message}", e)
             }
@@ -177,12 +185,20 @@ class MJAccessibilityService : AccessibilityService() {
         private const val RETRY_DELAY_MS = 600L
     }
 
-    private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private val coroutineExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e(TAG, "Caught unhandled coroutine exception in AccessibilityService: ${throwable.message}", throwable)
+    }
+
+    private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob() + coroutineExceptionHandler)
 
     override fun onServiceConnected() {
-        super.onServiceConnected()
-        instance = this
-        Log.d(TAG, "✅ Accessibility Service connected")
+        try {
+            super.onServiceConnected()
+            instance = this
+            Log.d(TAG, "✅ Accessibility Service connected")
+        } catch (e: Exception) {
+            Log.e(TAG, "onServiceConnected error: ${e.message}", e)
+        }
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
@@ -192,13 +208,22 @@ class MJAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // No-op: Background YouTube ad skipper has been removed.
+        // Intentionally lightweight to prevent binder/IPC overload and OS malfunction flags.
     }
-    override fun onInterrupt() {}
+
+    override fun onInterrupt() {
+        Log.w(TAG, "⚠️ MJAccessibilityService onInterrupt called")
+    }
+
     override fun onDestroy() {
-        super.onDestroy()
-        instance = null
-        scope.cancel()
+        try {
+            super.onDestroy()
+        } catch (e: Exception) {
+            Log.w(TAG, "onDestroy error: ${e.message}")
+        } finally {
+            instance = null
+            scope.cancel()
+        }
     }
 
     // ═══════════════════════════════════════════════════════════════════

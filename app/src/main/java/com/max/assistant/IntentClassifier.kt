@@ -312,6 +312,62 @@ object IntentClassifier {
             return UserIntent(IntentType.GO_HOME, 0.95f, rawUtterance = trimmed, matchedTarget = "go_home")
         }
 
+        if (containsAnyPhrase(lower, listOf(
+                "notification panel", "notifications dikhao", "notification dikhao",
+                "notification kholo", "notifications kholo", "open notification",
+                "open notifications", "show notification", "show notifications",
+                "pull down notification", "notification shade", "notification niche",
+                "notification pannel", "noti panel"
+            ))
+        ) {
+            return UserIntent(
+                type = IntentType.GO_HOME,
+                confidence = 0.95f,
+                rawUtterance = trimmed,
+                matchedTarget = "open_notifications"
+            )
+        }
+
+        if (containsAnyPhrase(lower, listOf(
+                "quick settings", "control center", "control centre",
+                "quick setting kholo", "control center dikhao"
+            ))
+        ) {
+            return UserIntent(
+                type = IntentType.GO_HOME,
+                confidence = 0.95f,
+                rawUtterance = trimmed,
+                matchedTarget = "quick_settings"
+            )
+        }
+
+        if (containsAnyPhrase(lower, listOf(
+                "clear recent apps", "clear recents", "clear all apps", "close all apps",
+                "recent apps clear", "recent app clear", "recent apps band",
+                "background apps clear", "background apps band", "saare apps band",
+                "sabhi apps band", "sab app band", "all apps close", "clear background"
+            ))
+        ) {
+            return UserIntent(
+                type = IntentType.GO_HOME,
+                confidence = 0.95f,
+                rawUtterance = trimmed,
+                matchedTarget = "clear_recent_apps"
+            )
+        }
+
+        if (isExactOrCommand(lower, listOf(
+                "go back", "back", "back karo", "back jao", "piche jao", "peeche jao", "wapas jao", "navigate back"
+            ))
+        ) {
+            return UserIntent(
+                type = IntentType.GO_HOME,
+                confidence = 0.95f,
+                rawUtterance = trimmed,
+                matchedTarget = "go_back"
+            )
+        }
+
         // ── 4. SYSTEM STATUS & TIME / DATE / BATTERY ──────────────────
         if (isTimeQuery(tokens, lower)) {
             return UserIntent(IntentType.SYSTEM_GET_TIME, 0.95f, rawUtterance = trimmed, matchedTarget = "get_time")

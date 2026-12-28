@@ -237,6 +237,7 @@ class WakeWordService : Service(),
     // ✅ NEW: Track tool execution and activity
     private var isToolExecuting = false
     private var lastActivityTime = 0L
+    @Volatile private var lastMeaningfulActivityTime = 0L
 
     // ══════════════════════════════════════════════════════
     // ONE-SHOT SESSIONS (Notifications, Reminders, Calls)
@@ -1926,7 +1927,7 @@ class WakeWordService : Service(),
 
                 if (isSpeaking) {
                     ConversationalStateManager.transitionTo(ConversationalState.SPEAKING, "OfflineTTS started", "WakeWordService")
-                    resetSilenceTimer()
+                    resetSilenceTimer(meaningful = true)
                     lastActivityTime = System.currentTimeMillis()
                 } else {
                     if (ConversationalStateManager.currentState.value == ConversationalState.SPEAKING) {
@@ -1969,20 +1970,38 @@ class WakeWordService : Service(),
                     fgPkg.contains("musically") || fgPkg.contains("tiktok") ||
                     fgPkg.contains("snapchat") || fgPkg.contains("mohalla") ||
                     fgPkg.contains("shortvideos") || fgPkg.contains("netflix") ||
-                    fgPkg.contains("hotstar") || fgPkg.contains("facebook.katana")
+                    fgPkg.contains("hotstar") || fgPkg.contains("facebook.katana") ||
+                    fgPkg.contains("recorder") || fgPkg.contains("soundrecord") ||
+                    fgPkg.contains("voicenote") || fgPkg.contains("whatsapp") ||
+                    fgPkg.contains("telegram") || fgPkg.contains("filemanager") ||
+                    fgPkg.contains("nbu.files") || fgPkg.contains("gallery") ||
+                    fgPkg.contains("photos") || fgPkg.contains("vlc") ||
+                    fgPkg.contains("mxtech") || fgPkg.contains("videoplayer")
                 )
+                val isSpeechPlaybackActive = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && rawMediaPlaying) {
+                    try {
+                        am?.activePlaybackConfigurations?.any { cfg ->
+                            val ct = cfg.audioAttributes?.contentType
+                            ct == android.media.AudioAttributes.CONTENT_TYPE_SPEECH
+                        } == true
+                    } catch (_: Exception) {
+                        false
+                    }
+                } else false
+
                 if (isMusicApp) {
                     lastKnownMediaAppIsMusic = true
-                } else if (inReelsOrVideoApp) {
+                } else if (inReelsOrVideoApp || isSpeechPlaybackActive || !rawMediaPlaying) {
                     lastKnownMediaAppIsMusic = false
                 }
-                val isBackgroundMusic = rawMediaPlaying && !inReelsOrVideoApp && (isMusicApp || lastKnownMediaAppIsMusic)
+                val isBackgroundMusic = rawMediaPlaying && !inReelsOrVideoApp && !isSpeechPlaybackActive && (isMusicApp || lastKnownMediaAppIsMusic)
                 if (rawMediaPlaying && !isBackgroundMusic) {
                     lastExternalMediaSeenMs = nowVoskMs
                 }
-                // Strict false-wake filtering only when non-music external media is actively playing
+                // Strict false-wake filtering when any voice recording, Reels/Shorts, video, or non-music media is actively playing
                 // (or during a brief 1.2s gap while scrolling between Reels/Shorts).
                 cachedExternalMediaPlaying = (rawMediaPlaying && !isBackgroundMusic) ||
+                    isSpeechPlaybackActive ||
                     (inReelsOrVideoApp && (nowVoskMs - lastExternalMediaSeenMs < 1200L))
                 // Music-only mode strictly for known music apps (foreground or playing in background)
                 cachedMusicOnlyMode = isBackgroundMusic && !cachedExternalMediaPlaying
@@ -2178,7 +2197,8 @@ class WakeWordService : Service(),
             mainScope.launch {
                 isUserSpeakingState.value = speaking
                 if (speaking) {
-                    resetSilenceTimer()
+                    // Ambient noise / brief mic spikes must NOT reset lastMeaningfulActivityTime forever!
+                    resetSilenceTimer(meaningful = false)
                     resetUserInteractionTime()
                     // Sub-20ms instant barge-in / speech interruption
                     if (isMAXCurrentlySpeaking || audioPlayer?.isPlayingState == true || OfflineTTS.isSpeaking || notifAudioPlayer?.isPlayingState == true) {
@@ -3662,6 +3682,16 @@ class WakeWordService : Service(),
     }
 
     @Volatile private var lastWakeFallbackCommand: String? = null
+    @Volatile private var lastConnectionToastMs: Long = 0L
+
+    private fun showFriendlyConnectionToast(message: String, duration: Int = Toast.LENGTH_LONG) {
+        val now = System.currentTimeMillis()
+        if (now - lastConnectionToastMs < 2500L) return
+        lastConnectionToastMs = now
+        mainScope.launch {
+            Toast.makeText(applicationContext, message, duration).show()
+        }
+    }
 
     private fun isInternetAvailable(): Boolean {
         return runCatching {
@@ -3732,13 +3762,7 @@ class WakeWordService : Service(),
         // instead of waiting 8s for a WebSocket timeout.
         if (!isInternetAvailable()) {
             Log.w(TAG, "📵 No active internet connection — showing Toast & activating offline mode")
-            mainScope.launch {
-                Toast.makeText(
-                    applicationContext,
-                    "No internet connection! Offline mode active.",
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
+            showFriendlyConnectionToast("Turn on your internet to talk with Max!")
             val cmd = pendingWakeCommand ?: lastWakeFallbackCommand
             pendingWakeCommand = null
             lastWakeFallbackCommand = null
@@ -3753,7 +3777,7 @@ class WakeWordService : Service(),
             } else {
                 isListeningForOfflineCommand = true
                 startOfflineCommandTimeout()
-                OfflineTTS.speak(applicationContext, "Internet nahi hai ${prefs.callName}, offline mode active hai.")
+                OfflineTTS.speak(applicationContext, "Internet band hai ${prefs.callName}, please apna internet on kar dijiye.")
             }
             return
         }
@@ -3822,15 +3846,14 @@ class WakeWordService : Service(),
                             timeoutJob.cancel()
                             Log.w(TAG, "🔌 Gemini session state $state. Ending conversation.")
                             val err = session.lastError ?: ""
-                            mainScope.launch {
-                                val toastMsg = when {
-                                    err.contains("API key not valid", ignoreCase = true) || err.contains("1007") ->
-                                        "❌ Gemini API Key Invalid!\nGoogle AI Studio ki valid Gemini API key Settings me dalein."
-                                    err.isNotBlank() && !err.contains("code=1000", ignoreCase = true) ->
-                                        "⚠️ Gemini Error: $err"
-                                    else -> null
-                                }
-                                toastMsg?.let { Toast.makeText(applicationContext, it, Toast.LENGTH_LONG).show() }
+                            if (!session.wasManuallyDisconnected) {
+                                val hasNet = isInternetAvailable()
+                                val toastMsg = GeminiLiveSession.friendlyErrorMessage(
+                                    closeCode = session.lastCloseCode,
+                                    rawError = err,
+                                    hasInternet = hasNet
+                                )
+                                showFriendlyConnectionToast(toastMsg)
                             }
                             val cmd = pendingWakeCommand ?: lastWakeFallbackCommand
                             pendingWakeCommand = null
@@ -3955,27 +3978,44 @@ class WakeWordService : Service(),
             return
         }
 
-        // Only run silence timer during active CONVERSATION
-        if (VoiceSessionController.currentState.value != VoiceSessionState.CONVERSATION) {
+        val stateNow = VoiceSessionController.currentState.value
+        if (stateNow != VoiceSessionState.CONVERSATION && stateNow != VoiceSessionState.GEMINI_READY) {
             return
+        }
+
+        if (lastMeaningfulActivityTime == 0L) {
+            lastMeaningfulActivityTime = System.currentTimeMillis()
         }
 
         silenceJob = mainScope.launch {
             while (VoiceSessionController.isSessionValid(genId) &&
                 !isServiceDestroyed &&
-                VoiceSessionController.currentState.value == VoiceSessionState.CONVERSATION
+                (VoiceSessionController.currentState.value == VoiceSessionState.CONVERSATION ||
+                    VoiceSessionController.currentState.value == VoiceSessionState.GEMINI_READY)
             ) {
                 delay(1500L)
 
                 if (!VoiceSessionController.isSessionValid(genId) || isServiceDestroyed) {
                     break
                 }
-                if (VoiceSessionController.currentState.value != VoiceSessionState.CONVERSATION) {
+                val currentState = VoiceSessionController.currentState.value
+                if (currentState != VoiceSessionState.CONVERSATION && currentState != VoiceSessionState.GEMINI_READY) {
                     break
                 }
 
-                val idleMs = System.currentTimeMillis() - lastActivityTime
+                val now = System.currentTimeMillis()
+                val idleMs = now - lastActivityTime
+                val meaningfulIdleMs = now - lastMeaningfulActivityTime
                 val hardWatchdogMs = if (isToolExecuting) 30_000L else (SILENCE_TIMEOUT_MS + 10_000L)
+                // Absolute no-conversation cap: even if ambient mic noise keeps toggling local VAD,
+                // close the session if no real speech/reply/tool happened.
+                val maxNoConversationMs = maxOf(SILENCE_TIMEOUT_MS + 15_000L, 45_000L)
+
+                if (!isToolExecuting && !isMAXCurrentlySpeaking && meaningfulIdleMs >= maxNoConversationMs) {
+                    Log.w("VoiceSession", "⏱️ Hard no-conversation timeout (${meaningfulIdleMs}ms) -> ending idle session.")
+                    endConversation(caller = "meaningfulIdleTimeout", reason = "No real conversation timeout")
+                    break
+                }
 
                 // Hard watchdog: force-close if no activity for too long even if a speaking/tool flag got stuck
                 if (idleMs >= hardWatchdogMs) {
@@ -3996,14 +4036,19 @@ class WakeWordService : Service(),
         }
     }
 
-    private fun resetSilenceTimer() {
-        lastActivityTime = System.currentTimeMillis()
+    private fun resetSilenceTimer(meaningful: Boolean = true) {
+        val now = System.currentTimeMillis()
+        lastActivityTime = now
+        if (meaningful) {
+            lastMeaningfulActivityTime = now
+        }
+        val st = VoiceSessionController.currentState.value
         if (silenceJob?.isActive != true &&
-            VoiceSessionController.currentState.value == VoiceSessionState.CONVERSATION
+            (st == VoiceSessionState.CONVERSATION || st == VoiceSessionState.GEMINI_READY)
         ) {
             startSilenceTimer()
         }
-        Log.d("VoiceSession", "[SILENCE_TIMER_RESET]")
+        Log.d("VoiceSession", "[SILENCE_TIMER_RESET] meaningful=$meaningful")
     }
 
     // ══════════════════════════════════════════════════════

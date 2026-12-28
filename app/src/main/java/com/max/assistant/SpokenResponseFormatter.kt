@@ -33,7 +33,8 @@ object SpokenResponseFormatter {
         Regex("(?i)^(?:certainly|sure thing|sure|absolutely)[,!.]?\\s*(?:i will now proceed to|i will help you with|i am on it to)\\s*"),
         Regex("(?i)^(?:as an ai|as an ai voice assistant|as your assistant)[,!.]?\\s*"),
         Regex("(?i)^(?:i am analyzing your request|i am checking my memory|i need to determine which tool to use)[,!.]?\\s*"),
-        Regex("(?i)^(?:i will now call the|i am executing the tool)[,!.]?\\s*")
+        Regex("(?i)^(?:i will now call the|i am executing the tool|calling the tool|tool calling|tool call)[,!.:]?\\s*"),
+        Regex("(?i)\\b(?:tool calling|tool call|calling tool|executing tool|using tool)\\b\\s*[,!.:-]?\\s*")
     )
 
     /**
@@ -139,6 +140,10 @@ object SpokenResponseFormatter {
             }
             lower.contains("contact nahi mila") || lower.contains("no contact found") -> {
                 "Yeh contact phone book mein nahi mila $nick."
+            }
+            lower.contains("do not have a tool") || lower.contains("iska tool nahi") || lower.contains("tool nahi hai") -> {
+                val isNova = WakeWordService.activeInstance?.isNovaActiveNow() == true
+                "Ye feature abhi mere mein nahi hai $nick. Jaldi update aayega toh main ye ${if (isNova) "kar dunga" else "kar dungi"}!"
             }
             else -> text
         }

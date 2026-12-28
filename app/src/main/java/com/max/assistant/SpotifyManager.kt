@@ -1,4 +1,4 @@
-﻿package com.max.assistant
+package com.max.assistant
 
 import android.content.Context
 import android.content.Intent
@@ -655,33 +655,44 @@ object SpotifyManager {
 
     private fun checkAccessibilityService(context: Context): Boolean {
         if (MJAccessibilityService.instance == null) {
-            notifyUser("Boss, accessibility service off hai sir! Kripya settings mein jaakar ise ON karein, nahi to ye work nahi ho payega.")
+            MJAccessibilityService.openAccessibilitySettings(context)
+            notifyUser("Accessibility service off hai Boss! Maine disclosure open kar diya hai, 'Agree & Continue' karke Settings se Vash AI Voice Assistant ON kar dein.")
             return false
         }
         return true
     }
 
-    private fun sendMediaControl(context: Context, action: String) {
-        try {
+    fun sendMediaControl(context: Context, action: String): Boolean {
+        return try {
             val keyCode = when (action) {
                 "play"        -> KeyEvent.KEYCODE_MEDIA_PLAY
                 "pause"       -> KeyEvent.KEYCODE_MEDIA_PAUSE
                 "togglepause" -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
                 "next"        -> KeyEvent.KEYCODE_MEDIA_NEXT
                 "previous"    -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
-                else          -> return
+                else          -> return false
             }
-            val down = Intent(Intent.ACTION_MEDIA_BUTTON).apply {
-                putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+            val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+            if (audioManager != null) {
+                audioManager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+                audioManager.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+                Log.d(TAG, "✅ Media control via AudioManager: $action")
+                true
+            } else {
+                val down = Intent(Intent.ACTION_MEDIA_BUTTON).apply {
+                    putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+                }
+                val up = Intent(Intent.ACTION_MEDIA_BUTTON).apply {
+                    putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_UP, keyCode))
+                }
+                context.sendBroadcast(down)
+                context.sendBroadcast(up)
+                Log.d(TAG, "✅ Media control via broadcast fallback: $action")
+                true
             }
-            context.sendBroadcast(down)
-            val up = Intent(Intent.ACTION_MEDIA_BUTTON).apply {
-                putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_UP, keyCode))
-            }
-            context.sendBroadcast(up)
-            Log.d(TAG, "✅ Media control: $action")
         } catch (e: Exception) {
             Log.e(TAG, "❌ Media control failed: ${e.message}")
+            false
         }
     }
 
