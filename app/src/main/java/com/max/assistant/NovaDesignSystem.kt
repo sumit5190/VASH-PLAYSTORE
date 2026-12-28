@@ -3,12 +3,9 @@ package com.max.assistant
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.unit.IntSize
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -363,245 +360,40 @@ fun Modifier.novaBrushedTile(
 
 /**
  * Precision Interactive Touch Feedback:
- * - Smooth spring scale + subtle elevation + diagonal light sweep + optional haptic
+ * - Instant tactile press scale using unified [Motion.PressSpring] (zero hold delay!)
+ * - Graphics-layer only (zero recomposition/relayout on press)
+ * - Uses standard clickable so it never fights LazyColumn or HorizontalPager scrolling
  */
 fun Modifier.novaInteractiveTouch(
     enableHaptic: Boolean = true,
     onClick: () -> Unit
 ): Modifier = composed {
-    val colors = LocalAppColors.current
     val context = LocalContext.current
-    val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
-    val scope = rememberCoroutineScope()
+    val reduceMotion = Motion.isReduceMotion()
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
 
-    var pressed by remember { mutableStateOf(false) }
-    var componentSize by remember { mutableStateOf(IntSize.Zero) }
-    var touchPos by remember { mutableStateOf(Offset.Unspecified) }
-    val ripple = remember { Animatable(1f) }
-    val stretchX = remember { Animatable(0f) }
-    val stretchY = remember { Animatable(0f) }
-    val stretchGlow = remember { Animatable(0f) }
-
-    // Authentic jelly physics: soft swell on press + bouncy wobble snap-back on release
-    val jellySpring = remember {
-        spring<Float>(dampingRatio = 0.38f, stiffness = 360f)
-    }
-    val snapSpring = remember {
-        spring<Float>(dampingRatio = 0.36f, stiffness = 280f)
-    }
-
-    val scaleX by animateFloatAsState(
-        targetValue = if (pressed) 1.045f else 1f,
-        animationSpec = jellySpring,
-        label = "ios_liquid_sx"
+    val scale by animateFloatAsState(
+        targetValue = if (!reduceMotion && pressed) Motion.PRESS_SCALE else 1f,
+        animationSpec = if (reduceMotion) tween(0) else Motion.PressSpring,
+        label = "nova_touch_scale"
     )
-    val scaleY by animateFloatAsState(
-        targetValue = if (pressed) 1.038f else 1f,
-        animationSpec = jellySpring,
-        label = "ios_liquid_sy"
-    )
-    val glassLift by animateFloatAsState(
-        targetValue = if (pressed) 1f else 0f,
-        animationSpec = tween(if (pressed) 90 else 280, easing = FastOutSlowInEasing),
-        label = "ios_glass_lift"
-    )
-
-    // Dynamic stretch limit based on element size (small buttons stretch more, big cards stay crisp)
-    val maxDragPx = remember(componentSize, density) {
-        val wDp = with(density) { componentSize.width.toDp().value }
-        val hDp = with(density) { componentSize.height.toDp().value }
-        val maxDim = max(wDp, hDp)
-        val minDim = min(wDp, hDp)
-        val dpLimit = when {
-            minDim <= 0f -> 18f
-            maxDim <= 72f && minDim <= 56f -> 22f
-            maxDim <= 170f && minDim <= 110f -> 18f
-            else -> 13f
-        }
-        with(density) { dpLimit.dp.toPx() }
-    }
-    val snapLimitPx = remember(density) { with(density) { 105.dp.toPx() } }
 
     this
-        .onSizeChanged { componentSize = it }
         .graphicsLayer {
-            val w = componentSize.width.toFloat().coerceAtLeast(1f)
-            val h = componentSize.height.toFloat().coerceAtLeast(1f)
-            val ex = stretchX.value
-            val ey = stretchY.value
-
-            // Anchored subtle jelly stretch: card stays pinned in place (translation = 0),
-            // only the side being pulled stretches gently toward the finger with asymptotic
-            // resistance — no matter how far you drag across the screen, it stays tasteful!
-            val pullScalePx = with(density) { 135.dp.toPx() }.coerceAtLeast(1f)
-            val extraX = 0.075f * tanh((abs(ex) / pullScalePx).toDouble()).toFloat()
-            val extraY = 0.085f * tanh((abs(ey) / pullScalePx).toDouble()).toFloat()
-            val squashX = extraY * 0.24f
-            val squashY = extraX * 0.24f
-
-            // Smooth continuous pivot via tanh — eliminates all shaking/teleporting when
-            // dragging near the center axis while still pinning the opposite edge on pull!
-            val pivotFadePx = with(density) { 22.dp.toPx() }.coerceAtLeast(1f)
-            val pivotX = 0.5f - 0.5f * tanh((ex / pivotFadePx).toDouble()).toFloat()
-            val pivotY = 0.5f - 0.5f * tanh((ey / pivotFadePx).toDouble()).toFloat()
-
-            transformOrigin = TransformOrigin(pivotX, pivotY)
-            this.scaleX = (scaleX + extraX - squashX).coerceAtLeast(0.75f)
-            this.scaleY = (scaleY + extraY - squashY).coerceAtLeast(0.75f)
-            translationX = 0f
-            translationY = 0f
+            scaleX = scale
+            scaleY = scale
         }
-        .drawWithContent {
-            drawContent()
-
-            // Soft circular finger-tracking convex specular lens spotlight (never draws a sharp box)
-            val activeGlow = max(glassLift, stretchGlow.value)
-            if (activeGlow > 0.01f && touchPos != Offset.Unspecified) {
-                val lensR = (minOf(size.width, size.height) * 0.62f).coerceAtLeast(24f)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = 0.28f * activeGlow),
-                            colors.glowColor.copy(alpha = 0.14f * activeGlow),
-                            Color.Transparent
-                        ),
-                        center = touchPos,
-                        radius = lensR
-                    ),
-                    radius = lensR,
-                    center = touchPos
-                )
+        .clickable(
+            interactionSource = interactionSource,
+            indication = null
+        ) {
+            if (enableHaptic) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             }
-
-            // Fast circular refractive flash ripple on tap (clipped inside bounds by circle radius)
-            val rp = ripple.value
-            if (rp < 0.99f && touchPos != Offset.Unspecified) {
-                val maxR = minOf(size.width, size.height) * 0.68f
-                val r = (6f + rp * maxR).coerceAtLeast(1f)
-                val alpha = (1f - rp) * 0.22f
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = alpha * 1.15f),
-                            Color.Transparent
-                        ),
-                        center = touchPos,
-                        radius = r
-                    ),
-                    radius = r,
-                    center = touchPos
-                )
-            }
-        }
-        .pointerInput(onClick, maxDragPx, snapLimitPx) {
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
-                val startPos = down.position
-                val pointerId = down.id
-                touchPos = startPos
-                pressed = true
-                if (enableHaptic) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                }
-                scope.launch {
-                    ripple.snapTo(0f)
-                    ripple.animateTo(1f, tween(380, easing = FastOutSlowInEasing))
-                }
-
-                // Hold ~130ms to lock into elastic stretch (prevents parent scroll from stealing it).
-                // Quick swipes still scroll the screen normally!
-                var stretchLocked = false
-                var draggedBeyondSlop = false
-                var stretchedSignificantly = false
-                var snappedBack = false
-                var playedStretchSound = false
-
-                val holdJob = scope.launch {
-                    delay(130L)
-                    if (!draggedBeyondSlop && pressed && !snappedBack) {
-                        stretchLocked = true
-                        if (enableHaptic) {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        }
-                        stretchGlow.animateTo(1f, tween(90))
-                    }
-                }
-
-                fun snapToOrigin() {
-                    holdJob.cancel()
-                    pressed = false
-                    scope.launch { stretchX.animateTo(0f, snapSpring) }
-                    scope.launch { stretchY.animateTo(0f, snapSpring) }
-                    scope.launch { stretchGlow.animateTo(0f, tween(240)) }
-                }
-
-                val touchSlop = viewConfiguration.touchSlop * 1.6f
-                val soundThresholdPx = with(density) { 28.dp.toPx() }
-                val soundStrongPx = with(density) { 78.dp.toPx() }
-
-                while (true) {
-                    val event = awaitPointerEvent(pass = PointerEventPass.Main)
-                    val change = event.changes.firstOrNull { it.id == pointerId }
-
-                    if (change == null || !change.pressed) {
-                        holdJob.cancel()
-                        val wasTap = change != null && !draggedBeyondSlop && !stretchedSignificantly
-                        if (stretchedSignificantly) {
-                            SoftSwitchSound.playRubberSnap(context)
-                        }
-                        snapToOrigin()
-                        if (wasTap) {
-                            SoftSwitchSound.playTap(context)
-                            onClick()
-                        }
-                        break
-                    }
-
-                    val dx = change.position.x - startPos.x
-                    val dy = change.position.y - startPos.y
-                    val rawDist = (change.position - startPos).getDistance()
-
-                    if (!stretchLocked) {
-                        if (rawDist > touchSlop) {
-                            // User started a quick swipe before hold timer -> let parent scroll normally
-                            draggedBeyondSlop = true
-                            holdJob.cancel()
-                            pressed = false
-                            snapToOrigin()
-                            break
-                        }
-                        touchPos = change.position
-                        continue
-                    }
-
-                    // Hold-to-stretch is locked: consume drag so parent screen does NOT scroll!
-                    change.consume()
-
-                    if (rawDist > touchSlop * 0.7f) {
-                        stretchedSignificantly = true
-                    }
-
-                    // No hard snap limit — keep stretching smoothly like jelly as long as user pulls!
-                    val targetX = dx * 0.42f
-                    val targetY = dy * 0.42f
-                    val pullRatio = (rawDist / soundStrongPx).coerceIn(0f, 1f)
-
-                    if (rawDist > soundThresholdPx && !playedStretchSound) {
-                        playedStretchSound = true
-                        if (enableHaptic) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        }
-                        SoftSwitchSound.playRubberStretch(context, intensity = pullRatio)
-                    } else if (rawDist > soundStrongPx) {
-                        SoftSwitchSound.playRubberStretch(context, intensity = pullRatio)
-                    }
-
-                    touchPos = change.position
-                    scope.launch { stretchX.snapTo(targetX) }
-                    scope.launch { stretchY.snapTo(targetY) }
-                }
-            }
+            SoftSwitchSound.playTap(context)
+            onClick()
         }
 }
 
