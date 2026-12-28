@@ -316,7 +316,9 @@ object TextCommandManager {
                 if (result.isNotBlank()) lastToolResult = result
             }
             if (cleanedToolTag.isNotBlank() && lastToolResult.startsWith("[SYSTEM]")) {
-                return@withContext SpokenResponseFormatter.cleanForDisplay(cleanedToolTag, prefs.userName)
+                val res = SpokenResponseFormatter.cleanForDisplay(cleanedToolTag, prefs.userName)
+                SubscriptionManager.recordSpokenCredits(context, spokenText = res)
+                return@withContext res
             }
             if (lastToolResult.isNotBlank()) {
                 val res = SpokenResponseFormatter.cleanForDisplay(lastToolResult, prefs.userName)
