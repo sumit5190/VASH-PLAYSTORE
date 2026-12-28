@@ -1,4 +1,4 @@
-﻿package com.max.assistant
+package com.max.assistant
 
 import android.util.Log
 
@@ -341,9 +341,12 @@ object IntentClassifier {
         }
         // Call Reject
         val rejectPhrases = listOf(
-            "call cut karo", "call cut", "cut karo", "cut kar do", "cut", "call reject", "reject call", "reject kar do", "reject",
-            "phone cut karo", "phone kaat do", "kaat do", "kaat de", "phone cut", "decline call", "decline", "mat uthao", "call mat uthao",
-            "phone mat uthao", "nahi", "na", "nahi mat uthao", "chhod do", "call disconnect karo", "disconnect call", "hang up", "end call", "no"
+            "call cut karo", "call cut", "cut karo", "cut kar do", "cut krdo", "cut kr do", "call cut krdo", "call cut kr do", "cut",
+            "call reject", "reject call", "reject kar do", "reject krdo", "reject",
+            "phone cut karo", "phone cut krdo", "phone kaat do", "phone kat do", "call kat do", "kaat do", "kaat de", "phone cut",
+            "call band karo", "call band krdo", "decline call", "decline", "mat uthao", "call mat uthao",
+            "phone mat uthao", "nahi", "na", "nahi mat uthao", "chhod do",
+            "call disconnect karo", "disconnect call", "disconnect the call", "hang up", "end call", "end the call", "no"
         )
         if (isExactOrCommand(lower, rejectPhrases) || lower in rejectPhrases) {
             return UserIntent(IntentType.CALL_REJECT, 0.95f, rawUtterance = trimmed, matchedTarget = "call_reject")

@@ -37,6 +37,7 @@ class GeminiLiveSession(
     private val callMessage: String? = null,
     private val onToolStarted: ((String) -> Unit)? = null,
     private val onToolFinished: ((String) -> Unit)? = null,
+    private val onCloseSessionRequested: ((String) -> Unit)? = null,
     private val onInterrupted: (() -> Unit)? = null,
     val generationId: Long = 0L,
     private val onRawAudioReceived: ((ByteArray) -> Unit)? = null,
@@ -1463,6 +1464,17 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                     executedResults.add(toolResult)
                     onToolFinished?.invoke(toolClean)
 
+                    // Close assistant & overlay UI immediately after placing or cutting a call
+                    // (Never closes on PARTIAL disambiguation or FAILED/PLAN_LOCKED results)
+                    if (toolResult.isSuccess && ToolHandler.isCallPlacementOrEndTool(toolClean)) {
+                        Log.i(TAG, "📞 Call tool '$toolClean' succeeded — requesting immediate session & UI close")
+                        synchronized(toolQueueLock) { toolQueue.clear() }
+                        TaskOrchestrator.markTaskCompleted("Call tool completed")
+                        ConversationalStateManager.transitionTo(ConversationalState.COMPLETED, "Call tool completed", "GeminiLiveSession")
+                        onCloseSessionRequested?.invoke(toolClean)
+                        return@launch
+                    }
+
                     // Stop draining only if user disambiguation (PARTIAL) is required
                     if (toolResult.status == ToolStatus.PARTIAL) {
                         val hasMore = synchronized(toolQueueLock) { toolQueue.isNotEmpty() }
@@ -1547,6 +1559,16 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                     val finalResult = result.rawResult
 
                     when {
+                        finalResult.startsWith("[PLAN_LOCKED]") -> {
+                            val callName = prefs.callName
+                            val lockMsg = finalResult.removePrefix("[PLAN_LOCKED]").trim()
+                            injectMessage(
+                                "[SYSTEM] PLAN_LOCKED | Tool: $toolClean | Details: $lockMsg. " +
+                                "$callName ko clearly aur politely mana karo ki yeh feature current plan mein nahi hai (bilkul mat kehna ki kar diya). " +
+                                "Phir friendly, confident aur persuasive tareeke se 2-3 short natural sentences mein samjhao ki upgrade karne se unka phone kitna effortless ho jayega aur kaunse plans hain (Basic ₹59/mo, Standard ₹149/mo, Max ₹239/mo), aur end mein pucho ki kya Plans page khol doon?"
+                            )
+                        }
+
                         finalResult.startsWith("[SYSTEM]") -> {
                             // Already fully formatted system prompt (fresh screen image is attached inline atomically)
                             injectMessage(finalResult)
@@ -1623,6 +1645,8 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                                     toolLower.startsWith("web_search:") || toolLower.startsWith("gemini_search:") ||
                                     toolLower.startsWith("khojo:") || toolLower.startsWith("amazon") ||
                                     toolLower.startsWith("app_toggle:") || toolLower.startsWith("navigate_app:") ||
+                                    toolLower.startsWith("set_language:") || toolLower.startsWith("change_language:") ||
+                                    toolLower.startsWith("app_language:") ||
                                     toolLower.startsWith("open_section:") || toolLower.startsWith("goto_app:") ||
                                     toolLower == "driving_mode_on" || toolLower == "driving_mode_off" ||
                                     toolLower == "find_my_device_on" || toolLower == "find_my_device_off"
@@ -1645,9 +1669,20 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
                     val failedList = executedResults.filter { !it.isSuccess }.map { "${it.toolName} (${it.errorMessage ?: it.rawResult})" }
 
                     if (failedList.isNotEmpty()) {
-                        val failSummary = failedList.joinToString(", ")
-                        val succSummary = if (succeededList.isNotEmpty()) succeededList.joinToString(", ") else "None"
-                        injectMessage("[SYSTEM] TOOL_RESULT: PARTIAL | Succeeded: $succSummary | Failed: $failSummary. $callName ko honestly short mein batao: Kuch part complete hua, lekin $failSummary nahi ho paya.")
+                        val lockedResult = executedResults.firstOrNull { it.rawResult.startsWith("[PLAN_LOCKED]") }
+                        if (lockedResult != null) {
+                            val lockMsg = lockedResult.rawResult.removePrefix("[PLAN_LOCKED]").trim()
+                            val succSummary = if (succeededList.isNotEmpty()) " (${succeededList.joinToString(", ")} ho gaya)" else ""
+                            injectMessage(
+                                "[SYSTEM] PLAN_LOCKED | Details: $lockMsg.$succSummary " +
+                                "$callName ko clearly aur politely mana karo ki locked feature current plan mein nahi hai. " +
+                                "Friendly aur persuasive tareeke se upgrade ke benefits batao (Basic ₹59/mo, Standard ₹149/mo, Max ₹239/mo) aur pucho ki kya Plans page khol doon?"
+                            )
+                        } else {
+                            val failSummary = failedList.joinToString(", ")
+                            val succSummary = if (succeededList.isNotEmpty()) succeededList.joinToString(", ") else "None"
+                            injectMessage("[SYSTEM] TOOL_RESULT: PARTIAL | Succeeded: $succSummary | Failed: $failSummary. $callName ko honestly short mein batao: Kuch part complete hua, lekin $failSummary nahi ho paya.")
+                        }
                     } else {
                         Log.d(TAG, "✅ Multi-step action tools succeeded silently: ${executedResults.joinToString(", ") { it.toolName }}")
                     }

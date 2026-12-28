@@ -37,8 +37,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -161,6 +165,8 @@ fun HomeScreen(
 ) {
     val context = LocalContext.current
     val prefs = remember { AppPreferences(context) }
+    val refreshScope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
     val isSubscribed by SubscriptionManager.isSubscribed.collectAsState()
     val activePlan by SubscriptionManager.activePlan.collectAsState()
     val freeCreditsUsed by SubscriptionManager.freeCreditsUsed.collectAsState()
@@ -173,6 +179,43 @@ fun HomeScreen(
     var storage by remember { mutableStateOf(Pair(0L, 1L)) }
     var location by remember { mutableStateOf("Locating...") }
     var isDrivingModeActive by remember { mutableStateOf(prefs.isDrivingModeActive) }
+    var isRefreshing by remember { mutableStateOf(false) }
+
+    val handleRefresh: () -> Unit = {
+        if (!isRefreshing) {
+            isRefreshing = true
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            refreshScope.launch {
+                val startMs = System.currentTimeMillis()
+                try {
+                    // Refresh live plans/config & authoritative user subscription snapshot from server
+                    runCatching { OnboardingSyncManager.fetchLiveAppConfig(context) }
+                    runCatching { OnboardingSyncManager.syncUserProfileAndRestoreOnboarding(context) }
+                    SubscriptionManager.syncFromPrefs(context)
+
+                    // Refresh live device telemetry & local toggles
+                    battery = fetchBattery(context)
+                    charging = isCharging(context)
+                    ram = fetchRam(context)
+                    storage = fetchStorage()
+                    location = fetchLocation(context)
+                    isDrivingModeActive = prefs.isDrivingModeActive
+
+                    val elapsed = System.currentTimeMillis() - startMs
+                    if (elapsed < 500L) delay(500L - elapsed)
+
+                    val planTitle = SubscriptionManager.activePlan.value.title
+                    android.widget.Toast.makeText(
+                        context,
+                        "Refreshed • $planTitle",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                } finally {
+                    isRefreshing = false
+                }
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         battery = fetchBattery(context)
@@ -197,6 +240,8 @@ fun HomeScreen(
         ram = ram,
         storage = storage,
         location = location,
+        isRefreshing = isRefreshing,
+        onRefresh = handleRefresh,
         onStartStop = onStartStop,
         onToggleDarkMode = onToggleDarkMode,
         onNavigateTab = onNavigateTab,
@@ -209,6 +254,7 @@ fun HomeScreen(
 //  REUSABLE HOME CONTENT
 // ─────────────────────────────────────────────────────────────
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeContent(
     callName: String,
@@ -224,6 +270,8 @@ fun HomeContent(
     ram: Pair<Long, Long>,
     storage: Pair<Long, Long>,
     location: String,
+    isRefreshing: Boolean = false,
+    onRefresh: () -> Unit = {},
     onStartStop: () -> Unit,
     onToggleDarkMode: () -> Unit,
     onNavigateTab: (Int) -> Unit,
@@ -344,17 +392,36 @@ fun HomeContent(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Transparent)
-            .rubberStretchScrollFeedback()
-            .verticalScroll(rememberScrollState())
-            .statusBarsPadding()
-            .padding(horizontal = NovaTokens.Spacing.ScreenHorizontal)
-            .padding(top = 10.dp, bottom = 136.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+    val pullRefreshState = rememberPullToRefreshState()
+
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        state = pullRefreshState,
+        modifier = Modifier.fillMaxSize(),
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                state = pullRefreshState,
+                isRefreshing = isRefreshing,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding(),
+                containerColor = if (isDark) Color(0xFF14161D) else Color.White,
+                color = goldAccent
+            )
+        }
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Transparent)
+                .rubberStretchScrollFeedback()
+                .verticalScroll(rememberScrollState())
+                .statusBarsPadding()
+                .padding(horizontal = NovaTokens.Spacing.ScreenHorizontal)
+                .padding(top = 10.dp, bottom = 136.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
         // ── 1. TOP HEADER & PROFILE SECTION ─────────────────────
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -441,6 +508,11 @@ fun HomeContent(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HeaderGlassCircleButton(
+                    icon = Icons.Outlined.Refresh,
+                    tint = if (isRefreshing) goldAccent else colors.textDark,
+                    onClick = onRefresh
+                )
                 Box {
                     HeaderGlassCircleButton(
                         icon = Icons.Outlined.Notifications,
@@ -802,6 +874,7 @@ fun HomeContent(
             },
             onDismiss = { showFreeUpgradePopup = false }
         )
+    }
     }
 }
 

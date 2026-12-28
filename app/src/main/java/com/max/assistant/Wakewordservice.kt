@@ -556,6 +556,14 @@ class WakeWordService : Service(),
                 callAnnounceJob = null
                 OfflineTTS.stop()
                 restoreRingVolume()
+                // Close any active assistant session & overlay UI when a call becomes active
+                // (User can still manually re-activate the assistant mid-call whenever they want)
+                if (VoiceSessionController.isConversationActive() ||
+                    VoiceSessionController.currentState.value == VoiceSessionState.CONNECTING_GEMINI ||
+                    overlayView != null
+                ) {
+                    endConversation(caller = "onCallAnswered", reason = "Call active — closing assistant & UI")
+                }
             }
         }
 
@@ -2677,7 +2685,7 @@ class WakeWordService : Service(),
                     LatencyTracker.completeRequest(reqId)
 
                     val isSilent = isSilentTool(fastRoute.cleanToolName)
-                    if (!isSilent && result.isNotBlank()) {
+                    if ((!isSilent || !toolRes.isSuccess) && result.isNotBlank()) {
                         OfflineTTS.speak(applicationContext, result)
                     }
 
@@ -3355,6 +3363,12 @@ class WakeWordService : Service(),
                         delay(400L)
                         startSilenceTimer()
                     }
+                }
+            },
+            onCloseSessionRequested = { toolName ->
+                mainScope.launch {
+                    Log.i(TAG, "📞 Closing assistant & UI after call tool '$toolName'")
+                    endConversation(caller = "callToolCompleted", reason = "Call tool '$toolName' completed")
                 }
             },
             onInterrupted = {

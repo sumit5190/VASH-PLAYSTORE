@@ -1399,6 +1399,19 @@ fun SettingsScreen(
         if (cmd.openPrivacyShieldTest) showPrivacyShieldTest = true
         if (cmd.openAccessibilityDisclosure) showAccessibilityDisclosure = true
 
+        // Visible language change: switch state & notify parent immediately after navigating to Language page
+        val langVal = cmd.languageValue
+        if (!langVal.isNullOrBlank()) {
+            if (!alreadyOnTargetPage) {
+                kotlinx.coroutines.delay(180L)
+            }
+            selectedLanguage = langVal
+            prefs.language = langVal
+            languageSaved = true
+            onLanguageChanged(langVal)
+            OnboardingSyncManager.saveFullUserDetailsBackground(context)
+        }
+
         // Visible toggle: flip instantly if already on page; otherwise pause briefly after navigation
         val tKey = cmd.toggleKey
         val tVal = cmd.toggleValue

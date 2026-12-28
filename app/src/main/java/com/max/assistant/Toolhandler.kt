@@ -193,6 +193,30 @@ object ToolHandler {
                 t == "mute" || t == "unmute" || t == "mute_call" || t == "unmute_call"
     }
 
+    /**
+     * Tools that place a call or end/reject a call — after these succeed,
+     * the assistant session and overlay UI should close immediately.
+     */
+    fun isCallPlacementOrEndTool(tool: String): Boolean {
+        val t = tool.lowercase().trim()
+        return t.startsWith("call:") || t.startsWith("call ") ||
+                t.startsWith("call_speaker:") || t.startsWith("call_speaker ") ||
+                t.startsWith("phone_call:") || t.startsWith("phone_call ") ||
+                t.startsWith("dial:") || t.startsWith("dial ") ||
+                t.startsWith("make_call:") || t.startsWith("make_call ") ||
+                t.startsWith("select_contact:") ||
+                t.startsWith("pick_contact:") ||
+                t.startsWith("choose_contact:") ||
+                t.startsWith("whatsapp_call:") ||
+                t.startsWith("whatsapp_video:") ||
+                t.startsWith("whatsapp_call_select:") ||
+                t.startsWith("whatsapp_video_select:") ||
+                t == "call_reject" || t == "reject_call" || t == "decline_call" ||
+                t == "cut_call" || t == "end_call" || t == "hangup" || t == "hang_up" ||
+                t == "mat_uthao" || t == "kaat_de" || t == "kat_do" || t == "reject" ||
+                t == "disconnect_call" || t == "call_end" || t == "phone_kaato" || t == "disconnect"
+    }
+
     fun canRunOnLockScreen(tool: String): Boolean {
         val t = tool.lowercase().trim()
 
@@ -358,7 +382,10 @@ object ToolHandler {
             t.startsWith("navigate_app:") ||
             t.startsWith("open_section:") ||
             t.startsWith("goto_app:") ||
-            t.startsWith("app_toggle:")
+            t.startsWith("app_toggle:") ||
+            t.startsWith("set_language:") ||
+            t.startsWith("change_language:") ||
+            t.startsWith("app_language:")
         ) return true
         return when (plan) {
             PlanTier.STANDARD, PlanTier.MAX -> true
@@ -578,7 +605,17 @@ object ToolHandler {
             }
         }
 
-        // 2. Disambiguation results (e.g. [MULTI_...])
+        // 2. Plan-locked gate results (must ALWAYS fail so voice/UI never stays silent)
+        if (trimmed.startsWith("[PLAN_LOCKED]")) {
+            val cleanMsg = trimmed.removePrefix("[PLAN_LOCKED]").trim()
+            return ToolResult.failed(
+                toolName = toolName,
+                rawResult = trimmed,
+                errorMessage = cleanMsg
+            )
+        }
+
+        // 3. Disambiguation results (e.g. [MULTI_...])
         if (trimmed.startsWith("[MULTI_CONTACT]") ||
             trimmed.startsWith("[MULTI_WHATSAPP_CONTACT]") ||
             trimmed.startsWith("[MULTI_WHATSAPP_CALL]") ||
@@ -680,23 +717,24 @@ object ToolHandler {
         if (!isToolAllowedForPlan(tool, activePlan)) {
             Log.d(TAG, "🔒 Tool '$tool' locked for plan ${activePlan.title}.")
             val rawMsg = if (activePlan == PlanTier.BASIC) {
-                "$callName, aap abhi Basic Plan par hain. Yeh feature Standard (149) ya Max (239) plan mein unlock hota hai — Profile section se upgrade kar sakte hain."
+                "$callName, yeh feature abhi Basic Plan mein locked hai. Sirf ₹149/month ke Standard Plan mein saare smart features unlock ho jaate hain — Camera/Screen AI, Translate, Amazon, Rapido, UPI aur zyada! Upgrade kar lo, main aapka personal assistant 10x better ban jaungi. Plans page khol doon?"
             } else {
-                "$callName, aap abhi Free Plan par hain jisme Torch, Screenshot, Web Search aur Phone Calls milte hain. Basic (59), Standard (149) ya Max (239) plan Profile se upgrade karein."
+                "$callName, yeh feature Free Plan mein available nahi hai — Free mein sirf Torch, Screenshot, Web Search aur Phone Calls milte hain. Sirf ₹59/month ke Basic Plan mein unlimited talk ke saath WhatsApp, apps, call accept/reject, alarms aur controls sab unlock ho jaate hain! Aur ₹149 Standard mein poora AI magic milta hai. Abhi upgrade kar lo, Plans page khol doon?"
             }
-            return if (userLang.lowercase() == "hinglish" || userLang.lowercase() == "hindi") {
+            val finalMsg = if (userLang.lowercase() == "hinglish" || userLang.lowercase() == "hindi") {
                 rawMsg
             } else {
                 try {
                     TranslationManager.translateToUserLanguage(rawMsg, userLang)
                 } catch (e: Exception) {
                     if (activePlan == PlanTier.BASIC) {
-                        "$callName, this feature requires the Standard or Max plan. You can upgrade anytime from your Profile tab."
+                        "$callName, this feature is locked on the Basic Plan. Upgrading to Standard (₹149/month) unlocks Camera & Screen AI, Translate, Amazon, Rapido, UPI and more — making me far more useful every day! Shall I open the Plans page for you?"
                     } else {
-                        "$callName, on the Free Plan only Torch, Screenshot, Web Search, and Phone Calls are available. Upgrade to Basic, Standard, or Max from your Profile tab."
+                        "$callName, this feature isn't included in the Free Plan — Free only covers Torch, Screenshot, Web Search, and Phone Calls. For just ₹59/month, Basic unlocks unlimited talk plus WhatsApp, apps, call accept/reject, alarms, and device controls, and Standard (₹149) unlocks everything! Want me to open the Plans page?"
                     }
                 }
             }
+            return "[PLAN_LOCKED] $finalMsg"
         }
 
         // ══════════════════════════════════════════════════════════════
@@ -2748,6 +2786,17 @@ object ToolHandler {
             // ══════════════════════════════════════════════════════════
             // PERSISTENT MEMORY (PHASE 2 UPGRADE)
             // ══════════════════════════════════════════════════════════
+
+            tool.startsWith("set_language:") || tool.startsWith("change_language:") || tool.startsWith("app_language:") -> {
+                val rawLang = toolName.substringAfter(":").trim()
+                val applied = InAppNavigator.navigateAndSetLanguage(context, rawLang)
+                if (applied != null) {
+                    "${prefs.callName}, language turant $applied kar di hai aur Settings mein Language page khol diya hai. Ab main $applied mein baat karungi!"
+                } else {
+                    InAppNavigator.navigate(context, "language")
+                    "${prefs.callName}, '$rawLang' language nahi mili — maine Language settings khol di hai, yaha se aap apni pasand ki language choose kar sakte ho."
+                }
+            }
 
             tool.startsWith("app_toggle:") -> {
                 val parts = toolName.substringAfter("app_toggle:").split(":")

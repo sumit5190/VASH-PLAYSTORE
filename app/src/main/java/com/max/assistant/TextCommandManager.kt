@@ -226,8 +226,9 @@ object TextCommandManager {
                     val appQuery = command.substring(p.length).trim()
                     if (appQuery.isNotBlank()) {
                         val rawResult = ToolHandler.handle("open_app:$appQuery", context)
-                        if (rawResult.isNotBlank() && !rawResult.contains("nahi", ignoreCase = true) && !rawResult.contains("failed", ignoreCase = true)) {
-                            val clean = SpokenResponseFormatter.cleanForDisplay(rawResult, prefs.userName)
+                        val displayResult = rawResult.removePrefix("[PLAN_LOCKED]").trim()
+                        if (displayResult.isNotBlank() && !displayResult.contains("nahi", ignoreCase = true) && !displayResult.contains("failed", ignoreCase = true)) {
+                            val clean = SpokenResponseFormatter.cleanForDisplay(displayResult, prefs.userName)
                             OfflineTTS.speak(context, clean)
                             return@withContext clean
                         }
@@ -321,7 +322,10 @@ object TextCommandManager {
                 return@withContext res
             }
             if (lastToolResult.isNotBlank()) {
-                val res = SpokenResponseFormatter.cleanForDisplay(lastToolResult, prefs.userName)
+                val res = SpokenResponseFormatter.cleanForDisplay(
+                    lastToolResult.removePrefix("[PLAN_LOCKED]").trim(),
+                    prefs.userName
+                )
                 SubscriptionManager.recordSpokenCredits(context, spokenText = res)
                 return@withContext res
             }

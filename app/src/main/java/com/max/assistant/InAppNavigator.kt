@@ -17,6 +17,7 @@ data class InAppNavCommand(
     val openAccessibilityDisclosure: Boolean = false,
     val toggleKey: String? = null,
     val toggleValue: Boolean? = null,
+    val languageValue: String? = null,
     val label: String
 )
 
@@ -345,13 +346,67 @@ object InAppNavigator {
     }
 
     /**
+     * Resolves a spoken language name (English, native script, or common typos like "hindo"/"angrezi")
+     * against INDIAN_LANGUAGES, persists it immediately, and visibly navigates to Settings -> Language
+     * so the UI reflects the change right in front of the user.
+     */
+    fun navigateAndSetLanguage(context: Context, rawLanguage: String): String? {
+        val clean = rawLanguage.trim()
+        if (clean.isBlank()) return null
+        val lower = clean.lowercase()
+
+        val matched = when {
+            lower == "hindo" || lower == "hinde" || lower == "shudh hindi" || lower == "sudh hindi" ->
+                INDIAN_LANGUAGES.firstOrNull { it.name.equals("Hindi", ignoreCase = true) }
+            lower == "angrezi" || lower == "angreji" || lower == "eng" ->
+                INDIAN_LANGUAGES.firstOrNull { it.name.equals("English", ignoreCase = true) }
+            lower == "hing" || lower == "hindi english" || lower == "hindi-english" ->
+                INDIAN_LANGUAGES.firstOrNull { it.name.equals("Hinglish", ignoreCase = true) }
+            else ->
+                INDIAN_LANGUAGES.firstOrNull {
+                    it.name.equals(clean, ignoreCase = true) ||
+                        it.nativeName.equals(clean, ignoreCase = true)
+                } ?: INDIAN_LANGUAGES.firstOrNull {
+                    lower.contains(it.name.lowercase()) ||
+                        it.name.lowercase().startsWith(lower) ||
+                        it.nativeName.lowercase().contains(lower)
+                }
+        } ?: return null
+
+        val langName = matched.name
+        val prefs = AppPreferences(context)
+        prefs.language = langName
+        runCatching { OnboardingSyncManager.saveFullUserDetailsBackground(context) }
+
+        val dest = InAppDestination.LANGUAGE
+        val cmd = InAppNavCommand(
+            tabIndex = dest.tabIndex,
+            settingsPageKey = dest.settingsPageKey,
+            languageValue = langName,
+            label = dest.label
+        )
+        _pendingTabCommand.value = cmd
+        _pendingSettingsCommand.value = cmd
+
+        runCatching {
+            val intent = Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            }
+            context.startActivity(intent)
+        }
+        return langName
+    }
+
+    /**
      * Compact, accurate map of Vash AI injected into PromptBuilder so Max & Nova
      * know where every feature/setting lives and can guide OR navigate there.
      */
     const val APP_MAP_FOR_PROMPT = """
         [VASH AI IN-APP MAP — Use when user asks "kaha hai?" OR says "waha le chalo / kholo / on-off karo"]
         - To navigate directly inside Vash AI, emit: [TOOL:navigate_app:DESTINATION_KEY]
-        - To VISIBLY navigate to a Settings page AND flip a toggle right in front of the user (never silently in background), emit:
+        - To change Vash AI's app language visibly & immediately (e.g. "language Hindi kar do", "change language to English", "Hinglish mein baat karo"), emit:
+          [TOOL:set_language:LANGUAGE_NAME] (e.g. Hindi, English, Hinglish, Marathi, Bhojpuri, Gujarati, Tamil, Telugu, Bengali, Punjabi, Urdu, etc.)
+        - To VISIBLY navigate to a Settings page AND flip a toggle right in front of the user (ONLY when user explicitly asks to turn it on/off), emit:
           [TOOL:app_toggle:TOGGLE_KEY:on] or [TOOL:app_toggle:TOGGLE_KEY:off]
         - Toggle keys: privacy_shield, screen_awareness, adaptive_sampling, find_my_device, driving_mode, sms_auto_reply, whatsapp_auto_reply, call_control, call_announce
         - Destinations:
@@ -380,8 +435,9 @@ object InAppNavigator {
           • phone_control: Settings -> Phone Control (device controls & permissions shortcuts)
           • accessibility: Settings -> Phone Control -> Accessibility Service setup & disclosure
           • api_intelligence: Settings -> API & Intelligence (account info, reset/clear data, delete account)
-        - If user ONLY asks "kaha hai?" (question): explain the exact path clearly in 1 sentence (no tool needed).
+        - If user asks "kaha hai?" / "kaha se karu?" / "mujhe change karna hai" (wants to change a setting themselves): DO emit [TOOL:navigate_app:KEY] so Vash AI opens smoothly right to that exact setting, do NOT flip/change it yourself, and tell them warmly "Ye raha woh setting, yaha se aap aaram se kar sakte ho!"
         - If user says "kholo / le chalo / dikhao / open / go to": emit [TOOL:navigate_app:KEY].
-        - If user asks to turn ON/OFF an in-app switch ("privacy shield on karo", "screen awareness band karo", "call announce off karo"): ALWAYS emit [TOOL:app_toggle:TOGGLE_KEY:on|off] so the app navigates visibly to that page and flips the switch!
+        - If user explicitly asks to change language: ALWAYS emit [TOOL:set_language:LANGUAGE_NAME] so language switches immediately AND Settings -> Language updates visibly!
+        - If user explicitly asks to turn ON/OFF an in-app switch ("privacy shield on karo", "screen awareness band karo", "call announce off karo"): ALWAYS emit [TOOL:app_toggle:TOGGLE_KEY:on|off] so the app navigates visibly to that page and flips the switch!
     """
 }
