@@ -1389,7 +1389,8 @@ class WakeWordService : Service(),
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 Intent.ACTION_USER_PRESENT -> {
-                    Log.d(TAG, "🔓 ACTION_USER_PRESENT — checking pending WhatsApp auto-replies")
+                    Log.d(TAG, "🔓 ACTION_USER_PRESENT — resetting WhatsApp auto-reply cooldown & checking pending replies")
+                    MJNotificationListener.resetWhatsAppAutoReplyState()
                     unlockWatchJob?.cancel()
                     unlockWatchJob = mainScope.launch {
                         delay(800L)
@@ -1447,36 +1448,47 @@ class WakeWordService : Service(),
         }
         if (entries.length() == 0) return
 
-        // Clear immediately so the user is never told twice
+        // Clear queue AND reset cooldown immediately so next lock cycle starts completely fresh
         prefs.pendingWhatsAppAutoReplies = "[]"
+        MJNotificationListener.resetWhatsAppAutoReplyState()
 
-        val senders = mutableListOf<String>()
+        val items = mutableListOf<Pair<String, String>>() // sender -> incoming message
         for (i in 0 until entries.length()) {
             val obj = entries.optJSONObject(i) ?: continue
             val sender = obj.optString("sender").trim()
-            if (sender.isNotBlank() && senders.none { it.equals(sender, ignoreCase = true) }) {
-                senders.add(sender)
+            val message = obj.optString("message").trim()
+            if (sender.isNotBlank()) {
+                val existingIdx = items.indexOfFirst { it.first.equals(sender, ignoreCase = true) }
+                if (existingIdx >= 0) {
+                    items[existingIdx] = sender to message
+                } else {
+                    items.add(sender to message)
+                }
             }
         }
-        if (senders.isEmpty()) return
+        if (items.isEmpty()) return
 
         val callName = prefs.callName
-        val hinglishSummary = if (senders.size == 1) {
-            "$callName, jab phone lock tha tab WhatsApp pe ${senders[0]} ka message aaya tha. Maine unko reply de diya hai."
-        } else {
-            val namesText = if (senders.size == 2) {
-                "${senders[0]} aur ${senders[1]}"
+        val hinglishSummary = if (items.size == 1) {
+            val (sender, msg) = items[0]
+            if (msg.isNotBlank()) {
+                "$callName, jab aapka phone lock tha tab WhatsApp pe $sender ka message aaya tha: \"$msg\". Maine unko auto-reply bhej diya hai."
             } else {
-                senders.dropLast(1).joinToString(", ") + " aur " + senders.last()
+                "$callName, jab aapka phone lock tha tab WhatsApp pe $sender ka message aaya tha. Maine unko auto-reply bhej diya hai."
             }
-            "$callName, jab phone lock tha tab WhatsApp pe $namesText ke messages aaye thay. Maine sabko reply de diya hai."
+        } else {
+            val details = items.joinToString(". ") { (sender, msg) ->
+                if (msg.isNotBlank()) "$sender ka message tha: \"$msg\""
+                else "$sender ka message aaya tha"
+            }
+            "$callName, jab aapka phone lock tha tab maine WhatsApp pe ${items.size} logon ko auto-reply bheja hai. $details."
         }
 
         val summaryMsg = translateEventMessage(hinglishSummary)
-        val notifTitle = if (senders.size == 1) {
-            "WhatsApp Auto-Reply sent to ${senders[0]}"
+        val notifTitle = if (items.size == 1) {
+            "WhatsApp Auto-Reply sent to ${items[0].first}"
         } else {
-            "WhatsApp Auto-Replies sent (${senders.size})"
+            "WhatsApp Auto-Replies sent (${items.size})"
         }
         postWhatsAppAutoReplySummaryNotification(notifTitle, summaryMsg)
 

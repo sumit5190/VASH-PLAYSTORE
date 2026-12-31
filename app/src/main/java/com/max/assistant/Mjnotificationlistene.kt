@@ -263,6 +263,13 @@ class MJNotificationListener : NotificationListenerService() {
         private val whatsAppAutoReplyTimes = ConcurrentHashMap<String, Long>()
         private const val WHATSAPP_AUTO_REPLY_COOLDOWN_MS = 5 * 60 * 1000L
         @Volatile private var lastSentWhatsAppReply: String = ""
+        private val autoReplyExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+        fun resetWhatsAppAutoReplyState() {
+            whatsAppAutoReplyTimes.clear()
+            lastSentWhatsAppReply = ""
+            Log.d(TAG, "🔄 WhatsApp auto-reply cooldown & state reset after unlock")
+        }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -396,11 +403,11 @@ class MJNotificationListener : NotificationListenerService() {
             return
         }
 
-        // 1. Sirf total Silent / DND mode mein voice notification mat batao (auto-reply still runs when locked)
+        // 1. Sirf total Silent / DND mode mein voice notification mat batao (auto-reply still runs on background thread when screen is off & locked)
         val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
         if (audioManager.ringerMode == AudioManager.RINGER_MODE_SILENT) {
             if (isWhatsApp) {
-                trySendWhatsAppAwayAutoReply(sbn, title, text)
+                autoReplyExecutor.execute { trySendWhatsAppAwayAutoReply(sbn, title, text) }
             }
             Log.d(TAG, "🔕 Phone completely silent — skipping voice notification")
             return
@@ -455,10 +462,11 @@ class MJNotificationListener : NotificationListenerService() {
         }
 
         Log.d(TAG, "📬 Notification from $appName: $title - $text")
-        // Hand off incoming notification to be read FIRST, then trigger WhatsApp auto-reply if locked
+        // Notification announcement runs as normal, untouched.
         onNotificationReceived?.invoke(appName, title, text)
+        // WhatsApp auto-reply runs independently on a separate background thread (only when screen is off & locked).
         if (isWhatsApp) {
-            trySendWhatsAppAwayAutoReply(sbn, title, text)
+            autoReplyExecutor.execute { trySendWhatsAppAwayAutoReply(sbn, title, text) }
         }
     }
 
@@ -536,13 +544,14 @@ class MJNotificationListener : NotificationListenerService() {
             val prefs = AppPreferences.getInstance(applicationContext)
             if (!prefs.isServiceEnabled || !prefs.whatsAppAwayAutoReply) return
 
-            // Only auto-reply when the phone is LOCKED (never when unlocked)
+            // Only auto-reply when BOTH screen is OFF AND phone is LOCKED
             val powerManager = getSystemService(POWER_SERVICE) as PowerManager
             val keyguardManager = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
+            val isScreenOff = !powerManager.isInteractive
             val isLocked = keyguardManager.isKeyguardLocked ||
                 (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP_MR1 && keyguardManager.isDeviceLocked)
-            if (!isLocked) {
-                Log.d(TAG, "🔓 Phone is unlocked — skipping WhatsApp away auto-reply")
+            if (!isScreenOff || !isLocked) {
+                Log.d(TAG, "📱 Skipping WhatsApp away auto-reply (screenOff=$isScreenOff, locked=$isLocked)")
                 return
             }
 
