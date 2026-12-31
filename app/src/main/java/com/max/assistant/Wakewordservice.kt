@@ -473,6 +473,8 @@ class WakeWordService : Service(),
         // Unregister receivers
         try { unregisterReceiver(chargingReceiver) } catch (e: Exception) {}
         try { unregisterReceiver(callReceiver) } catch (e: Exception) {}
+        unlockWatchJob?.cancel()
+        unlockWatchJob = null
         try { unregisterReceiver(userPresentReceiver) } catch (e: Exception) {}
 
         // Stop Vosk and release persistent audio engine
@@ -1381,13 +1383,33 @@ class WakeWordService : Service(),
     // PHONE UNLOCK RECEIVER (Pending WhatsApp Auto-Replies)
     // ══════════════════════════════════════════════════════
 
+    private var unlockWatchJob: Job? = null
+
     private val userPresentReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == Intent.ACTION_USER_PRESENT) {
-                Log.d(TAG, "🔓 Phone unlocked — checking pending WhatsApp auto-replies")
-                mainScope.launch {
-                    delay(1200L)
-                    checkAndAnnouncePendingWhatsAppAutoReplies()
+            when (intent?.action) {
+                Intent.ACTION_USER_PRESENT -> {
+                    Log.d(TAG, "🔓 ACTION_USER_PRESENT — checking pending WhatsApp auto-replies")
+                    unlockWatchJob?.cancel()
+                    unlockWatchJob = mainScope.launch {
+                        delay(800L)
+                        checkAndAnnouncePendingWhatsAppAutoReplies()
+                    }
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    if (prefs.pendingWhatsAppAutoReplies.let { it.isBlank() || it == "[]" }) return
+                    unlockWatchJob?.cancel()
+                    unlockWatchJob = mainScope.launch {
+                        val km = getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
+                        repeat(30) {
+                            if (km?.isKeyguardLocked != true) {
+                                delay(600L)
+                                checkAndAnnouncePendingWhatsAppAutoReplies()
+                                return@launch
+                            }
+                            delay(500L)
+                        }
+                    }
                 }
             }
         }
@@ -1395,19 +1417,25 @@ class WakeWordService : Service(),
 
     private fun setupUserPresentReceiver() {
         try {
-            val filter = IntentFilter(Intent.ACTION_USER_PRESENT)
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_USER_PRESENT)
+                addAction(Intent.ACTION_SCREEN_ON)
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                registerReceiver(userPresentReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                registerReceiver(userPresentReceiver, filter, Context.RECEIVER_EXPORTED)
             } else {
                 registerReceiver(userPresentReceiver, filter)
             }
-            Log.d(TAG, "🔓 UserPresentReceiver registered")
+            Log.d(TAG, "🔓 UserPresentReceiver registered (USER_PRESENT + SCREEN_ON)")
         } catch (e: Exception) {
             Log.e(TAG, "❌ Failed to register UserPresentReceiver: ${e.message}")
         }
     }
 
     private suspend fun checkAndAnnouncePendingWhatsAppAutoReplies() {
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
+        if (km?.isKeyguardLocked == true) return
+
         val raw = prefs.pendingWhatsAppAutoReplies
         if (raw.isBlank() || raw == "[]") return
 
@@ -1466,10 +1494,14 @@ class WakeWordService : Service(),
         if (geminiSession != null && VoiceSessionController.isConversationActive()) {
             geminiSession?.injectMessage("[SYSTEM] $summaryMsg")
         } else if (notifSessionActive) {
-            pendingNotifications.add(Triple("WhatsApp Auto-Reply", notifTitle, summaryMsg))
+            pendingNotifications.add(Triple("__WHATSAPP_REPLY_SUMMARY__", notifTitle, summaryMsg))
         } else {
             boostAnnouncementVolume()
-            startOneShot(summaryMsg, isReminder = false, fallbackText = summaryMsg)
+            if (prefs.googleApiKey.isNotBlank()) {
+                startOneShot(summaryMsg, isReminder = false, fallbackText = summaryMsg)
+            } else {
+                OfflineTTS.speak(applicationContext, summaryMsg)
+            }
         }
     }
 
@@ -1644,6 +1676,9 @@ class WakeWordService : Service(),
     // ONE-SHOT GEMINI SESSION (MJ's Voice Announcement)
     // ══════════════════════════════════════════════════════
 
+    private var notifCleanupJob: Job? = null
+    private var notifCollectJob: Job? = null
+
     private fun startOneShot(
         message: String,
         isReminder: Boolean = false,
@@ -1652,6 +1687,10 @@ class WakeWordService : Service(),
     ) {
         if (notifSessionActive) return
         notifSessionActive = true
+        notifCleanupJob?.cancel()
+        notifCleanupJob = null
+        notifCollectJob?.cancel()
+        notifCollectJob = null
         Log.d(TAG, "🚀 One-shot session (Gemini voice): $message (isProactive=$isProactive)")
 
         stopVoskListening()
@@ -1663,9 +1702,12 @@ class WakeWordService : Service(),
         notifAudioPlayer?.onPlaybackStateChanged = { isPlaying ->
             if (isPlaying) {
                 hasStartedPlaying = true
+                notifCleanupJob?.cancel()
+                notifCleanupJob = null
             } else if (hasStartedPlaying) {
-                mainScope.launch {
-                    delay(800)
+                notifCleanupJob?.cancel()
+                notifCleanupJob = mainScope.launch {
+                    delay(2500L)
                     cleanupNotifSession()
                 }
             }
@@ -1702,7 +1744,7 @@ class WakeWordService : Service(),
             }
         )
 
-        scope.launch {
+        notifCollectJob = scope.launch {
             var oneShotConnected = false
             val oneShotTimeoutJob = launch {
                 delay(7000L)
@@ -1743,8 +1785,16 @@ class WakeWordService : Service(),
                             }
                         }
                         notifGeminiSession?.injectMessage(injectMsg)
+                        // If Gemini doesn't produce any audio within 6s after inject, fall back to OfflineTTS so notifications are NEVER silent
+                        delay(6_000)
+                        if (!hasStartedPlaying && notifSessionActive) {
+                            Log.w(TAG, "⏱ One-shot Gemini produced no audio within 6s — falling back to OfflineTTS")
+                            OfflineTTS.speak(applicationContext, fallbackText)
+                            mainScope.launch { cleanupNotifSession() }
+                            return@collect
+                        }
                         // Fallback safety timeout if playback state change doesn't trigger cleanup
-                        delay(12_000)
+                        delay(14_000)
                         mainScope.launch { cleanupNotifSession() }
                     }
                     GeminiLiveSession.ConnectionState.ERROR -> {
@@ -1764,6 +1814,10 @@ class WakeWordService : Service(),
     }
 
     private fun cleanupNotifSession() {
+        notifCleanupJob?.cancel()
+        notifCleanupJob = null
+        notifCollectJob?.cancel()
+        notifCollectJob = null
         mainScope.launch {
             Log.d(TAG, "🧹 Cleaning up one-shot session")
             audioCaptureEngine.isMuted = false
@@ -1784,6 +1838,14 @@ class WakeWordService : Service(),
                 when (next.first) {
                     "__REMINDER__" -> startOneShot(next.second, isReminder = true)
                     "__CALL__" -> handleIncomingCall(next.second, next.third)
+                    "__WHATSAPP_REPLY_SUMMARY__" -> {
+                        boostAnnouncementVolume()
+                        if (prefs.googleApiKey.isNotBlank()) {
+                            startOneShot(next.third, isReminder = false, fallbackText = next.third)
+                        } else {
+                            OfflineTTS.speak(applicationContext, next.third)
+                        }
+                    }
                     else -> startOneShot(
                         buildNotifMessage(next.first, next.second, next.third),
                         isReminder = false

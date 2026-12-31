@@ -233,7 +233,7 @@ class AppPreferences(context: Context) {
 
     var pendingWhatsAppAutoReplies: String
         get() = prefs.getString("pending_whatsapp_auto_replies", "[]") ?: "[]"
-        set(value) = prefs.edit().putString("pending_whatsapp_auto_replies", value).apply()
+        set(value) { prefs.edit().putString("pending_whatsapp_auto_replies", value).commit() }
 
     // ── Tool Permissions ──────────────────────────────────
 

@@ -781,7 +781,10 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
     }
 
     fun injectMessage(text: String) {
-        if (!setupSent || webSocketClient?.isOpen != true) return
+        if (!setupSent || webSocketClient?.isOpen != true) {
+            Log.w(TAG, "⚠️ injectMessage skipped: setupSent=$setupSent, isOpen=${webSocketClient?.isOpen}")
+            return
+        }
 
         currentUserSpeech.clear()
         currentAssistantResponse.clear()
@@ -800,6 +803,7 @@ Example: "$callName, WhatsApp pe Ankit ka message aaya hai."
             val shouldTranslate = !text.startsWith("[SYSTEM]") &&
                     !text.startsWith("[CALL_INCOMING]") &&
                     !text.startsWith("[REMINDER]") &&
+                    !text.startsWith("[NOTIFICATION]") &&
                     !text.startsWith("[PROACTIVE_NUDGE]")
 
             val translatedText = if (!shouldTranslate ||

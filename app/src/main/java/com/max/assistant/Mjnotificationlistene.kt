@@ -365,28 +365,14 @@ class MJNotificationListener : NotificationListenerService() {
         if (sbn.notification.flags and Notification.FLAG_NO_CLEAR != 0) return
         if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
 
-        val earlyExtras: Bundle = sbn.notification.extras ?: return
-        val earlyTitle = earlyExtras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
-        val earlyText = earlyExtras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim() ?: ""
-
-        // ── WHATSAPP AWAY AUTO-REPLY (runs even on Silent/DND or Screen Off) ──
-        if (pkg == "com.whatsapp" || pkg == "com.whatsapp.w4b") {
-            trySendWhatsAppAwayAutoReply(sbn, earlyTitle, earlyText)
-        }
-
-        // 1. Sirf total Silent / DND mode mein notification mat batao (Vibrate mode mein batao)
-        val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
-        val ringerMode = audioManager.ringerMode
-        if (ringerMode == AudioManager.RINGER_MODE_SILENT) {
-            Log.d(TAG, "🔕 Phone completely silent — skipping notification")
-            return
-        }
-
         val extras: Bundle = sbn.notification.extras ?: return
 
-        // 2. Extract title and text (with fallbacks so no app notification is skipped)
+        // Extract title and text ONCE (with full fallbacks for Samsung/Xiaomi/Vivo/Oppo/Realme/OnePlus)
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
+            ?.takeIf { it.isNotBlank() }
             ?: extras.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString()?.trim()
+                ?.takeIf { it.isNotBlank() }
+            ?: extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim()
             ?: ""
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()
             ?.takeIf { it.isNotBlank() }
@@ -396,6 +382,29 @@ class MJNotificationListener : NotificationListenerService() {
                 ?.takeIf { it.isNotBlank() }
             ?: sbn.notification.tickerText?.toString()?.trim()
             ?: ""
+
+        // Ignore WhatsApp's own "You:" / self-reply notification echo (never drop real sender messages)
+        val isWhatsApp = pkg == "com.whatsapp" || pkg == "com.whatsapp.w4b"
+        if (isWhatsApp && (
+                title.equals("you", ignoreCase = true) ||
+                title.equals("आप", ignoreCase = true) ||
+                text.startsWith("you:", ignoreCase = true) ||
+                text.startsWith("आप:", ignoreCase = true)
+            )
+        ) {
+            Log.d(TAG, "🤫 Skipping WhatsApp self-reply echo: title='$title'")
+            return
+        }
+
+        // 1. Sirf total Silent / DND mode mein voice notification mat batao (auto-reply still runs when locked)
+        val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
+        if (audioManager.ringerMode == AudioManager.RINGER_MODE_SILENT) {
+            if (isWhatsApp) {
+                trySendWhatsAppAwayAutoReply(sbn, title, text)
+            }
+            Log.d(TAG, "🔕 Phone completely silent — skipping voice notification")
+            return
+        }
 
         // ── Emergency 'help max' trigger check ──
         if (HelpMaxEmergencyManager.isHelpMaxCommand(this, text)) {
@@ -446,7 +455,11 @@ class MJNotificationListener : NotificationListenerService() {
         }
 
         Log.d(TAG, "📬 Notification from $appName: $title - $text")
+        // Hand off incoming notification to be read FIRST, then trigger WhatsApp auto-reply if locked
         onNotificationReceived?.invoke(appName, title, text)
+        if (isWhatsApp) {
+            trySendWhatsAppAwayAutoReply(sbn, title, text)
+        }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
@@ -526,7 +539,9 @@ class MJNotificationListener : NotificationListenerService() {
             // Only auto-reply when the phone is LOCKED (never when unlocked)
             val powerManager = getSystemService(POWER_SERVICE) as PowerManager
             val keyguardManager = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
-            if (!keyguardManager.isKeyguardLocked) {
+            val isLocked = keyguardManager.isKeyguardLocked ||
+                (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP_MR1 && keyguardManager.isDeviceLocked)
+            if (!isLocked) {
                 Log.d(TAG, "🔓 Phone is unlocked — skipping WhatsApp away auto-reply")
                 return
             }
@@ -557,14 +572,23 @@ class MJNotificationListener : NotificationListenerService() {
                 return
             }
 
-            // Find inline RemoteInput reply action
-            val actions = sbn.notification.actions ?: return
-            val replyAction = actions.firstOrNull { action ->
+            // Find inline RemoteInput reply action in BOTH standard actions AND WearableExtender actions
+            val standardActions = sbn.notification.actions?.toList().orEmpty()
+            val wearableActions = try {
+                Notification.WearableExtender(sbn.notification).actions.orEmpty()
+            } catch (_: Exception) {
+                emptyList()
+            }
+            val allActions = standardActions + wearableActions
+            if (allActions.isEmpty()) return
+
+            val replyKeywords = listOf("reply", "respond", "answer", "उत्तर", "जवाब", "प्रत्युत्तर", "பதில்", "సమాధానం", "উত্তর", "જવાબ")
+            val replyAction = allActions.firstOrNull { action ->
                 val hasRemoteInput = action.remoteInputs != null && action.remoteInputs.isNotEmpty()
                 val actionTitle = action.title?.toString()?.lowercase() ?: ""
                 hasRemoteInput && action.actionIntent != null &&
-                    (actionTitle.contains("reply") || actionTitle.contains("उत्तर") || actionTitle.contains("जवाब"))
-            } ?: actions.firstOrNull { action ->
+                    replyKeywords.any { actionTitle.contains(it) }
+            } ?: allActions.firstOrNull { action ->
                 action.remoteInputs != null && action.remoteInputs.isNotEmpty() && action.actionIntent != null
             } ?: return
 
@@ -590,6 +614,7 @@ class MJNotificationListener : NotificationListenerService() {
                 PowerManager.PARTIAL_WAKE_LOCK,
                 "Max::WhatsAppAwayReplyWakeLock"
             )
+            wakeLock.setReferenceCounted(false)
             wakeLock.acquire(5_000L)
             try {
                 val remoteInputs = replyAction.remoteInputs
@@ -609,7 +634,8 @@ class MJNotificationListener : NotificationListenerService() {
                 }
 
                 replyAction.actionIntent.send(applicationContext, 0, replyIntent)
-                recordPendingWhatsAppAutoReply(prefs, title, text, replyMessage)
+                val allSenders = recordPendingWhatsAppAutoReply(prefs, title, text, replyMessage)
+                postAutoReplySummaryNotification(allSenders)
                 Log.i(TAG, "✅ Sent WhatsApp away auto-reply to '$title': \"$replyMessage\"")
             } finally {
                 if (wakeLock.isHeld) wakeLock.release()
@@ -624,10 +650,10 @@ class MJNotificationListener : NotificationListenerService() {
         sender: String,
         incomingMessage: String,
         sentReply: String
-    ) {
-        try {
+    ): List<String> {
+        return try {
             val cleanSender = sender.trim()
-            if (cleanSender.isBlank()) return
+            if (cleanSender.isBlank()) return emptyList()
 
             val existing = try {
                 org.json.JSONArray(prefs.pendingWhatsAppAutoReplies)
@@ -672,9 +698,75 @@ class MJNotificationListener : NotificationListenerService() {
             }
 
             prefs.pendingWhatsAppAutoReplies = finalArray.toString()
+            val senderNames = mutableListOf<String>()
+            for (i in 0 until finalArray.length()) {
+                val s = finalArray.optJSONObject(i)?.optString("sender")?.trim().orEmpty()
+                if (s.isNotBlank() && senderNames.none { it.equals(s, ignoreCase = true) }) {
+                    senderNames.add(s)
+                }
+            }
             Log.d(TAG, "📝 Recorded pending WhatsApp auto-reply for '$cleanSender' (total=${finalArray.length()})")
+            senderNames
         } catch (e: Exception) {
             Log.e(TAG, "❌ Failed to record pending WhatsApp auto-reply: ${e.message}")
+            emptyList()
+        }
+    }
+
+    private fun postAutoReplySummaryNotification(senders: List<String>) {
+        if (senders.isEmpty()) return
+        try {
+            val channelId = "max_proactive_channel"
+            val nm = getSystemService(NOTIFICATION_SERVICE) as? android.app.NotificationManager ?: return
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                val channel = android.app.NotificationChannel(
+                    channelId,
+                    "MAX Check-ins",
+                    android.app.NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "MAX alerts and WhatsApp auto-reply summaries"
+                    enableVibration(false)
+                }
+                nm.createNotificationChannel(channel)
+            }
+            val title = if (senders.size == 1) {
+                "WhatsApp Auto-Reply sent to ${senders[0]}"
+            } else {
+                "WhatsApp Auto-Replies sent (${senders.size})"
+            }
+            val body = if (senders.size == 1) {
+                "Jab phone lock tha tab ${senders[0]} ka message aaya tha. Auto-reply de diya gaya hai."
+            } else {
+                val namesText = if (senders.size == 2) {
+                    "${senders[0]} aur ${senders[1]}"
+                } else {
+                    senders.dropLast(1).joinToString(", ") + " aur " + senders.last()
+                }
+                "Jab phone lock tha tab $namesText ke messages aaye thay. Sabko auto-reply de diya gaya hai."
+            }
+            val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val pendingIntent = android.app.PendingIntent.getActivity(
+                this,
+                2005,
+                launchIntent,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+            )
+            val notif = androidx.core.app.NotificationCompat.Builder(this, channelId)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(body))
+                .setSmallIcon(com.max.assistant.R.drawable.ic_notification_vash)
+                .setColor(0xFFF3C64F.toInt())
+                .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+                .build()
+            nm.notify(2005, notif)
+            Log.i(TAG, "📲 Immediate WhatsApp auto-reply summary notification posted: '$title'")
+        } catch (e: Exception) {
+            Log.e(TAG, "❌ Failed to post immediate auto-reply notification: ${e.message}")
         }
     }
 
