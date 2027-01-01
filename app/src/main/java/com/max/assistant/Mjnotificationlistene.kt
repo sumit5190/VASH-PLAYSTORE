@@ -143,7 +143,9 @@ class MJNotificationListener : NotificationListenerService() {
                 "incoming call", "incoming voice call", "incoming video call",
                 "phone", "call", "ongoing call", "ringing", "dialing",
                 "in-call", "voice call", "video call", "calling", "unknown",
-                "unknown caller", "private number", "इनकमिंग कॉल", "कॉल"
+                "unknown caller", "private number", "इनकमिंग कॉल", "इनकमिंग वॉइस कॉल", "कॉल",
+                "sim 1", "sim 2", "sim1", "sim2", "mobile", "मोबाइल", "work", "home",
+                "jio", "airtel", "vi", "bsnl", "vodafone", "idea", "jio 4g", "jio 5g", "airtel 5g"
             )
 
             for (sbn in candidates) {
@@ -254,11 +256,15 @@ class MJNotificationListener : NotificationListenerService() {
         private data class NotificationRecord(
             val title: String,
             val text: String,
+            val postTime: Long,
             val timestamp: Long
         )
 
         private val recentNotifications = ConcurrentHashMap<String, NotificationRecord>()
-        private const val DEDUP_WINDOW_MS = 2_000L
+        private val recentContentTimes = ConcurrentHashMap<String, Long>()
+        // 5-minute dedup window prevents Android/OEM screen-on re-posts from repeating the same unread notification
+        private const val DEDUP_WINDOW_MS = 5 * 60 * 1000L
+        private const val CONTENT_DEDUP_WINDOW_MS = 90 * 1000L
 
         private val whatsAppAutoReplyTimes = ConcurrentHashMap<String, Long>()
         private const val WHATSAPP_AUTO_REPLY_COOLDOWN_MS = 5 * 60 * 1000L
@@ -281,7 +287,12 @@ class MJNotificationListener : NotificationListenerService() {
         // Never read or announce our own app's notifications (Max / Nova / server alerts / check-ins)
         if (pkg == packageName) return
 
-        // Intercept regular call notifications for instant accept/reject capability
+        // Strict consent gate: do NOT process any notification unless the user explicitly agreed
+        // on the full-screen Notification Access prominent disclosure.
+        val prefs = AppPreferences.getInstance(this)
+        if (!prefs.notificationConsentGranted) return
+
+        // Intercept regular call notifications for caller-name announcement ONLY (no auto-answer)
         val isCallCategory = sbn.notification.category == Notification.CATEGORY_CALL
         val isDialerPkg = pkg in MJAccessibilityService.DIALER_PACKAGES
         val hasCallActions = sbn.notification.actions?.any { a ->
@@ -292,6 +303,7 @@ class MJNotificationListener : NotificationListenerService() {
         if ((isCallCategory || isDialerPkg || hasCallActions) && pkg != "com.whatsapp" && pkg != "com.whatsapp.w4b") {
             Log.d(TAG, "📞 Regular Incoming Call Notification Detected: pkg=$pkg, key=$key")
             activePhoneCallNotification = sbn
+            CallReceiver.onCallerNotificationUpdated(applicationContext)
         }
 
         if (pkg in IGNORED_PACKAGES) return
@@ -403,13 +415,16 @@ class MJNotificationListener : NotificationListenerService() {
             return
         }
 
-        // 1. Sirf total Silent / DND mode mein voice notification mat batao (auto-reply still runs on background thread when screen is off & locked)
+        // 1. In total Silent / DND mode, skip voice announcement (auto-reply is permanently disabled)
         val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
         if (audioManager.ringerMode == AudioManager.RINGER_MODE_SILENT) {
-            if (isWhatsApp) {
-                autoReplyExecutor.execute { trySendWhatsAppAwayAutoReply(sbn, title, text) }
-            }
             Log.d(TAG, "🔕 Phone completely silent — skipping voice notification")
+            return
+        }
+
+        // 2. Block OTP, verification codes, banking, UPI, payment, password & authenticator alerts on-device
+        if (SensitiveNotificationFilter.isSensitive(pkg, title, text)) {
+            Log.i(TAG, "🔒 Sensitive/OTP/banking notification blocked on-device (pkg=$pkg)")
             return
         }
 
@@ -440,18 +455,36 @@ class MJNotificationListener : NotificationListenerService() {
             return
         }
 
-        // 4. Key-based and Content-based deduplication to prevent double/multiple voice callouts
+        // 4. Key-based, postTime-based, and content-based deduplication to stop repeat announcements
+        //    (especially when turning the phone screen ON or when apps silently refresh unread notifications).
         val now = System.currentTimeMillis()
+        val postTime = sbn.postTime
+        val isAlertOnce = (sbn.notification.flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0
         val existing = recentNotifications[key]
-        if (existing != null && existing.title == title && existing.text == text && (now - existing.timestamp) < DEDUP_WINDOW_MS) {
-            Log.d(TAG, "🔁 Duplicate notification update skipped: $key")
+        if (existing != null && existing.title == title && existing.text == text) {
+            val samePostTime = postTime > 0L && postTime == existing.postTime
+            val withinKeyWindow = (now - existing.timestamp) < DEDUP_WINDOW_MS
+            if (samePostTime || isAlertOnce || withinKeyWindow) {
+                Log.d(TAG, "🔁 Duplicate/refreshed notification skipped: key=$key samePostTime=$samePostTime alertOnce=$isAlertOnce")
+                return
+            }
+        }
+        val contentKey = "$pkg|$title|$text"
+        val lastContentTime = recentContentTimes[contentKey]
+        if (lastContentTime != null && (now - lastContentTime) < CONTENT_DEDUP_WINDOW_MS) {
+            Log.d(TAG, "🔁 Duplicate notification content skipped: $pkg")
             return
         }
-        recentNotifications[key] = NotificationRecord(title, text, now)
+        recentNotifications[key] = NotificationRecord(title, text, postTime, now)
+        recentContentTimes[contentKey] = now
 
-        if (recentNotifications.size > 100) {
+        if (recentNotifications.size > 200) {
             val cutoff = now - DEDUP_WINDOW_MS
             recentNotifications.entries.removeAll { it.value.timestamp < cutoff }
+        }
+        if (recentContentTimes.size > 200) {
+            val cutoff = now - CONTENT_DEDUP_WINDOW_MS
+            recentContentTimes.entries.removeAll { it.value < cutoff }
         }
 
         val appName = try {
@@ -461,13 +494,19 @@ class MJNotificationListener : NotificationListenerService() {
             pkg.substringAfterLast(".")
         }
 
-        Log.d(TAG, "📬 Notification from $appName: $title - $text")
-        // Notification announcement runs as normal, untouched.
-        onNotificationReceived?.invoke(appName, title, text)
-        // WhatsApp auto-reply runs independently on a separate background thread (only when screen is off & locked).
-        if (isWhatsApp) {
-            autoReplyExecutor.execute { trySendWhatsAppAwayAutoReply(sbn, title, text) }
+        // Data minimization: send ONLY sender name and app name by default.
+        // Message text is forwarded ONLY when the user explicitly turns on "Read messages aloud".
+        val safeTitle = SensitiveNotificationFilter.sanitizeForPrompt(title, maxLength = 80)
+        val safeAppName = SensitiveNotificationFilter.sanitizeForPrompt(appName, maxLength = 60)
+        val safeBody = if (prefs.readMessageTextAloud) {
+            SensitiveNotificationFilter.sanitizeForPrompt(text, maxLength = 180)
+        } else {
+            ""
         }
+
+        Log.d(TAG, "📬 Notification from $safeAppName (bodyIncluded=${safeBody.isNotEmpty()})")
+        // Announcement-only: NO auto-reply and NO auto-answer.
+        onNotificationReceived?.invoke(safeAppName, safeTitle, safeBody)
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
@@ -494,7 +533,7 @@ class MJNotificationListener : NotificationListenerService() {
                 val extras = sbn.notification.extras
                 val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
                 val text = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim() ?: ""
-                recentNotifications[key] = NotificationRecord(title, text, now)
+                recentNotifications[key] = NotificationRecord(title, text, sbn.postTime, now)
             }
             Log.d(TAG, "✅ Seeded ${recentNotifications.size} existing notifications, will not announce these")
         } catch (e: Exception) {

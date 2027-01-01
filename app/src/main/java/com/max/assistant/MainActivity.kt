@@ -882,22 +882,50 @@ fun AppRoot(
             },
             label = "root_nav"
         ) { s ->
+        var forcePermissionsOnboarding by remember { mutableStateOf(false) }
+
+        fun needsPostLoginPermissionsCheck(): Boolean {
+            val corePerms = mutableListOf(
+                Manifest.permission.RECORD_AUDIO,
+                Manifest.permission.CAMERA,
+                Manifest.permission.READ_CONTACTS,
+                Manifest.permission.READ_PHONE_STATE,
+                Manifest.permission.CALL_PHONE,
+                Manifest.permission.ANSWER_PHONE_CALLS
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                corePerms.add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            val missingRuntimePerm = corePerms.any { perm ->
+                ContextCompat.checkSelfPermission(context, perm) != PackageManager.PERMISSION_GRANTED
+            }
+            val missingCoreConsent = !prefs.aiDataConsentGranted
+            return missingRuntimePerm || missingCoreConsent
+        }
+
+        fun resolveAfterLoginOrSplash(): AppScreen {
+            return when {
+                !prefs.isLoggedIn -> AppScreen.LOGIN
+                !prefs.hasSelectedInitialPlan -> AppScreen.CHOOSE_PLAN
+                !isOnboardingComplete(context) -> {
+                    forcePermissionsOnboarding = false
+                    AppScreen.ONBOARDING
+                }
+                needsPostLoginPermissionsCheck() -> {
+                    forcePermissionsOnboarding = true
+                    AppScreen.ONBOARDING
+                }
+                else -> AppScreen.MAIN
+            }
+        }
+
         when (s) {
             AppScreen.SPLASH -> SplashScreen {
-                screen = when {
-                    !prefs.isLoggedIn -> AppScreen.LOGIN
-                    !prefs.hasSelectedInitialPlan -> AppScreen.CHOOSE_PLAN
-                    !isOnboardingComplete(context) -> AppScreen.ONBOARDING
-                    else -> AppScreen.MAIN
-                }
+                screen = resolveAfterLoginOrSplash()
             }
 
             AppScreen.LOGIN -> LoginScreen {
-                screen = when {
-                    !prefs.hasSelectedInitialPlan -> AppScreen.CHOOSE_PLAN
-                    !isOnboardingComplete(context) -> AppScreen.ONBOARDING
-                    else -> AppScreen.MAIN
-                }
+                screen = resolveAfterLoginOrSplash()
             }
 
             AppScreen.CHOOSE_PLAN -> {
@@ -910,14 +938,18 @@ fun AppRoot(
                 ChoosePlanScreen(
                     onBackClick = goBackToLogin,
                     onPlanSelectedAndReady = {
-                        screen = if (isOnboardingComplete(context)) AppScreen.MAIN else AppScreen.ONBOARDING
+                        screen = resolveAfterLoginOrSplash()
                     }
                 )
             }
 
             AppScreen.ONBOARDING -> OnboardingScreen(
+                startAtPermissionsOnly = forcePermissionsOnboarding,
                 onBackToPlans = { screen = AppScreen.CHOOSE_PLAN },
-                onComplete = { screen = AppScreen.MAIN }
+                onComplete = {
+                    forcePermissionsOnboarding = false
+                    screen = AppScreen.MAIN
+                }
             )
 
             AppScreen.MAIN -> MainShell(

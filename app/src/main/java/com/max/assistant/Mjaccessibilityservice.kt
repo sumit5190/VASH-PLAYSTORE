@@ -70,6 +70,11 @@ class MJAccessibilityService : AccessibilityService() {
             "com.vivo.incallui",
             "com.vivo.phone",
             "com.vivo.dialer",
+            "com.vivo.contacts",
+            "com.vivo.smartanswer",
+            "com.android.contacts",
+            "com.google.android.contacts",
+            "com.samsung.android.contacts",
             "com.realme.dialer",
             "com.oppo.dialer",
             "com.oneplus.incallui",
@@ -232,6 +237,13 @@ class MJAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         // Without explicit saved consent, service reads and does nothing.
         if (!hasConsent(applicationContext)) return
+        // Play-Store-safe instant caller name detection: when a call is ringing and the
+        // dialer / heads-up call window appears, immediately read the caller name or number.
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            CallReceiver.isRingingOrOffhook()
+        ) {
+            CallReceiver.onCallerNotificationUpdated(applicationContext)
+        }
     }
 
     override fun onInterrupt() {
@@ -1008,6 +1020,214 @@ class MJAccessibilityService : AccessibilityService() {
             emptyList()
         }
         return (windowRoots + listOfNotNull(rootInActiveWindow)).distinct()
+    }
+
+    /**
+     * Reads the incoming caller's name or number directly from the active Dialer screen
+     * or heads-up call banner via Accessibility. Works on Android 9+ without READ_CALL_LOG
+     * or NotificationListenerService (which was removed for Play Store compliance).
+     */
+    fun getIncomingCallerNameFromScreen(context: android.content.Context): String? {
+        return try {
+            val allRoots = getAllInteractiveRoots()
+            val callRoots = allRoots.filter { root ->
+                val pkg = root.packageName?.toString()?.lowercase() ?: ""
+                if (pkg.isBlank() || pkg == "com.whatsapp" || pkg == "com.whatsapp.w4b" || pkg == context.packageName.lowercase()) {
+                    return@filter false
+                }
+                pkg in DIALER_PACKAGES ||
+                    pkg == "com.android.systemui" ||
+                    pkg.contains("incall") ||
+                    pkg.contains("dialer") ||
+                    pkg.contains("telecom") ||
+                    pkg.contains("phone") ||
+                    pkg.contains("caller") ||
+                    pkg.contains("contacts")
+            }
+            // Universal fallback: include any other visible window (covers unknown OEM dialers / custom call apps)
+            val candidateRoots = if (callRoots.isNotEmpty()) {
+                callRoots
+            } else {
+                allRoots.filter { root ->
+                    val pkg = root.packageName?.toString()?.lowercase() ?: ""
+                    pkg.isNotBlank() && pkg != "com.whatsapp" && pkg != "com.whatsapp.w4b" && pkg != context.packageName.lowercase()
+                }
+            }
+            if (candidateRoots.isEmpty()) {
+                Log.d(TAG, "📞 getIncomingCallerNameFromScreen: no windows (allWindows=${allRoots.map { it.packageName }})")
+                return null
+            }
+
+            val ignoreSet = setOf(
+                "incoming call", "incoming voice call", "incoming video call",
+                "calling", "calling...", "ringing", "dialing", "phone", "call",
+                "voice call", "video call", "answer", "accept", "decline", "reject",
+                "dismiss", "reply", "message", "messages", "remind me", "remind",
+                "swipe up to answer", "swipe down to reject", "swipe to answer",
+                "swipe up", "swipe down", "slide to answer", "send sms",
+                "unknown", "unknown caller", "private number", "mobile", "home", "work",
+                "sim 1", "sim 2", "sim1", "sim2", "jio", "airtel", "vi", "bsnl",
+                "jio 4g", "jio 5g", "airtel 5g", "india", "wifi calling", "hd",
+                "volte", "mute", "speaker", "keypad", "hold", "add call", "end",
+                "hang up", "record", "notes", "more", "screen call", "screening",
+                "इनकमिंग कॉल", "इनकमिंग वॉइस कॉल", "उत्तर दें", "अस्वीकार करें", "मोबाइल", "कॉल"
+            )
+
+            fun cleanCandidate(raw: String?): String? {
+                if (raw.isNullOrBlank()) return null
+                val cleaned = raw.trim()
+                    .replace(Regex("(?i)^(incoming\\s+(voice\\s+|video\\s+)?call\\s*(from)?\\s*[:\\-]?\\s*)"), "")
+                    .replace(Regex("(?i)\\s*(is calling|calling\\.{0,3})$"), "")
+                    .trim()
+                if (cleaned.length < 2 || cleaned.length > 60) return null
+                val lower = cleaned.lowercase()
+                if (lower in ignoreSet) return null
+                // Skip call timers (e.g. "00:12") or pure battery/status text
+                if (Regex("^\\d{1,2}:\\d{2}(:\\d{2})?$").matches(cleaned)) return null
+                if (lower.contains("swipe") || lower.contains("answer") || lower.contains("decline") || lower.contains("reject")) return null
+                if (lower.contains("remind") || lower.contains("screen call") || lower.contains("calling via")) return null
+                return cleaned
+            }
+
+            fun resolveIfPhone(text: String): String {
+                val digits = text.filter { it.isDigit() || it == '+' }
+                val looksLikeNumber = digits.length >= 7 &&
+                    text.all { it.isDigit() || it == '+' || it == ' ' || it == '-' || it == '(' || it == ')' }
+                return if (looksLikeNumber) {
+                    CallReceiver.getContactName(context, digits) ?: CallReceiver.formatNumber(digits)
+                } else {
+                    text
+                }
+            }
+
+            val priorityIdSubstrings = listOf(
+                "contactgrid_contact_name",
+                "incall_caller_name",
+                "incall_contact_name",
+                "tv_caller_name",
+                "caller_name",
+                "caller_text",
+                "call_name",
+                "contact_name",
+                "contact_name_text",
+                "display_name",
+                "primary_name",
+                "incoming_name",
+                "user_name",
+                "peer_name",
+                "phone_name",
+                "txt_name",
+                "tv_name",
+                "name_view",
+                "contactgrid_contact_number",
+                "incall_caller_number",
+                "caller_number",
+                "title"
+            )
+
+            // Pass 1: Known Dialer caller-name resource IDs (most accurate)
+            for (root in callRoots) {
+                val pkg = root.packageName?.toString() ?: ""
+                val isDialer = pkg in DIALER_PACKAGES
+                if (!isDialer) continue
+                val queue = ArrayDeque<AccessibilityNodeInfo>()
+                queue.add(root)
+                var visited = 0
+                while (queue.isNotEmpty() && visited < 300) {
+                    val node = queue.removeFirst()
+                    visited++
+                    val viewId = node.viewIdResourceName?.lowercase() ?: ""
+                    if (viewId.isNotEmpty() && priorityIdSubstrings.any { viewId.endsWith(":id/$it") || viewId.endsWith("/$it") || viewId.contains("caller_name") || viewId.contains("contactgrid_contact_name") || viewId.contains("incall_contact_name") }) {
+                        val candidate = cleanCandidate(node.text?.toString())
+                            ?: cleanCandidate(node.contentDescription?.toString())
+                        if (candidate != null) {
+                            val resolved = resolveIfPhone(candidate)
+                            Log.d(TAG, "📞 Caller resolved via Dialer viewId '$viewId': '$resolved'")
+                            return resolved
+                        }
+                    }
+                    for (i in 0 until node.childCount) {
+                        node.getChild(i)?.let { queue.add(it) }
+                    }
+                }
+            }
+
+            // Pass 2: Universal incoming call banner/card check (SystemUI + ANY unknown OEM dialer / caller ID app)
+            for (root in candidateRoots) {
+                val pkg = root.packageName?.toString() ?: ""
+                val isCallWindow = pkg in DIALER_PACKAGES || pkg == "com.android.systemui"
+                val texts = mutableListOf<String>()
+                var hasCallAction = false
+                val queue = ArrayDeque<AccessibilityNodeInfo>()
+                queue.add(root)
+                var visited = 0
+                while (queue.isNotEmpty() && visited < 320) {
+                    val node = queue.removeFirst()
+                    visited++
+                    val t = node.text?.toString()?.trim() ?: ""
+                    val d = node.contentDescription?.toString()?.trim() ?: ""
+                    val vid = node.viewIdResourceName?.lowercase() ?: ""
+                    val lowT = t.lowercase()
+                    val lowD = d.lowercase()
+                    if (lowT == "answer" || lowT == "decline" || lowT == "accept" || lowT == "reject" ||
+                        lowT == "pick up" || lowT == "hang up" || lowT == "उठाएँ" || lowT == "काटें" ||
+                        lowD == "answer" || lowD == "decline" || lowD == "accept" || lowD == "reject" ||
+                        lowD.contains("answer call") || lowD.contains("decline call") ||
+                        vid.contains("answer") || vid.contains("decline") || vid.contains("accept") ||
+                        vid.contains("reject") || vid.contains("end_call") ||
+                        lowT.contains("incoming call") || lowT.contains("इनकमिंग कॉल")
+                    ) {
+                        hasCallAction = true
+                    }
+                    if (t.isNotBlank() && node.className?.toString()?.contains("TextView", ignoreCase = true) == true) {
+                        texts.add(t)
+                    } else if (d.isNotBlank() && (vid.contains("title") || vid.contains("name") || vid.contains("caller"))) {
+                        texts.add(d)
+                    }
+                    for (i in 0 until node.childCount) {
+                        node.getChild(i)?.let { queue.add(it) }
+                    }
+                }
+                if (hasCallAction || (!isCallWindow && false)) {
+                    for (raw in texts) {
+                        val cleaned = cleanCandidate(raw) ?: continue
+                        val resolved = resolveIfPhone(cleaned)
+                        Log.d(TAG, "📞 Caller resolved via universal call UI ($pkg): '$resolved'")
+                        return resolved
+                    }
+                }
+            }
+
+            // Pass 3: First clean non-generic TextView in full-screen Dialer window
+            for (root in callRoots) {
+                val pkg = root.packageName?.toString() ?: ""
+                if (pkg !in DIALER_PACKAGES) continue
+                val queue = ArrayDeque<AccessibilityNodeInfo>()
+                queue.add(root)
+                var visited = 0
+                while (queue.isNotEmpty() && visited < 240) {
+                    val node = queue.removeFirst()
+                    visited++
+                    if (node.className?.toString()?.contains("TextView", ignoreCase = true) == true) {
+                        val cleaned = cleanCandidate(node.text?.toString())
+                        if (cleaned != null) {
+                            val resolved = resolveIfPhone(cleaned)
+                            Log.d(TAG, "📞 Caller resolved via Dialer TextView fallback: '$resolved'")
+                            return resolved
+                        }
+                    }
+                    for (i in 0 until node.childCount) {
+                        node.getChild(i)?.let { queue.add(it) }
+                    }
+                }
+            }
+
+            Log.d(TAG, "📞 getIncomingCallerNameFromScreen: no caller found (windows=${callRoots.map { it.packageName }})")
+            null
+        } catch (e: Exception) {
+            Log.w(TAG, "getIncomingCallerNameFromScreen error: ${e.message}")
+            null
+        }
     }
 
     fun performSwipe(startX: Float, startY: Float, endX: Float, endY: Float, durationMs: Long = 250L): Boolean {

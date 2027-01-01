@@ -1277,6 +1277,23 @@ fun SettingsScreen(
     var showLogoutConfirm by remember { mutableStateOf(false) }
     var isLoggingOutDirect by remember { mutableStateOf(false) }
     var showAccessibilityDisclosure by remember { mutableStateOf(false) }
+    var showNotificationDisclosure by remember { mutableStateOf(false) }
+    var showCallLogDisclosure by remember { mutableStateOf(false) }
+    var pendingNotifAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var readMessageTextAloud by remember { mutableStateOf(prefs.readMessageTextAloud) }
+    var hasCallLogPermission by remember {
+        mutableStateOf(
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.READ_CALL_LOG
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val callLogPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasCallLogPermission = granted
+    }
     var isClearingOnboarding by remember { mutableStateOf(false) }
     var deleteError by remember { mutableStateOf<String?>(null) }
 
@@ -3562,8 +3579,72 @@ fun SettingsScreen(
                                 )
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     ToolToggleRow(Icons.Outlined.DirectionsCar, "Driving Mode", "Auto-reject calls & SMS reply", toolDrivingMode, { toolDrivingMode = it; prefs.toolDrivingMode = it }, HeroOrange, locked = !isProOrMax, lockBadge = "STANDARD+", onLockedClick = onOpenSubscription)
-                                    ToolToggleRow(Icons.Outlined.Phone, "Call Announce", "Incoming calls notification", toolCallAnnounce, { toolCallAnnounce = it; prefs.toolCallAnnounce = it }, HeroGreen, locked = isFreePlan, lockBadge = "BASIC+", onLockedClick = onOpenSubscription)
-                                    ToolToggleRow(Icons.Outlined.Notifications, "Notifications", "App notifications reader", toolNotifications, { toolNotifications = it; prefs.toolNotifications = it }, HeroPink, locked = isFreePlan, lockBadge = "BASIC+", onLockedClick = onOpenSubscription)
+                                    ToolToggleRow(
+                                        Icons.Outlined.Phone,
+                                        "Call Announce",
+                                        "Announce incoming caller name (off by default, no auto-answer)",
+                                        toolCallAnnounce,
+                                        { enabled ->
+                                            if (enabled && !prefs.notificationConsentGranted) {
+                                                pendingNotifAction = {
+                                                    toolCallAnnounce = true
+                                                    prefs.toolCallAnnounce = true
+                                                }
+                                                showNotificationDisclosure = true
+                                            } else {
+                                                toolCallAnnounce = enabled
+                                                prefs.toolCallAnnounce = enabled
+                                            }
+                                        },
+                                        HeroGreen,
+                                        locked = isFreePlan,
+                                        lockBadge = "BASIC+",
+                                        onLockedClick = onOpenSubscription
+                                    )
+                                    ToolToggleRow(
+                                        Icons.Outlined.Notifications,
+                                        "Notifications",
+                                        "Announce sender & app name (off by default, no auto-reply)",
+                                        toolNotifications,
+                                        { enabled ->
+                                            if (enabled && !prefs.notificationConsentGranted) {
+                                                pendingNotifAction = {
+                                                    toolNotifications = true
+                                                    prefs.toolNotifications = true
+                                                }
+                                                showNotificationDisclosure = true
+                                            } else {
+                                                toolNotifications = enabled
+                                                prefs.toolNotifications = enabled
+                                            }
+                                        },
+                                        HeroPink,
+                                        locked = isFreePlan,
+                                        lockBadge = "BASIC+",
+                                        onLockedClick = onOpenSubscription
+                                    )
+                                    ToolToggleRow(
+                                        Icons.Outlined.VolumeUp,
+                                        "Read messages aloud",
+                                        "When ON, message text is sent to Google Gemini to speak aloud (OTP & banking blocked)",
+                                        readMessageTextAloud,
+                                        { enabled ->
+                                            if (enabled && !prefs.notificationConsentGranted) {
+                                                pendingNotifAction = {
+                                                    readMessageTextAloud = true
+                                                    prefs.readMessageTextAloud = true
+                                                }
+                                                showNotificationDisclosure = true
+                                            } else {
+                                                readMessageTextAloud = enabled
+                                                prefs.readMessageTextAloud = enabled
+                                            }
+                                        },
+                                        HeroPink,
+                                        locked = isFreePlan,
+                                        lockBadge = "BASIC+",
+                                        onLockedClick = onOpenSubscription
+                                    )
                                     val notifColors = LocalAppColors.current
                                     Column(
                                         modifier = Modifier
@@ -3572,27 +3653,10 @@ fun SettingsScreen(
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Text(
-                                            text = "Notification Read Mode",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = notifColors.textDark
-                                        )
-                                        LiquidSegmented(
-                                            selectedIndex = if (notificationReadMode == "all") 1 else 0,
-                                            onSelect = { idx ->
-                                                val mode = if (idx == 1) "all" else "heading"
-                                                notificationReadMode = mode
-                                                prefs.notificationReadMode = mode
-                                            },
-                                            leftLabel = "Heading Only",
-                                            rightLabel = "Speak All",
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                        Text(
-                                            text = if (notificationReadMode == "all") {
-                                                "Max/Nova notification ki heading aur andar ka poora message dono read karega."
+                                            text = if (readMessageTextAloud) {
+                                                "Message text is enabled: caller/sender name, app name, and message text are sent to Google Gemini (OTP & banking blocked)."
                                             } else {
-                                                "Max/Nova sirf notification ki heading (title) bolega — andar ka message nahi padhega."
+                                                "Only caller/sender name and app name are sent to Google Gemini. Message text stays on-device."
                                             },
                                             fontSize = 11.sp,
                                             color = notifColors.textMuted,
@@ -4415,10 +4479,30 @@ fun SettingsScreen(
                                 )
                                 PermissionShortcutRow(
                                     title = "Notification Access",
-                                    subtitle = "Required for reading incoming messages & WhatsApp calls",
-                                    isGranted = isNotifAccessOn,
+                                    subtitle = "Optional — announce caller/sender & app name with Gemini voice (off by default)",
+                                    isGranted = isNotifAccessOn && prefs.notificationConsentGranted,
                                     onClick = {
-                                        context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                        if (isNotifAccessOn && prefs.notificationConsentGranted) {
+                                            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                        } else {
+                                            pendingNotifAction = null
+                                            showNotificationDisclosure = true
+                                        }
+                                    }
+                                )
+                                PermissionShortcutRow(
+                                    title = "Call Log / Caller ID Access",
+                                    subtitle = "Optional — read incoming phone number on Android 9+ to announce saved contact name",
+                                    isGranted = hasCallLogPermission && prefs.callLogConsentGranted,
+                                    onClick = {
+                                        if (hasCallLogPermission && prefs.callLogConsentGranted) {
+                                            context.startActivity(
+                                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            )
+                                        } else {
+                                            showCallLogDisclosure = true
+                                        }
                                     }
                                 )
                                 PermissionShortcutRow(
@@ -4582,6 +4666,48 @@ fun SettingsScreen(
                 onLanguageChanged(it)
                 OnboardingSyncManager.saveFullUserDetailsBackground(context)
                 showLanguageDialog = false
+            }
+        )
+    }
+
+    if (showCallLogDisclosure) {
+        CallLogDisclosureDialog(
+            onAgree = {
+                prefs.callLogConsentGranted = true
+                prefs.callLogConsentTimestampMs = System.currentTimeMillis()
+                showCallLogDisclosure = false
+                callLogPermissionLauncher.launch(android.Manifest.permission.READ_CALL_LOG)
+            },
+            onDecline = {
+                prefs.callLogConsentGranted = false
+                showCallLogDisclosure = false
+            }
+        )
+    }
+
+    if (showNotificationDisclosure) {
+        NotificationAccessDisclosureDialog(
+            onAgree = {
+                prefs.notificationConsentGranted = true
+                prefs.notificationConsentTimestampMs = System.currentTimeMillis()
+                showNotificationDisclosure = false
+                if (pendingNotifAction != null) {
+                    pendingNotifAction?.invoke()
+                    pendingNotifAction = null
+                } else {
+                    // When agreeing directly from Notification Access row, enable both announcements
+                    // (message body text stays OFF unless separately enabled).
+                    toolCallAnnounce = true
+                    prefs.toolCallAnnounce = true
+                    toolNotifications = true
+                    prefs.toolNotifications = true
+                }
+                context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            },
+            onDecline = {
+                prefs.notificationConsentGranted = false
+                showNotificationDisclosure = false
+                pendingNotifAction = null
             }
         )
     }

@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.AutomaticGainControl
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
@@ -57,6 +58,13 @@ enum class VoiceAuthDialogMode {
     VERIFY_TEST
 }
 
+private data class VoiceEnrollPrompt(
+    val phrase: String,
+    val volumeLabel: String,
+    val persona: String, // "max" or "nova"
+    val hint: String
+)
+
 @Composable
 fun VoiceAuthSetupDialog(
     mode: VoiceAuthDialogMode = VoiceAuthDialogMode.ENROLL,
@@ -106,21 +114,21 @@ fun VoiceAuthSetupContent(
     val prompts = remember(isMaxPlan) {
         if (isMaxPlan) {
             listOf(
-                "Hello Max (normal aawaz mein)",
-                "Max (dheere se / softly bolo)",
-                "Hello Nova (normal aawaz mein)",
-                "Nova (dheere se / softly bolo)",
-                "Hello Nova, aaj ka weather kaisa hai? (normal)",
-                "Hello Max (thoda tez / door se bolo!)",
-                "Nova (tez aawaz / door se bolo!)"
+                VoiceEnrollPrompt("Max", "NORMAL VOICE", "max", "Normal aawaaz mein 'Max' bolein"),
+                VoiceEnrollPrompt("Max", "HIGH VOICE", "max", "Tez / high aawaaz mein 'Max' bolein"),
+                VoiceEnrollPrompt("Hello Max", "NORMAL VOICE", "max", "Normal aawaaz mein 'Hello Max' bolein"),
+                VoiceEnrollPrompt("Hello Max", "HIGH VOICE", "max", "Tez / high aawaaz mein 'Hello Max' bolein"),
+                VoiceEnrollPrompt("Nova", "NORMAL VOICE", "nova", "Normal aawaaz mein 'Nova' bolein"),
+                VoiceEnrollPrompt("Nova", "HIGH VOICE", "nova", "Tez / high aawaaz mein 'Nova' bolein"),
+                VoiceEnrollPrompt("Hello Nova", "NORMAL VOICE", "nova", "Normal aawaaz mein 'Hello Nova' bolein"),
+                VoiceEnrollPrompt("Hello Nova", "HIGH VOICE", "nova", "Tez / high aawaaz mein 'Hello Nova' bolein")
             )
         } else {
             listOf(
-                "Hello Max (normal aawaz mein)",
-                "Max (dheere se / softly bolo)",
-                "Hello Max, aaj ka weather kaisa hai? (normal)",
-                "Hello Max (thoda tez / door se bolo!)",
-                "Max (tez aawaz mein bolo!)"
+                VoiceEnrollPrompt("Max", "NORMAL VOICE", "max", "Normal aawaaz mein 'Max' bolein"),
+                VoiceEnrollPrompt("Max", "HIGH VOICE", "max", "Tez / high aawaaz mein 'Max' bolein"),
+                VoiceEnrollPrompt("Hello Max", "NORMAL VOICE", "max", "Normal aawaaz mein 'Hello Max' bolein"),
+                VoiceEnrollPrompt("Hello Max", "HIGH VOICE", "max", "Tez / high aawaaz mein 'Hello Max' bolein")
             )
         }
     }
@@ -143,6 +151,8 @@ fun VoiceAuthSetupContent(
 
     var stepIndex by remember { mutableIntStateOf(0) }
     val collectedEmbeddings = remember { mutableStateListOf<DualVoiceEmbedding>() }
+    val maxEmbeddings = remember { mutableStateListOf<DualVoiceEmbedding>() }
+    val novaEmbeddings = remember { mutableStateListOf<DualVoiceEmbedding>() }
     var isRecording by remember { mutableStateOf(false) }
     var isProcessing by remember { mutableStateOf(false) }
     var audioLevel by remember { mutableFloatStateOf(0f) }
@@ -214,6 +224,16 @@ fun VoiceAuthSetupContent(
                         AudioFormat.CHANNEL_IN_MONO,
                         AudioFormat.ENCODING_PCM_16BIT,
                         minBuf * 2
+                    ).takeIf { it.state == AudioRecord.STATE_INITIALIZED }
+                } catch (_: Exception) {
+                    null
+                } ?: try {
+                    AudioRecord(
+                        MediaRecorder.AudioSource.MIC,
+                        sampleRate,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT,
+                        minBuf * 2
                     )
                 } catch (_: Exception) {
                     null
@@ -222,6 +242,14 @@ fun VoiceAuthSetupContent(
                 if (recorder == null || recorder.state != AudioRecord.STATE_INITIALIZED) {
                     recorder?.release()
                     return@withContext ByteArray(0)
+                }
+
+                val agc = try {
+                    if (AutomaticGainControl.isAvailable()) {
+                        AutomaticGainControl.create(recorder.audioSessionId)?.apply { enabled = true }
+                    } else null
+                } catch (_: Exception) {
+                    null
                 }
 
                 val out = ByteArrayOutputStream()
@@ -245,7 +273,7 @@ fun VoiceAuthSetupContent(
                                 sumSq += (s * s).toDouble()
                             }
                             val rms = if (count > 0) sqrt(sumSq / count).toFloat() else 0f
-                            val norm = (rms / 4500f).coerceIn(0f, 1f)
+                            val norm = (rms / 1600f).coerceIn(0f, 1f)
                             withContext(Dispatchers.Main) {
                                 audioLevel = norm
                                 recordProgress = (elapsed.toFloat() / maxDurationMs.toFloat()).coerceIn(0f, 1f)
@@ -253,6 +281,7 @@ fun VoiceAuthSetupContent(
                         }
                     }
                 } finally {
+                    try { agc?.release() } catch (_: Exception) {}
                     try { recorder.stop() } catch (_: Exception) {}
                     try { recorder.release() } catch (_: Exception) {}
                 }
@@ -277,15 +306,26 @@ fun VoiceAuthSetupContent(
                 statusText = if (res.verified) "Voice Authenticated! (${(res.fusedScore * 100).toInt()}%)" else "Voice did not match. Please try again."
             } else {
                 val emb = VoiceAuthManager.extractEmbedding(context, pcmBytes, isolateLastUtterance = false)
-                if (emb.voicedSeconds < 0.35f || (emb.sherpa == null && emb.vosk == null)) {
-                    errorText = "Voice too short (${"%.1f".format(emb.voicedSeconds)}s). Please say the prompt clearly and try again."
+                if (emb.voicedSeconds < 0.20f || (emb.sherpa == null && emb.vosk == null)) {
+                    errorText = "Aawaaz bahut halki ya chhoti thi (${"%.1f".format(emb.voicedSeconds)}s). Kripya '${prompts[stepIndex].phrase}' thoda saaf bolein."
                     statusText = "Retry sample ${stepIndex + 1}"
                 } else {
                     collectedEmbeddings.add(emb)
+                    if (prompts[stepIndex].persona == "nova") {
+                        novaEmbeddings.add(emb)
+                    } else {
+                        maxEmbeddings.add(emb)
+                    }
                     if (stepIndex + 1 >= prompts.size) {
-                        statusText = "Saving your secure voice profile…"
-                        val saved = VoiceAuthManager.saveEnrollmentProfile(context, collectedEmbeddings.toList())
+                        statusText = "Saving your separate Max${if (isMaxPlan) " & Nova" else ""} voice profiles…"
+                        val saved = VoiceAuthManager.saveEnrollmentProfile(
+                            context = context,
+                            samples = collectedEmbeddings.toList(),
+                            maxSamples = maxEmbeddings.toList(),
+                            novaSamples = novaEmbeddings.toList()
+                        )
                         if (saved) {
+                            WakeWordService.activeInstance?.reloadWakeWordVocabulary()
                             isDone = true
                             statusText = "Voice Authentication Activated!"
                             onEnrollmentCompleted()
@@ -294,7 +334,7 @@ fun VoiceAuthSetupContent(
                         }
                     } else {
                         stepIndex++
-                        statusText = "Sample captured ✓ — now read sample ${stepIndex + 1}"
+                        statusText = "Sample captured ✓ — ab bolein: ${prompts[stepIndex].hint}"
                     }
                 }
             }
@@ -400,7 +440,11 @@ fun VoiceAuthSetupContent(
                         color = VaGreen
                     )
                     Text(
-                        text = "Ab \"Hello Max\"${if (isMaxPlan) " / \"Hello Nova\"" else ""} sirf aapki voice match hone par hi active hoga.",
+                        text = if (isMaxPlan) {
+                            "Ab \"Max\", \"Hello Max\" aur \"Nova\", \"Hello Nova\" dono normal aur high voice mein aapki alag-alag voiceprint se unlock honge."
+                        } else {
+                            "Ab \"Max\" aur \"Hello Max\" normal aur high voice mein sirf aapki voice match hone par hi active honge."
+                        },
                         fontSize = 12.5.sp,
                         color = VaText.copy(alpha = 0.85f),
                         textAlign = TextAlign.Center,
@@ -445,6 +489,7 @@ fun VoiceAuthSetupContent(
         }
 
         // Prompt Card
+        val currentPrompt = prompts.getOrNull(stepIndex)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -465,18 +510,63 @@ fun VoiceAuthSetupContent(
                 letterSpacing = 1.2.sp,
                 color = VaGoldSoft
             )
+            if (mode == VoiceAuthDialogMode.ENROLL && currentPrompt != null) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val personaColor = if (currentPrompt.persona == "nova") VaCyan else VaGold
+                    Box(
+                        modifier = Modifier
+                            .background(personaColor.copy(alpha = 0.16f), RoundedCornerShape(99.dp))
+                            .border(0.8.dp, personaColor.copy(alpha = 0.45f), RoundedCornerShape(99.dp))
+                            .padding(horizontal = 10.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = currentPrompt.persona.uppercase(),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = personaColor,
+                            letterSpacing = 1.sp
+                        )
+                    }
+                    val volColor = if (currentPrompt.volumeLabel.contains("HIGH")) VaRed else VaGreen
+                    Box(
+                        modifier = Modifier
+                            .background(volColor.copy(alpha = 0.14f), RoundedCornerShape(99.dp))
+                            .border(0.8.dp, volColor.copy(alpha = 0.40f), RoundedCornerShape(99.dp))
+                            .padding(horizontal = 10.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = currentPrompt.volumeLabel,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = volColor,
+                            letterSpacing = 0.8.sp
+                        )
+                    }
+                }
+            }
             Text(
-                text = if (mode == VoiceAuthDialogMode.ENROLL) {
-                    "\"${prompts[stepIndex]}\""
+                text = if (mode == VoiceAuthDialogMode.ENROLL && currentPrompt != null) {
+                    "\"${currentPrompt.phrase}\""
                 } else {
                     "\"Hello Max, testing my voice\""
                 },
-                fontSize = 18.sp,
+                fontSize = 24.sp,
                 fontWeight = FontWeight.Bold,
                 color = VaText,
                 textAlign = TextAlign.Center,
-                lineHeight = 24.sp
+                lineHeight = 30.sp
             )
+            if (mode == VoiceAuthDialogMode.ENROLL && currentPrompt != null) {
+                Text(
+                    text = currentPrompt.hint,
+                    fontSize = 12.5.sp,
+                    color = VaMuted,
+                    textAlign = TextAlign.Center
+                )
+            }
 
             // Live EQ bars
             Row(

@@ -50,23 +50,109 @@ class CallReceiver : BroadcastReceiver() {
             } else digitsOnly.ifBlank { number }
         }
 
-        // ContactsProvider se naam lookup
+        // ContactsProvider se naam lookup (handles +91, leading 0, spaces, dashes, and OEM PhoneLookup quirks)
         fun getContactName(context: Context, number: String): String? {
-            return try {
-                val uri = Uri.withAppendedPath(
-                    ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
-                    Uri.encode(number)
-                )
-                context.contentResolver.query(
-                    uri,
-                    arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME),
-                    null, null, null
-                )?.use { cursor ->
-                    if (cursor.moveToFirst()) cursor.getString(0) else null
+            val raw = number.trim()
+            if (raw.isBlank()) return null
+
+            val digitsWithPlus = raw.filter { it.isDigit() || it == '+' }
+            val digitsOnly = raw.filter { it.isDigit() }
+            val last10 = if (digitsOnly.length >= 10) digitsOnly.takeLast(10) else digitsOnly
+
+            val candidates = linkedSetOf<String>()
+            candidates.add(raw)
+            if (digitsWithPlus.isNotBlank()) candidates.add(digitsWithPlus)
+            if (last10.length >= 7) {
+                candidates.add(last10)
+                if (last10.length == 10) {
+                    candidates.add("+91$last10")
+                    candidates.add("0$last10")
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "Contact lookup failed: ${e.message}")
-                null
+            }
+
+            // 1. Fast PhoneLookup across normalized variants
+            for (candidate in candidates) {
+                try {
+                    val uri = Uri.withAppendedPath(
+                        ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
+                        Uri.encode(candidate)
+                    )
+                    context.contentResolver.query(
+                        uri,
+                        arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME),
+                        null, null, null
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val name = cursor.getString(0)?.trim()
+                            if (!name.isNullOrBlank()) {
+                                Log.d(TAG, "📞 Contact resolved via PhoneLookup: '$name'")
+                                return name
+                            }
+                        }
+                    }
+                } catch (e: SecurityException) {
+                    Log.e(TAG, "READ_CONTACTS permission missing for lookup: ${e.message}")
+                    return null
+                } catch (e: Exception) {
+                    Log.w(TAG, "PhoneLookup variant failed: ${e.message}")
+                }
+            }
+
+            // 2. Fallback: match last 10 digits directly against CommonDataKinds.Phone
+            if (last10.length >= 7) {
+                try {
+                    val suffixSelection = "${ContactsContract.CommonDataKinds.Phone.NUMBER} LIKE ?"
+                    val suffixPattern = "%${last10.takeLast(minOf(4, last10.length))}"
+                    context.contentResolver.query(
+                        ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                        arrayOf(
+                            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                            ContactsContract.CommonDataKinds.Phone.NUMBER
+                        ),
+                        suffixSelection,
+                        arrayOf(suffixPattern),
+                        null
+                    )?.use { cursor ->
+                        while (cursor.moveToNext()) {
+                            val dispName = cursor.getString(0)?.trim()
+                            val savedNum = cursor.getString(1)?.filter { it.isDigit() } ?: ""
+                            if (!dispName.isNullOrBlank() && savedNum.isNotBlank()) {
+                                val savedLast10 = if (savedNum.length >= 10) savedNum.takeLast(10) else savedNum
+                                if (savedLast10 == last10 || savedNum.endsWith(last10) || last10.endsWith(savedLast10)) {
+                                    Log.d(TAG, "📞 Contact resolved via Phone fallback: '$dispName'")
+                                    return dispName
+                                }
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Phone fallback lookup failed: ${e.message}")
+                }
+            }
+
+            Log.d(TAG, "📞 Contact not found for incoming number (len=${digitsOnly.length})")
+            return null
+        }
+
+        /**
+         * Called when a regular call notification arrives/updates after CALL_STATE_RINGING.
+         * If we had previously fallen back to "Unknown Caller", immediately update & re-announce
+         * with the real saved contact name.
+         */
+        fun onCallerNotificationUpdated(context: Context) {
+            if (lastState != TelephonyManager.CALL_STATE_RINGING) return
+            val existing = pendingCallName
+            if (!existing.isNullOrBlank() && existing != "Unknown Caller") return
+
+            val resolved = MJNotificationListener.getIncomingCallerNameFromNotification(context)
+                ?: MJAccessibilityService.instance?.getIncomingCallerNameFromScreen(context)
+            if (!resolved.isNullOrBlank() && resolved != "Unknown Caller") {
+                debounceJob?.cancel()
+                callHandled = true
+                pendingCallName = resolved
+                lastAnnouncedTime = System.currentTimeMillis()
+                Log.d(TAG, "📞 Late dialer notification resolved caller: '$resolved'")
+                onIncomingCall?.invoke(resolved, pendingCallNumber ?: "")
             }
         }
 
@@ -93,17 +179,18 @@ class CallReceiver : BroadcastReceiver() {
                 onIncomingCall?.invoke(name, rawNum)
             } else if (!callHandled) {
                 // On Android 9+/12+, EXTRA_INCOMING_NUMBER often arrives blank/delayed.
-                // Poll briefly (up to 900ms) for a second broadcast OR the dialer call notification
+                // Poll up to 1.8s for a second broadcast OR the dialer call notification
                 // so we announce the real contact name/number instead of "Unknown Caller".
                 debounceJob?.cancel()
                 val appCtx = context.applicationContext
                 debounceJob = coroutineScope.launch {
                     var resolvedFromNotif: String? = null
-                    repeat(6) {
+                    for (attempt in 0 until 16) {
                         delay(150)
                         if (callHandled || lastState != TelephonyManager.CALL_STATE_RINGING) return@launch
                         resolvedFromNotif = MJNotificationListener.getIncomingCallerNameFromNotification(appCtx)
-                        if (!resolvedFromNotif.isNullOrBlank()) return@repeat
+                            ?: MJAccessibilityService.instance?.getIncomingCallerNameFromScreen(appCtx)
+                        if (!resolvedFromNotif.isNullOrBlank()) break
                     }
                     if (!callHandled && lastState == TelephonyManager.CALL_STATE_RINGING) {
                         callHandled = true
@@ -111,7 +198,7 @@ class CallReceiver : BroadcastReceiver() {
                         pendingCallName = name
                         pendingCallNumber = ""
                         lastAnnouncedTime = System.currentTimeMillis()
-                        Log.d(TAG, "📞 Ringing (fallback after notification lookup): '$name'")
+                        Log.d(TAG, "📞 Ringing (after lookup): '$name' (a11yInstance=${MJAccessibilityService.instance != null}, a11yRaw=${MJAccessibilityService.isEnabledInSystemSettings(appCtx)}, consent=${MJAccessibilityService.hasConsent(appCtx)})")
                         onIncomingCall?.invoke(name, "")
                     }
                 }

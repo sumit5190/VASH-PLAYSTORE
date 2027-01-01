@@ -51,10 +51,10 @@ class AudioRecorderManager {
         private const val MAX_LOOKBACK_CHUNKS = 10 // 500ms lookback so word right after "Max" is never clipped
         private const val CONVERSATION_PRE_ROLL_CHUNKS = 6 // 300ms lookback buffer prior to speech onset
         private const val CONVERSATION_SILENCE_HANGOVER_FRAMES = 14 // ~700ms silence hangover delivered to Gemini server VAD
-        private const val WAKE_TARGET_RMS = 2800.0f
-        private const val MAX_WAKE_GAIN = 10.0f
-        private const val CONV_TARGET_RMS = 2600.0f
-        private const val MAX_CONV_GAIN = 6.0f
+        private const val WAKE_TARGET_RMS = 3800.0f
+        private const val MAX_WAKE_GAIN = 20.0f
+        private const val CONV_TARGET_RMS = 2800.0f
+        private const val MAX_CONV_GAIN = 8.0f
     }
 
     private var audioRecord: AudioRecord? = null
@@ -113,13 +113,13 @@ class AudioRecorderManager {
         maxGain: Float,
         targetRms: Float = 2400.0f
     ): ByteArray {
-        val desiredGain = if (rms in 18.0f..targetRms) {
+        val desiredGain = if (rms in 8.0f..targetRms) {
             (targetRms / rms).coerceIn(1.0f, maxGain)
         } else {
             1.0f
         }
-        // Responsive smoothing so the first syllable of a soft/far-field "Max" boosts cleanly
-        smoothedFarFieldGain = (smoothedFarFieldGain * 0.50f) + (desiredGain * 0.50f)
+        // Fast attack smoothing so the first syllable of a distant/soft "Max" or "Nova" boosts immediately
+        smoothedFarFieldGain = (smoothedFarFieldGain * 0.35f) + (desiredGain * 0.65f)
         if (smoothedFarFieldGain <= 1.08f) return src
 
         val out = ByteArray(bytesRead)
@@ -253,16 +253,21 @@ class AudioRecorderManager {
                                 bargeSumSq += (sample * sample).toDouble()
                             }
                             val bargeRms = if (sampleCount > 0) sqrt(bargeSumSq / sampleCount).toFloat() else 0f
-                            // Higher threshold + 8 sustained frames (~400ms) prevents loudspeaker echo from chopping AI voice
-                            // (echo in logs measured ~2700-5115 RMS, so 5800 RMS filters self-echo while keeping deliberate barge-in)
-                            val bargeThreshold = maxOf(adaptiveNoiseFloor * 6.0f, 5800.0f)
+                            // With hardware AEC active, a lower threshold lets normal-voice "ruk jao"/"stop"
+                            // interrupt instantly; without AEC, keep a higher threshold to avoid self-echo.
+                            val bargeThreshold = if (aec != null) {
+                                maxOf(adaptiveNoiseFloor * 4.5f, 3400.0f)
+                            } else {
+                                maxOf(adaptiveNoiseFloor * 5.5f, 4800.0f)
+                            }
+                            val requiredFrames = if (aec != null) 5 else 6
                             if (bargeRms >= bargeThreshold) {
                                 consecutiveBargeInFrames++
-                                if (consecutiveBargeInFrames >= 8) {
+                                if (consecutiveBargeInFrames >= requiredFrames) {
                                     consecutiveBargeInFrames = 0
                                     isAssistantSpeaking = false
                                     lastAssistantSpeakingEndTime = 0L
-                                    Log.i("AudioRecorderManager", "⚡ [BARGE_IN] User interrupted assistant (rms=${bargeRms.toInt()}, threshold=${bargeThreshold.toInt()})")
+                                    Log.i("AudioRecorderManager", "⚡ [BARGE_IN] User interrupted assistant (rms=${bargeRms.toInt()}, threshold=${bargeThreshold.toInt()}, aec=${aec != null})")
                                     onBargeInDetected?.invoke()
                                 }
                             } else {
@@ -330,8 +335,8 @@ class AudioRecorderManager {
                             }
 
                             if (!isMuted) {
-                                // Far-field 10x AGC boost so whisper / distant "Max" (across the room) is crystal clear to Vosk
-                                val boostedForVosk = applyFarFieldGain(buffer, bytesRead, rms, maxGain = 10.0f, targetRms = 2800.0f)
+                                // Far-field 20x AGC boost so distant "Max" / "Nova" (2+ arm's lengths away) is crystal clear to Vosk
+                                val boostedForVosk = applyFarFieldGain(buffer, bytesRead, rms, maxGain = MAX_WAKE_GAIN, targetRms = WAKE_TARGET_RMS)
                                 onVoskAudioChunkAvailable?.invoke(boostedForVosk, bytesRead)
                             }
                         } else {

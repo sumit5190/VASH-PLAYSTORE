@@ -1217,6 +1217,7 @@ private fun DarkStepIndicator(currentScene: OnboardingScene) {
 @SuppressLint("RememberInComposition")
 @Composable
 fun OnboardingScreen(
+    startAtPermissionsOnly: Boolean = false,
     onBackToPlans: (() -> Unit)? = null,
     onComplete: () -> Unit
 ) {
@@ -1233,16 +1234,20 @@ fun OnboardingScreen(
     val isMaxPlan = activePlan == PlanTier.MAX
 
     var scene by remember {
-        val initialScene = when (prefs.onboardingCurrentStep) {
-            0 -> OnboardingScene.ARRIVAL
-            1 -> OnboardingScene.INTRODUCTION
-            2 -> OnboardingScene.NAME_SETUP
-            3 -> OnboardingScene.LANGUAGE_SELECT
-            4 -> OnboardingScene.CALL_NAME_SETUP
-            5 -> OnboardingScene.GOOGLE_API_SETUP
-            11 -> OnboardingScene.PERMISSIONS
-            6 -> OnboardingScene.READY
-            else -> OnboardingScene.ARRIVAL
+        val initialScene = if (startAtPermissionsOnly) {
+            OnboardingScene.PERMISSIONS
+        } else {
+            when (prefs.onboardingCurrentStep) {
+                0 -> OnboardingScene.ARRIVAL
+                1 -> OnboardingScene.INTRODUCTION
+                2 -> OnboardingScene.NAME_SETUP
+                3 -> OnboardingScene.LANGUAGE_SELECT
+                4 -> OnboardingScene.CALL_NAME_SETUP
+                5 -> OnboardingScene.GOOGLE_API_SETUP
+                11 -> OnboardingScene.PERMISSIONS
+                6 -> OnboardingScene.READY
+                else -> OnboardingScene.ARRIVAL
+            }
         }
         mutableStateOf(initialScene)
     }
@@ -1293,6 +1298,48 @@ fun OnboardingScreen(
 
     // Audio & final local backup lifecycle
     val latestProgress by rememberUpdatedState(buildProgress())
+
+    // Sequential onboarding disclosures (0 = none, 1 = AI Data, 2 = Accessibility, 3 = Notification Access, 4 = Call Log)
+    var activeDisclosureStep by remember { mutableIntStateOf(0) }
+
+    fun finishOnboardingDisclosures() {
+        activeDisclosureStep = 0
+        MainActivity.activeInstance?.requestAllPermissionsFromOnboarding()
+        if (startAtPermissionsOnly) {
+            onComplete()
+            return
+        }
+        OnboardingSyncManager.syncStepAsync(
+            context,
+            buildProgress().copy(
+                currentStep = OnboardingScene.READY.stepIndex,
+                currentScene = OnboardingScene.READY.name
+            ),
+            completedStepName = OnboardingScene.PERMISSIONS.name
+        )
+        scene = OnboardingScene.READY
+    }
+
+    val onboardingCallLogLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        finishOnboardingDisclosures()
+    }
+
+    fun advanceDisclosureFrom(current: Int) {
+        val next = when {
+            current < 1 && !prefs.aiDataConsentGranted -> 1
+            current < 2 && !prefs.accessibilityConsentGranted -> 2
+            current < 3 && !prefs.notificationConsentGranted -> 3
+            current < 4 && !prefs.callLogConsentGranted -> 4
+            else -> 0
+        }
+        if (next == 0) {
+            finishOnboardingDisclosures()
+        } else {
+            activeDisclosureStep = next
+        }
+    }
     DisposableEffect(Unit) {
         onDispose {
             audioSystem.release()
@@ -1330,7 +1377,7 @@ fun OnboardingScreen(
             if (prefs.onboardingGoogleApiKey.isNotBlank() && googleApiKey.isBlank()) {
                 googleApiKey = prefs.onboardingGoogleApiKey
             }
-            if (prefs.onboardingCurrentStep > stepBefore && prefs.onboardingCurrentStep <= OnboardingScene.READY.stepIndex) {
+            if (!startAtPermissionsOnly && prefs.onboardingCurrentStep > stepBefore && prefs.onboardingCurrentStep <= OnboardingScene.READY.stepIndex) {
                 scene = OnboardingScene.entries.firstOrNull { it.stepIndex == prefs.onboardingCurrentStep } ?: scene
             }
         }
@@ -2408,16 +2455,7 @@ fun OnboardingScreen(
                                         trailingIcon = Icons.AutoMirrored.Outlined.ArrowForward,
                                         onClick = {
                                             audioSystem.playButtonClick()
-                                            MainActivity.activeInstance?.requestAllPermissionsFromOnboarding()
-                                            OnboardingSyncManager.syncStepAsync(
-                                                context,
-                                                buildProgress().copy(
-                                                    currentStep = OnboardingScene.READY.stepIndex,
-                                                    currentScene = OnboardingScene.READY.name
-                                                ),
-                                                completedStepName = OnboardingScene.PERMISSIONS.name
-                                            )
-                                            scene = OnboardingScene.READY
+                                            advanceDisclosureFrom(0)
                                         }
                                     )
 
@@ -2671,6 +2709,70 @@ fun OnboardingScreen(
             SubscriptionPaywallDialog(
                 onDismiss = { showUpgradePaywall = false }
             )
+        }
+
+        // Sequential prominent disclosures shown one-by-one during Onboarding
+        when (activeDisclosureStep) {
+            1 -> {
+                AiDataConsentDialog(
+                    onAgree = {
+                        prefs.aiDataConsentGranted = true
+                        advanceDisclosureFrom(1)
+                    },
+                    onDecline = {
+                        prefs.aiDataConsentGranted = false
+                        advanceDisclosureFrom(1)
+                    }
+                )
+            }
+            2 -> {
+                AccessibilityProminentDisclosureDialog(
+                    onAgree = {
+                        prefs.accessibilityConsentGranted = true
+                        prefs.accessibilityConsentTimestampMs = System.currentTimeMillis()
+                        advanceDisclosureFrom(2)
+                        MJAccessibilityService.openAccessibilitySettings(context, skipDisclosure = true)
+                    },
+                    onDecline = {
+                        prefs.accessibilityConsentGranted = false
+                        advanceDisclosureFrom(2)
+                    }
+                )
+            }
+            3 -> {
+                NotificationAccessDisclosureDialog(
+                    onAgree = {
+                        prefs.notificationConsentGranted = true
+                        prefs.notificationConsentTimestampMs = System.currentTimeMillis()
+                        prefs.toolCallAnnounce = true
+                        prefs.toolNotifications = true
+                        advanceDisclosureFrom(3)
+                        runCatching {
+                            context.startActivity(
+                                android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    },
+                    onDecline = {
+                        prefs.notificationConsentGranted = false
+                        advanceDisclosureFrom(3)
+                    }
+                )
+            }
+            4 -> {
+                CallLogDisclosureDialog(
+                    onAgree = {
+                        prefs.callLogConsentGranted = true
+                        prefs.callLogConsentTimestampMs = System.currentTimeMillis()
+                        onboardingCallLogLauncher.launch(Manifest.permission.READ_CALL_LOG)
+                    },
+                    onDecline = {
+                        prefs.callLogConsentGranted = false
+                        finishOnboardingDisclosures()
+                    }
+                )
+            }
         }
     }
 }

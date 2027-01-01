@@ -280,8 +280,11 @@ Important points only.
         val isChromeOrBrowser = packageName.contains("chrome", ignoreCase = true) ||
                                 packageName.contains("browser", ignoreCase = true) ||
                                 packageName.contains("webview", ignoreCase = true)
-        val isWhatsApp = packageName.contains("whatsapp", ignoreCase = true)
-        val screenW = context.resources.displayMetrics.widthPixels
+        val displayMetrics = context.resources.displayMetrics
+        val screenW = displayMetrics.widthPixels
+        val screenH = displayMetrics.heightPixels
+        val userWantsProfileOrPhoto = Regex("\\b(profile|photo|pic|picture|dp|avatar|icon|image)\\b", RegexOption.IGNORE_CASE)
+            .containsMatchIn(searchText)
 
         val searchVariants = buildSearchVariants(searchText)
         Log.d(TAG, "Smart click variants for '$searchText': $searchVariants (scanning ${roots.size} windows)")
@@ -341,26 +344,42 @@ Important points only.
             return false
         }
 
-        // Score candidates based on relevance and clickability
+        // Score candidates based on exact word match, visibility, tight bounds, and clickability
         val scoredCandidates = candidates.map { node ->
             var score = 0
-            val text = node.text?.toString() ?: ""
-            val desc = node.contentDescription?.toString() ?: ""
-            val hint = node.hintText?.toString() ?: ""
+            val text = node.text?.toString()?.trim() ?: ""
+            val desc = node.contentDescription?.toString()?.trim() ?: ""
+            val hint = node.hintText?.toString()?.trim() ?: ""
+            val cls = node.className?.toString()?.lowercase() ?: ""
+            val b = Rect()
+            node.getBoundsInScreen(b)
 
-            // Text match scores (exact, prefix, substring, + fuzzy typo tolerance)
+            // Text match scores (exact visible text ALWAYS beats description-only or substring)
             var bestTextScore = 0
             for (variant in searchVariants) {
-                if (isExactMatchSmart(text, variant) || isExactMatchSmart(desc, variant)) {
-                    bestTextScore = maxOf(bestTextScore, 500)
-                } else if (text.trim().lowercase().startsWith(variant.lowercase()) || desc.trim().lowercase().startsWith(variant.lowercase())) {
-                    bestTextScore = maxOf(bestTextScore, 260)
-                } else if (isSubstringMatchSmart(text, variant) || isSubstringMatchSmart(desc, variant) || isSubstringMatchSmart(hint, variant)) {
-                    bestTextScore = maxOf(bestTextScore, 140)
-                } else {
-                    val sim = maxOf(fuzzySimilarity(text, variant), fuzzySimilarity(desc, variant))
-                    if (sim >= 0.72f) {
-                        bestTextScore = maxOf(bestTextScore, (sim * 200).toInt())
+                val vLower = variant.lowercase()
+                when {
+                    isExactMatchSmart(text, variant) ->
+                        bestTextScore = maxOf(bestTextScore, 620)
+                    isExactMatchSmart(desc, variant) ->
+                        bestTextScore = maxOf(bestTextScore, 500)
+                    text.lowercase().startsWith(vLower) ->
+                        bestTextScore = maxOf(bestTextScore, 340)
+                    desc.lowercase().startsWith(vLower) ->
+                        bestTextScore = maxOf(bestTextScore, 260)
+                    isSubstringMatchSmart(text, variant) -> {
+                        // Prefer tighter/shorter labels containing the exact word over long paragraphs
+                        val wordBonus = if (Regex("\\b${Regex.escape(vLower)}\\b").containsMatchIn(text.lowercase())) 80 else 0
+                        val tightBonus = if (text.length <= variant.length + 12) 40 else 0
+                        bestTextScore = maxOf(bestTextScore, 160 + wordBonus + tightBonus)
+                    }
+                    isSubstringMatchSmart(desc, variant) || isSubstringMatchSmart(hint, variant) ->
+                        bestTextScore = maxOf(bestTextScore, 120)
+                    else -> {
+                        val sim = maxOf(fuzzySimilarity(text, variant), fuzzySimilarity(desc, variant))
+                        if (sim >= 0.72f) {
+                            bestTextScore = maxOf(bestTextScore, (sim * 200).toInt())
+                        }
                     }
                 }
             }
@@ -368,24 +387,27 @@ Important points only.
             if (node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }) {
                 score += 40
             }
+            // Strongly prefer actually visible on-screen nodes over stale/off-screen RecyclerView nodes
             if (node.isVisibleToUser) {
-                score += 30
+                score += 120
+            } else {
+                score -= 200
             }
 
-            // In WhatsApp, NEVER click the left-side profile photo / avatar (opens popup instead of chat!)
-            if (isWhatsApp) {
-                if (isWhatsAppProfilePhotoNode(node, screenW)) {
-                    score -= 1000
-                }
-                val b = Rect()
-                node.getBoundsInScreen(b)
-                val cls = node.className?.toString() ?: ""
-                if (cls.contains("TextView", ignoreCase = true) && b.left > screenW * 0.14f) {
-                    score += 180
-                }
-                if (b.width() > screenW * 0.45f) {
-                    score += 120
-                }
+            // Strongly prefer actual TextView / Button elements so we click the exact word the user spoke
+            if (cls.contains("textview") || cls.contains("button")) {
+                score += 140
+            }
+
+            // Penalize huge container nodes (avoid tapping dead-center of an entire screen/panel)
+            if (b.height() > screenH * 0.35f) {
+                score -= 250
+            }
+
+            // In ALL chat/social apps (WhatsApp, Instagram, Telegram, Messages, etc.),
+            // NEVER click the left-side profile photo / avatar unless the user explicitly asked for it!
+            if (!userWantsProfileOrPhoto && isProfilePhotoNode(node, screenW)) {
+                score -= 1200
             }
 
             // Clickability scores
@@ -396,7 +418,7 @@ Important points only.
                 var depth = 0
                 var parentClickable = false
                 while (current != null && depth < 5) {
-                    if (current.isClickable) {
+                    if (current.isClickable && (userWantsProfileOrPhoto || !isProfilePhotoNode(current, screenW))) {
                         parentClickable = true
                         break
                     }
@@ -438,14 +460,21 @@ Important points only.
             val isInWebView = isNodeInWebView(node)
             val useGestureFirst = isChromeOrBrowser || isInWebView
 
-            // On WhatsApp full-width rows, tap the middle/right name area so we never hit the left avatar
-            val tapX = if (isWhatsApp && bounds.left < screenWidth * 0.2f && bounds.width() > screenWidth * 0.5f) {
-                (bounds.left + bounds.width() * 0.55f).toInt()
+            val isTextOrButton = node.className?.toString()?.let {
+                it.contains("TextView", ignoreCase = true) || it.contains("Button", ignoreCase = true)
+            } == true
+            val isProfileNode = !userWantsProfileOrPhoto && isProfilePhotoNode(node, screenWidth)
+
+            // Click the EXACT word/button center (never shift left/right on actual TextView/Button!).
+            // Only for full-width non-text row containers, aim at the safe chat-title zone (42% from left)
+            // so we neither hit the left profile avatar nor right-side action icons.
+            val tapX = if (!isTextOrButton && bounds.left < screenWidth * 0.20f && bounds.width() > screenWidth * 0.55f) {
+                (bounds.left + bounds.width() * 0.42f).toInt()
             } else {
                 x
             }
 
-            if (useGestureFirst && hasValidBounds) {
+            if (useGestureFirst && hasValidBounds && !isProfileNode) {
                 // WebView/Chrome: Prioritize physical gesture tap to avoid simulated click bypass bugs
                 Log.d(TAG, "WebView/Chrome detected. Prioritizing Gesture Tap Click at ($tapX, $y)")
                 success = service.performTapGesture(tapX.toFloat(), y.toFloat())
@@ -457,9 +486,8 @@ Important points only.
                     Log.d(TAG, "WebView Fallback Direct Click result: $success")
                 }
             } else {
-                // Native apps (WhatsApp, Settings, etc.):
-                // Strategy 1: Direct ACTION_CLICK if the node itself is clickable (skip WhatsApp avatars)
-                if (node.isClickable && !(isWhatsApp && isWhatsAppProfilePhotoNode(node, screenWidth))) {
+                // Strategy 1: Direct ACTION_CLICK if the node itself is clickable (skip profile avatars)
+                if (node.isClickable && !isProfileNode) {
                     if (hasValidBounds) {
                         Handler(Looper.getMainLooper()).post {
                             WakeWordService.ghostPointerCoordinates.value = PointF(tapX.toFloat(), y.toFloat())
@@ -469,21 +497,20 @@ Important points only.
                     Log.d(TAG, "Strategy 1 (Direct Click) result: $success")
                 }
 
-                // Strategy 2: Click nearest clickable parent FIRST (reliable for WhatsApp Archived/Group rows)
+                // Strategy 2: Click nearest clickable parent (skip profile avatars & oversized screen wrappers)
                 if (!success) {
                     var current: AccessibilityNodeInfo? = node.parent
                     var depth = 0
                     while (current != null && depth < 6) {
-                        if (current.isClickable && !(isWhatsApp && isWhatsAppProfilePhotoNode(current, screenWidth))) {
-                            val pBounds = Rect()
-                            current.getBoundsInScreen(pBounds)
+                        val pBounds = Rect()
+                        current.getBoundsInScreen(pBounds)
+                        val isHugeWrapper = pBounds.height() > screenHeight * 0.45f
+                        val isParentAvatar = !userWantsProfileOrPhoto && isProfilePhotoNode(current, screenWidth)
+                        if (current.isClickable && !isParentAvatar && !isHugeWrapper) {
                             if (pBounds.width() > 0 && pBounds.height() > 0) {
-                                val px = if (isWhatsApp && pBounds.left < screenWidth * 0.2f && pBounds.width() > screenWidth * 0.5f) {
-                                    pBounds.left + pBounds.width() * 0.55f
-                                } else {
-                                    pBounds.centerX().toFloat()
-                                }
-                                val py = pBounds.centerY().toFloat()
+                                // Show pointer on the exact matched word if available, else the parent's center
+                                val px = if (hasValidBounds && pBounds.contains(tapX, y)) tapX.toFloat() else pBounds.centerX().toFloat()
+                                val py = if (hasValidBounds && pBounds.contains(tapX, y)) y.toFloat() else pBounds.centerY().toFloat()
                                 Handler(Looper.getMainLooper()).post {
                                     WakeWordService.ghostPointerCoordinates.value = PointF(px, py)
                                 }
@@ -503,8 +530,8 @@ Important points only.
                     current?.recycle()
                 }
 
-                // Strategy 3: Physical Gesture Tap fallback (Mimics real finger touch at exact name/row coordinates)
-                if (!success && hasValidBounds && !(isWhatsApp && isWhatsAppProfilePhotoNode(node, screenWidth))) {
+                // Strategy 3: Physical Gesture Tap fallback at the exact word coordinates
+                if (!success && hasValidBounds && !isProfileNode) {
                     Log.d(TAG, "Strategy 3 (Gesture Tap) at ($tapX, $y)")
                     success = service.performTapGesture(tapX.toFloat(), y.toFloat())
                     Log.d(TAG, "Strategy 3 result: $success")
@@ -658,15 +685,26 @@ Important points only.
         return 1f - (prev[b.length].toFloat() / maxLen.toFloat())
     }
 
-    private fun isWhatsAppProfilePhotoNode(node: AccessibilityNodeInfo, screenWidth: Int): Boolean {
+    private fun isProfilePhotoNode(node: AccessibilityNodeInfo, screenWidth: Int): Boolean {
         val viewId = node.viewIdResourceName?.lowercase() ?: ""
         if (viewId.contains("contact_photo") ||
             viewId.contains("profile_photo") ||
+            viewId.contains("profile_pic") ||
             viewId.contains("contact_picture") ||
             viewId.contains("picture") ||
             viewId.contains("avatar") ||
             viewId.contains("group_icon") ||
-            viewId.contains("icon_profile")
+            viewId.contains("icon_profile") ||
+            viewId.contains("user_photo") ||
+            viewId.contains("row_inbox_avatar")
+        ) {
+            return true
+        }
+        val desc = node.contentDescription?.toString()?.lowercase() ?: ""
+        if (desc.contains("profile photo") ||
+            desc.contains("profile picture") ||
+            desc.contains("display picture") ||
+            desc.contains("avatar")
         ) {
             return true
         }

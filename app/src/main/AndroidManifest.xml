@@ -23,15 +23,21 @@
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
     <!-- SEND_SMS, KILL_BACKGROUND_PROCESSES, REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-         SCHEDULE_EXACT_ALARM, and BIND_NOTIFICATION_LISTENER_SERVICE removed for Google Play compliance.
+         and SCHEDULE_EXACT_ALARM removed for Google Play compliance.
          SMS flows open the default SMS app via Intent.ACTION_SENDTO (smsto:).
          Reminders use inexact AlarmManager.setAndAllowWhileIdle(). -->
+    <uses-permission
+        android:name="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+        tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.BLUETOOTH" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <!-- Required on Android 9+ to receive EXTRA_INCOMING_NUMBER for spoken caller-name announcements.
+         Requested only after the user explicitly agrees on the full-screen Call Log disclosure. -->
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
 
 
@@ -148,7 +154,17 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
-        <!-- MJNotificationListener, MJDeviceAdminReceiver, QrPayScannerActivity,
+        <service
+            android:name="com.max.assistant.MJNotificationListener"
+            android:exported="true"
+            android:label="Vash AI Notification Reader"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- MJDeviceAdminReceiver, QrPayScannerActivity,
              and RazorpayCheckoutActivity removed for Google Play compliance in this release. -->
         <receiver android:name="com.max.assistant.CallReceiver" android:exported="true">
             <intent-filter>

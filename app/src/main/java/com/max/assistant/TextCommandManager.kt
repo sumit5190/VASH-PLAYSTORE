@@ -304,31 +304,94 @@ object TextCommandManager {
         ).trim()
         if (rawResponse.isBlank()) return@withContext ""
 
-        // Check if Gemini suggested a tool tag like [TOOL:flashlight_on]
+        // Check if Gemini suggested one or more tool tags like [TOOL:flashlight_on] [TOOL:wifi_off]
         val toolRegex = Regex("\\[\\s*[tT][oO][oO][lL]\\s*[:=-]\\s*([^\\]]+)\\s*\\]")
-        val toolMatches = toolRegex.findAll(rawResponse).map { it.groupValues[1].trim() }.toList()
+        val toolMatches = toolRegex.findAll(rawResponse).map { it.groupValues[1].trim() }.filter { it.isNotBlank() }.toList()
         val cleanedToolTag = rawResponse.replace(toolRegex, "").trim()
 
         if (toolMatches.isNotEmpty()) {
-            Log.i(TAG, "🛠 Gemini suggested tools in text: $toolMatches")
-            var lastToolResult = ""
+            Log.i(TAG, "🛠 Gemini suggested tools in chat: $toolMatches")
+            val executedResults = mutableListOf<String>()
+            var needsGeminiSummary = false
+
             for (tool in toolMatches) {
-                val result = ToolHandler.handle(tool, context)
-                if (result.isNotBlank()) lastToolResult = result
+                val toolRes = ToolHandler.executeTool(tool, context)
+                val rawRes = (toolRes.errorMessage?.takeIf { !toolRes.isSuccess } ?: toolRes.rawResult).trim()
+                if (rawRes.isNotBlank()) {
+                    executedResults.add(rawRes)
+                    val lowerTool = tool.lowercase()
+                    if (rawRes.startsWith("[SYSTEM]") ||
+                        rawRes.startsWith("[MULTI_CONTACT]") ||
+                        lowerTool.startsWith("analyze_") ||
+                        lowerTool.startsWith("selfie_analyze") ||
+                        lowerTool == "photo_analyze" ||
+                        lowerTool == "read_screen" ||
+                        lowerTool.startsWith("read_app") ||
+                        lowerTool.startsWith("search") ||
+                        lowerTool.startsWith("live_info") ||
+                        lowerTool.startsWith("get_weather") ||
+                        lowerTool.startsWith("news")
+                    ) {
+                        needsGeminiSummary = true
+                    }
+                }
             }
-            if (cleanedToolTag.isNotBlank() && lastToolResult.startsWith("[SYSTEM]")) {
+
+            val combinedRaw = executedResults.joinToString("\n").trim()
+
+            // Feed tool outputs (including Vision/Screen/Camera/Search/Weather/Multi-contact) back to Gemini
+            // so chat produces the same natural, complete response as voice mode.
+            if (needsGeminiSummary && combinedRaw.isNotBlank() && !combinedRaw.startsWith("[PLAN_LOCKED]")) {
+                try {
+                    val followUpPrompt = """
+                        User asked: "$command"
+                        Tool outputs:
+                        $combinedRaw
+
+                        Reply naturally, accurately, and concisely in $userLang based strictly on the tool outputs above. Do NOT output any [TOOL:...] tags.
+                    """.trimIndent()
+                    val summaryRaw = GeminiLiveClient.sendTurn(
+                        apiKey = apiKey,
+                        userText = followUpPrompt,
+                        systemPrompt = systemPrompt,
+                        timeoutMs = 25_000L
+                    ).trim()
+                    val cleanSummary = SpokenResponseFormatter.cleanForDisplay(
+                        summaryRaw.replace(toolRegex, "").trim(),
+                        prefs.userName
+                    )
+                    if (cleanSummary.isNotBlank()) {
+                        SubscriptionManager.recordSpokenCredits(context, spokenText = cleanSummary)
+                        return@withContext cleanSummary
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Chat follow-up summary failed, returning direct tool output: ${e.message}")
+                }
+            }
+
+            if (combinedRaw.isNotBlank()) {
+                val cleanedResult = combinedRaw
+                    .replace(Regex("\\[PLAN_LOCKED\\]\\s*"), "")
+                    .replace(Regex("\\[SYSTEM\\]\\s*"), "")
+                    .replace(Regex("\\[MULTI_CONTACT\\]\\s*"), "")
+                    .trim()
+                val res = SpokenResponseFormatter.cleanForDisplay(cleanedResult, prefs.userName)
+                SubscriptionManager.recordSpokenCredits(context, spokenText = res)
+                return@withContext res
+            }
+
+            if (cleanedToolTag.isNotBlank()) {
                 val res = SpokenResponseFormatter.cleanForDisplay(cleanedToolTag, prefs.userName)
                 SubscriptionManager.recordSpokenCredits(context, spokenText = res)
                 return@withContext res
             }
-            if (lastToolResult.isNotBlank()) {
-                val res = SpokenResponseFormatter.cleanForDisplay(
-                    lastToolResult.removePrefix("[PLAN_LOCKED]").trim(),
-                    prefs.userName
-                )
-                SubscriptionManager.recordSpokenCredits(context, spokenText = res)
-                return@withContext res
+
+            val doneText = if (userLang.equals("english", ignoreCase = true)) {
+                "Done, $callName!"
+            } else {
+                "Ho gaya $callName!"
             }
+            return@withContext doneText
         }
 
         // Clean the text response (remove tool tags, formatting)

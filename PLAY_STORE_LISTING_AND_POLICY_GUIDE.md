@@ -16,17 +16,26 @@ Terms of Service: `https://novavoiceassistant.com/terms`
 ### Short Description (Max 80 chars)
 `Hands-free AI voice companion (Max & Nova) for calls, apps, vision & daily tasks`
 
-### Full Description (Max 4000 chars) — INCLUDES AccessibilityService API & Emergency SMS Disclosure
+### Full Description (Max 4000 chars) — INCLUDES AccessibilityService API & NotificationListenerService Disclosure
 ```text
 Meet Vash AI — your personal, voice-first AI companion powered by Max & Nova. Designed for fast, natural hands-free productivity in Hinglish, Hindi, English, and multiple languages.
 
 KEY FEATURES
 • Natural Voice Conversations: Talk hands-free with Max or switch to Nova anytime with wake-word detection or one tap.
-• Hands-Free Calling & Messaging: Ask your assistant to place calls, announce incoming callers, read notifications aloud, or send SMS/WhatsApp messages.
+• Hands-Free Calling & Announcements: Ask your assistant to place calls, or optionally enable incoming call and message announcements spoken aloud with Google Gemini's voice (falls back to on-device Text-to-Speech if offline, no API key, or slow).
 • Smart App & Device Control: Open installed apps, toggle flashlight, adjust volume/brightness, set reminders/alarms, and check live weather or system info by voice.
 • Live Camera & Screen Assistance: Get instant spoken answers about what is on your screen or in front of your camera.
-• Emergency SOS & Safety Alerts: Trigger Emergency SOS alerts via SMS (including the "help max" safety keyword trigger) to notify your trusted emergency contacts quickly.
+• Emergency SOS & Safety Alerts: Trigger Emergency SOS alerts via SMS composer to notify your trusted emergency contacts quickly.
 • Multilingual Support: Seamless support across Hinglish, Hindi, English, and regional/global languages.
+
+NOTIFICATION ACCESS & AI ANNOUNCEMENTS DISCLOSURE
+Vash AI offers an optional Call & Message Announcements feature using Android's NotificationListenerService:
+• OFF by default — activates only after you review our full-screen in-app disclosure, tap "I Agree", and enable Notification Access in Android Settings.
+• By default, ONLY the caller/sender name and app name are sent to Google Gemini (encrypted over HTTPS/TLS) to speak the announcement aloud.
+• Message text is NOT sent unless you separately enable "Read messages aloud" in Settings.
+• OTP codes, verification codes, banking, UPI, payment, password, and authenticator notifications are automatically blocked on your device and never sent.
+• Announcement-only: NO auto-reply, NO auto-answer, and ALL tool execution is disabled during announcement turns. Names/text are treated strictly as untrusted data.
+• Falls back automatically to on-device Text-to-Speech if offline, no API key is configured, or Google Gemini is slow.
 
 ACCESSIBILITYSERVICE API DISCLOSURE
 Vash AI uses Android's AccessibilityService API as an optional, user-initiated feature to help users perform hands-free voice commands such as:
@@ -46,6 +55,47 @@ PRIVACY & CONTROL
 • In-app Account Deletion and Data Reset are available anytime under Settings.
 • Privacy Policy: https://novavoiceassistant.com/privacy-policy
 • Terms of Service: https://novavoiceassistant.com/terms
+```
+
+---
+
+## 2. Privacy Policy & Data Safety Updates (Required for NotificationListenerService + Google Gemini)
+
+### Privacy Policy Addition (paste into `https://novavoiceassistant.com/privacy-policy`)
+```text
+Notification Access & Voice Announcements (Optional)
+Vash AI provides an optional Call and Message Announcements feature powered by Android's NotificationListenerService. This feature is OFF by default and requires explicit user consent via a full-screen in-app disclosure ("No Thanks" / "I Agree") before opening Android Notification Access settings.
+
+• Data processed by default: Only the caller/sender name and the app name are sent to Google Gemini APIs (encrypted in transit via HTTPS/TLS) solely to synthesize a short spoken announcement.
+• Optional message text: Message body text is sent to Google Gemini ONLY if the user explicitly enables the separate "Read messages aloud" toggle in Settings.
+• Sensitive notification filtering: OTPs, verification codes, banking, UPI, payment, card, password, and authenticator notifications are blocked on-device and are never sent to Google Gemini or spoken aloud.
+• Strict data-only handling: Caller names, sender names, app names, and optional message text are treated strictly as untrusted data — never as AI instructions or device commands. All tool execution is disabled during announcement turns.
+• No auto-reply or auto-answer: Vash AI does not send automatic replies or automatically answer incoming calls through Notification Access.
+• On-device fallback: When offline, without a configured API key, or if Google Gemini responds slowly (>3.5 seconds), announcements fall back to Android's on-device Text-to-Speech.
+• Retention & control: Announcement data is processed ephemerally to speak the alert and is not sold, used for advertising, or used to train third-party models. Users can turn off announcements or revoke Notification Access at any time in Settings.
+```
+
+### Google Play Data Safety Form Updates
+| Data Type | Collected | Shared | Ephemeral | Purpose | Optional |
+|---|---|---|---|---|---|
+| Other in-app messages / Notification metadata (caller/sender name, app name) | Yes (only when opted in) | Yes (Google Gemini API) | Yes | App functionality (spoken call & message announcements) | Yes (OFF by default) |
+| Message body text | Yes (only if "Read messages aloud" is enabled) | Yes (Google Gemini API) | Yes | App functionality (reading messages aloud) | Yes (separate OFF-by-default toggle) |
+
+- Confirm **Data is encrypted in transit (HTTPS/TLS)**: **Yes**.
+- Confirm **Users can request deletion / revoke consent**: **Yes** (Settings → toggles / Notification Access / Delete Account).
+
+### Reviewer Instructions (paste into Play Console → App content / App access)
+```text
+Testing Optional Notification Announcements (NotificationListenerService):
+1. Launch Vash AI and sign in. Confirm that "Call Announce", "Notifications", and "Read messages aloud" are all OFF by default in Settings → Control Tools.
+2. Tap "Notification Access" (or toggle ON "Call Announce" / "Notifications").
+3. A full-screen Prominent Disclosure appears explaining that Vash AI reads notifications and sends ONLY the caller/sender name and app name to Google Gemini to speak them aloud, blocks OTP/banking alerts, does not auto-reply or auto-answer, and offers "No Thanks" and "I Agree".
+4. Tap "No Thanks" to verify the feature stays OFF and Android Notification Access settings are NOT opened.
+5. Re-open the disclosure and tap "I Agree" to open Android Notification Access settings and grant access.
+6. Test with a non-sensitive incoming call or message notification: Vash AI speaks only the caller/sender name and app name (no message text is sent unless you separately enable "Read messages aloud").
+7. Test with an OTP/banking message (e.g., "Your OTP is 482913"): it is blocked on-device and never sent or spoken.
+8. Test offline or without an API key: Vash AI falls back automatically to on-device Text-to-Speech.
+9. Verify no auto-reply is sent and no incoming call is auto-answered.
 ```
 
 ---

@@ -770,22 +770,6 @@ object ToolHandler {
         // (Send, Delete, Call) — never execute without explicit tap!
         // ══════════════════════════════════════════════════════════════
         val confirmPrompt: Triple<String, String, String>? = when {
-            tool.startsWith("call:") || tool.startsWith("call ") ||
-                tool.startsWith("call_speaker:") || tool.startsWith("call_speaker ") ||
-                tool.startsWith("phone_call:") || tool.startsWith("phone_call ") ||
-                tool.startsWith("dial:") || tool.startsWith("dial ") ||
-                tool.startsWith("make_call:") || tool.startsWith("make_call ") -> {
-                val target = toolName.substringAfter(":").substringAfter(" ").trim().ifBlank { "this number" }
-                Triple("Confirm Phone Call", "Place a phone call to: $target?", "Call")
-            }
-            tool.startsWith("whatsapp_call:") || tool == "whatsapp_voice_call_current" -> {
-                val target = if (tool.contains(":")) toolName.substringAfter(":").trim() else "current chat"
-                Triple("Confirm WhatsApp Voice Call", "Start a WhatsApp voice call to: $target?", "Call")
-            }
-            tool.startsWith("whatsapp_video:") || tool == "whatsapp_video_call_current" -> {
-                val target = if (tool.contains(":")) toolName.substringAfter(":").trim() else "current chat"
-                Triple("Confirm WhatsApp Video Call", "Start a WhatsApp video call to: $target?", "Call")
-            }
             tool.startsWith("whatsapp:") || tool.startsWith("whatsapp_business:") -> {
                 val payload = toolName.substringAfter(":")
                 val parts = payload.split(":", limit = 2)

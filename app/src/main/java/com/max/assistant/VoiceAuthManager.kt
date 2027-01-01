@@ -71,13 +71,25 @@ data class VoiceAuthResult(
     val enginesUsed: String = ""
 )
 
+data class PersonaVoicePrint(
+    val sherpaSamples: List<FloatArray>,
+    val sherpaCentroid: FloatArray?,
+    val voskSamples: List<FloatArray>,
+    val voskCentroid: FloatArray?
+) {
+    fun hasAnyModel(): Boolean = (sherpaCentroid != null && sherpaSamples.isNotEmpty()) ||
+        (voskCentroid != null && voskSamples.isNotEmpty())
+}
+
 data class VoiceAuthProfile(
     val sherpaSamples: List<FloatArray>,
     val sherpaCentroid: FloatArray?,
     val voskSamples: List<FloatArray>,
     val voskCentroid: FloatArray?,
     val sampleCount: Int,
-    val enrolledAtMs: Long
+    val enrolledAtMs: Long,
+    val maxProfile: PersonaVoicePrint? = null,
+    val novaProfile: PersonaVoicePrint? = null
 ) {
     fun hasAnyModel(): Boolean = (sherpaCentroid != null && sherpaSamples.isNotEmpty()) ||
         (voskCentroid != null && voskSamples.isNotEmpty())
@@ -293,7 +305,7 @@ object VoiceAuthManager {
         ensureInitialized(context)
         val trimmed = trimSilenceAndNormalize(pcm16Bytes, isolateLastUtterance = isolateLastUtterance)
         val voicedSec = trimmed.size.toFloat() / SAMPLE_RATE.toFloat()
-        if (trimmed.isEmpty() || voicedSec < 0.35f) {
+        if (trimmed.isEmpty() || voicedSec < 0.20f) {
             return@withContext DualVoiceEmbedding(
                 sherpa = null,
                 vosk = preExtractedVoskSpk?.let { l2Normalize(it) },
@@ -421,7 +433,8 @@ object VoiceAuthManager {
         pcm16Bytes: ByteArray,
         preExtractedVoskSpk: FloatArray? = null,
         overrideSensitivity: VoiceAuthSensitivity? = null,
-        isolateLastUtterance: Boolean = true
+        isolateLastUtterance: Boolean = true,
+        targetPersona: String? = null
     ): VoiceAuthResult = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         val prefs = AppPreferences(appCtx)
@@ -439,10 +452,26 @@ object VoiceAuthManager {
             )
         }
 
+        // Choose persona-specific voiceprint (separate Max / Nova) when available
+        val activePersonaPrint: PersonaVoicePrint? = when (targetPersona?.lowercase()?.trim()) {
+            "nova" -> profile.novaProfile?.takeIf { it.hasAnyModel() }
+            "max" -> profile.maxProfile?.takeIf { it.hasAnyModel() }
+            else -> null
+        }
+        val activeSherpaCentroid = activePersonaPrint?.sherpaCentroid ?: profile.sherpaCentroid
+        val activeSherpaSamples = activePersonaPrint?.sherpaSamples ?: profile.sherpaSamples
+        val activeVoskCentroid = activePersonaPrint?.voskCentroid ?: profile.voskCentroid
+        val activeVoskSamples = activePersonaPrint?.voskSamples ?: profile.voskSamples
+        val matchedLabel = when {
+            activePersonaPrint != null && targetPersona.equals("nova", ignoreCase = true) -> "nova"
+            activePersonaPrint != null && targetPersona.equals("max", ignoreCase = true) -> "max"
+            else -> "combined"
+        }
+
         val sensitivity = overrideSensitivity ?: VoiceAuthSensitivity.fromId(prefs.voiceAuthSensitivity)
         // Skip running any engine whose profile vector isn't enrolled (saves 400–800ms!)
-        val needSherpa = profile.sherpaCentroid != null && profile.sherpaSamples.isNotEmpty()
-        val needVosk = profile.voskCentroid != null && profile.voskSamples.isNotEmpty()
+        val needSherpa = activeSherpaCentroid != null && activeSherpaSamples.isNotEmpty()
+        val needVosk = activeVoskCentroid != null && activeVoskSamples.isNotEmpty()
         val startMs = System.currentTimeMillis()
         val probe = extractEmbedding(
             appCtx,
@@ -454,7 +483,7 @@ object VoiceAuthManager {
         )
         val elapsedMs = System.currentTimeMillis() - startMs
 
-        if (probe.voicedSeconds < 0.35f) {
+        if (probe.voicedSeconds < 0.20f) {
             return@withContext VoiceAuthResult(
                 verified = false,
                 fusedScore = 0f,
@@ -466,8 +495,8 @@ object VoiceAuthManager {
             )
         }
 
-        val sherpaOk = probe.sherpa != null && profile.sherpaCentroid != null && profile.sherpaSamples.isNotEmpty()
-        val voskOk = probe.vosk != null && profile.voskCentroid != null && profile.voskSamples.isNotEmpty()
+        val sherpaOk = probe.sherpa != null && activeSherpaCentroid != null && activeSherpaSamples.isNotEmpty()
+        val voskOk = probe.vosk != null && activeVoskCentroid != null && activeVoskSamples.isNotEmpty()
 
         if (!sherpaOk && !voskOk) {
             Log.w(TAG, "⚠️ No speaker engine produced an embedding — denying strict match safely")
@@ -483,11 +512,11 @@ object VoiceAuthManager {
         }
 
         val sherpaScore = if (sherpaOk) {
-            hybridScore(probe.sherpa!!, profile.sherpaCentroid!!, profile.sherpaSamples)
+            hybridScore(probe.sherpa!!, activeSherpaCentroid!!, activeSherpaSamples)
         } else 0f
 
         val voskScore = if (voskOk) {
-            hybridScore(probe.vosk!!, profile.voskCentroid!!, profile.voskSamples)
+            hybridScore(probe.vosk!!, activeVoskCentroid!!, activeVoskSamples)
         } else 0f
 
         val verified: Boolean
@@ -537,7 +566,7 @@ object VoiceAuthManager {
         lastResult = result
         Log.i(
             TAG,
-            "🔐 [VOICE_AUTH] verified=$verified mode=${sensitivity.id} engines='$enginesUsed' " +
+            "🔐 [VOICE_AUTH] verified=$verified profile=$matchedLabel mode=${sensitivity.id} engines='$enginesUsed' " +
                 "fused=${"%.3f".format(fusedScore)} (thr=${sensitivity.fusedThreshold}) " +
                 "cam++=${"%.3f".format(sherpaScore)} (floor=${sensitivity.sherpaMinFloor}) " +
                 "vosk=${"%.3f".format(voskScore)} (floor=${sensitivity.voskMinFloor}) " +
@@ -546,12 +575,27 @@ object VoiceAuthManager {
         return@withContext result
     }
 
+    private fun buildPersonaPrint(samples: List<DualVoiceEmbedding>): PersonaVoicePrint? {
+        val sherpaList = samples.mapNotNull { it.sherpa?.takeIf { v -> v.isNotEmpty() }?.let { l2Normalize(it) } }
+        val voskList = samples.mapNotNull { it.vosk?.takeIf { v -> v.isNotEmpty() }?.let { l2Normalize(it) } }
+        if (sherpaList.isEmpty() && voskList.isEmpty()) return null
+        return PersonaVoicePrint(
+            sherpaSamples = sherpaList,
+            sherpaCentroid = if (sherpaList.isNotEmpty()) computeCentroid(sherpaList) else null,
+            voskSamples = voskList,
+            voskCentroid = if (voskList.isNotEmpty()) computeCentroid(voskList) else null
+        )
+    }
+
     /**
-     * Saves a newly enrolled multi-sample profile from enrollment embeddings.
+     * Saves a newly enrolled multi-sample profile from enrollment embeddings,
+     * including separate Max and Nova voiceprints when provided.
      */
     suspend fun saveEnrollmentProfile(
         context: Context,
-        samples: List<DualVoiceEmbedding>
+        samples: List<DualVoiceEmbedding>,
+        maxSamples: List<DualVoiceEmbedding> = emptyList(),
+        novaSamples: List<DualVoiceEmbedding> = emptyList()
     ): Boolean = withContext(Dispatchers.IO) {
         val sherpaList = samples.mapNotNull { it.sherpa?.takeIf { v -> v.isNotEmpty() }?.let { l2Normalize(it) } }
         val voskList = samples.mapNotNull { it.vosk?.takeIf { v -> v.isNotEmpty() }?.let { l2Normalize(it) } }
@@ -563,6 +607,8 @@ object VoiceAuthManager {
 
         val sherpaCentroid = if (sherpaList.isNotEmpty()) computeCentroid(sherpaList) else null
         val voskCentroid = if (voskList.isNotEmpty()) computeCentroid(voskList) else null
+        val maxPrint = buildPersonaPrint(maxSamples)
+        val novaPrint = buildPersonaPrint(novaSamples)
         val now = System.currentTimeMillis()
         val count = max(sherpaList.size, voskList.size)
 
@@ -572,7 +618,9 @@ object VoiceAuthManager {
             voskSamples = voskList,
             voskCentroid = voskCentroid,
             sampleCount = count,
-            enrolledAtMs = now
+            enrolledAtMs = now,
+            maxProfile = maxPrint,
+            novaProfile = novaPrint
         )
 
         val saved = persistProfile(context.applicationContext, profile)
@@ -583,8 +631,19 @@ object VoiceAuthManager {
             prefs.isVoiceAuthEnrolled = true
             prefs.isVoiceAuthEnabled = true
             prefs.voiceAuthSampleCount = count
-            prefs.requireHelloWakePhrase = true
-            Log.i(TAG, "✅ Dual-engine voice profile saved (sherpa=${sherpaList.size}, vosk=${voskList.size})")
+            prefs.requireHelloWakePhrase = false
+            // Ensure wake vocabulary includes max, hello max, and (if enrolled) nova, hello nova
+            val wakeWords = mutableListOf("max", "hello max")
+            if (novaPrint != null) {
+                wakeWords.add("nova")
+                wakeWords.add("hello nova")
+            }
+            prefs.saveCustomWakeWords((prefs.getCustomWakeWords() + wakeWords).distinct())
+            Log.i(
+                TAG,
+                "✅ Dual-engine voice profile saved (total sherpa=${sherpaList.size}, vosk=${voskList.size}, " +
+                    "max=${maxPrint != null}, nova=${novaPrint != null})"
+            )
         }
         return@withContext saved
     }
@@ -685,7 +744,8 @@ object VoiceAuthManager {
             if (a > peak) peak = a
         }
 
-        if (peak < 0.015f) {
+        if (peak < 0.004f) {
+            Log.d(TAG, "trimSilenceAndNormalize: peak too quiet ($peak)")
             return FloatArray(0)
         }
 
@@ -707,8 +767,17 @@ object VoiceAuthManager {
             if (rms > maxRms) maxRms = rms
         }
 
-        val threshold = max(0.004f, maxRms * 0.10f)
-        val padFrames = 4 // 80ms padding
+        // Compute adaptive noise floor (20th percentile) so normal & soft speech aren't clipped
+        val sortedRms = frameRms.copyOf().also { it.sort() }
+        val noiseFloorRms = sortedRms[(numFrames * 0.20f).toInt().coerceIn(0, numFrames - 1)]
+        val threshold = max(
+            0.0012f,
+            minOf(
+                maxRms * 0.08f,
+                max(noiseFloorRms * 2.2f, 0.002f)
+            )
+        )
+        val padFrames = 6 // 120ms padding keeps soft onset/offset syllables intact
         val kept = ArrayList<Float>(totalSamples)
 
         if (isolateLastUtterance) {
@@ -771,9 +840,9 @@ object VoiceAuthManager {
             if (a > outPeak) outPeak = a
         }
 
-        // Gentle peak normalization for consistent far-field & near-field volume
-        if (outPeak in 0.02f..0.60f) {
-            val gain = (0.75f / outPeak).coerceAtMost(12.0f)
+        // Gentle peak normalization for consistent normal, soft, far-field & high volume voices
+        if (outPeak in 0.004f..0.60f) {
+            val gain = (0.75f / outPeak).coerceAtMost(24.0f)
             for (i in out.indices) {
                 out[i] = (out[i] * gain).coerceIn(-1f, 1f)
             }
@@ -791,6 +860,29 @@ object VoiceAuthManager {
         return out
     }
 
+    private fun personaPrintToJson(print: PersonaVoicePrint): JSONObject {
+        return JSONObject().apply {
+            print.sherpaCentroid?.let { put("sherpaCentroid", floatArrayToJson(it)) }
+            print.voskCentroid?.let { put("voskCentroid", floatArrayToJson(it)) }
+            put("sherpaSamples", JSONArray().apply {
+                print.sherpaSamples.forEach { put(floatArrayToJson(it)) }
+            })
+            put("voskSamples", JSONArray().apply {
+                print.voskSamples.forEach { put(floatArrayToJson(it)) }
+            })
+        }
+    }
+
+    private fun jsonToPersonaPrint(obj: JSONObject?): PersonaVoicePrint? {
+        if (obj == null) return null
+        val sherpaSamples = parseListOfFloatArrays(obj.optJSONArray("sherpaSamples"))
+        val voskSamples = parseListOfFloatArrays(obj.optJSONArray("voskSamples"))
+        val sherpaCentroid = obj.optJSONArray("sherpaCentroid")?.let { jsonToFloatArray(it) }
+        val voskCentroid = obj.optJSONArray("voskCentroid")?.let { jsonToFloatArray(it) }
+        val print = PersonaVoicePrint(sherpaSamples, sherpaCentroid, voskSamples, voskCentroid)
+        return if (print.hasAnyModel()) print else null
+    }
+
     private fun persistProfile(context: Context, profile: VoiceAuthProfile): Boolean {
         return try {
             val root = JSONObject().apply {
@@ -804,6 +896,8 @@ object VoiceAuthManager {
                 put("voskSamples", JSONArray().apply {
                     profile.voskSamples.forEach { put(floatArrayToJson(it)) }
                 })
+                profile.maxProfile?.let { put("maxProfile", personaPrintToJson(it)) }
+                profile.novaProfile?.let { put("novaProfile", personaPrintToJson(it)) }
             }
             val file = File(context.filesDir, PROFILE_FILE_NAME)
             file.writeText(root.toString())
@@ -826,15 +920,24 @@ object VoiceAuthManager {
                     val voskSamples = parseListOfFloatArrays(obj.optJSONArray("voskSamples"))
                     val sherpaCentroid = obj.optJSONArray("sherpaCentroid")?.let { jsonToFloatArray(it) }
                     val voskCentroid = obj.optJSONArray("voskCentroid")?.let { jsonToFloatArray(it) }
+                    val maxProfile = jsonToPersonaPrint(obj.optJSONObject("maxProfile"))
+                    val novaProfile = jsonToPersonaPrint(obj.optJSONObject("novaProfile"))
                     cachedProfile = VoiceAuthProfile(
                         sherpaSamples = sherpaSamples,
                         sherpaCentroid = sherpaCentroid,
                         voskSamples = voskSamples,
                         voskCentroid = voskCentroid,
                         sampleCount = obj.optInt("sampleCount", max(sherpaSamples.size, voskSamples.size)),
-                        enrolledAtMs = obj.optLong("enrolledAtMs", 0L)
+                        enrolledAtMs = obj.optLong("enrolledAtMs", 0L),
+                        maxProfile = maxProfile,
+                        novaProfile = novaProfile
                     )
-                    Log.i(TAG, "Loaded saved voice profile (samples=${cachedProfile?.sampleCount}, sherpa=${sherpaSamples.size}, vosk=${voskSamples.size})")
+                    Log.i(
+                        TAG,
+                        "Loaded saved voice profile (samples=${cachedProfile?.sampleCount}, " +
+                            "sherpa=${sherpaSamples.size}, vosk=${voskSamples.size}, " +
+                            "max=${maxProfile != null}, nova=${novaProfile != null})"
+                    )
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to load voice profile: ${e.message}")

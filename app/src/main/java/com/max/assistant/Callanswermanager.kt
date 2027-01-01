@@ -21,6 +21,9 @@ object CallAnswerManager {
 
     private const val TAG = "CallAnswerManager"
 
+    @Volatile
+    var pendingSpeakerOnAnswer: Boolean = false
+
     // ══════════════════════════════════════════════════════
     // SPEAKERPHONE CONTROLS
     // ══════════════════════════════════════════════════════
@@ -202,11 +205,16 @@ object CallAnswerManager {
             }
         }
 
-        // 6. Automatically activate Speakerphone on call receive
+        // 6. Always activate Speakerphone reliably on call receive (triggered both on accept
+        //    and confirmed on real CALL_STATE_OFFHOOK transition in WakeWordService).
         if (accepted && enableSpeaker) {
+            pendingSpeakerOnAnswer = true
+            val appCtx = context.applicationContext
             CoroutineScope(Dispatchers.IO).launch {
-                delay(800)
-                enableSpeakerphone(context)
+                delay(700)
+                if (pendingSpeakerOnAnswer) {
+                    enableSpeakerphone(appCtx, durationMs = 12_000L)
+                }
             }
         }
 

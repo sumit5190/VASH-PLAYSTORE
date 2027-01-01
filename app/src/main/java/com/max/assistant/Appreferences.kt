@@ -216,16 +216,16 @@ class AppPreferences(context: Context) {
         set(value) = prefs.edit().putString("driving_mode_missed_calls", value).apply()
 
     var drivingModeAutoReply: Boolean
-        get() = prefs.getBoolean("driving_mode_auto_reply", true)
-        set(value) = prefs.edit().putBoolean("driving_mode_auto_reply", value).apply()
+        get() = false // Disabled: no auto-reply for Play Store notification policy compliance
+        set(value) { prefs.edit().putBoolean("driving_mode_auto_reply", false).apply() }
 
     var drivingModeCustomMessage: String
         get() = prefs.getString("driving_mode_custom_msg", "") ?: ""
         set(value) = prefs.edit().putString("driving_mode_custom_msg", value).apply()
 
     var whatsAppAwayAutoReply: Boolean
-        get() = prefs.getBoolean("whatsapp_away_auto_reply", true)
-        set(value) = prefs.edit().putBoolean("whatsapp_away_auto_reply", value).apply()
+        get() = false // Disabled: no auto-reply for Play Store notification policy compliance
+        set(value) { prefs.edit().putBoolean("whatsapp_away_auto_reply", false).apply() }
 
     var whatsAppAwayCustomMessage: String
         get() = prefs.getString("whatsapp_away_custom_msg", "") ?: ""
@@ -238,16 +238,43 @@ class AppPreferences(context: Context) {
     // ── Tool Permissions ──────────────────────────────────
 
     var toolDrivingMode: Boolean
-        get() = prefs.getBoolean("tool_driving_mode", true)
+        get() = prefs.getBoolean("tool_driving_mode", false)
         set(value) = prefs.edit().putBoolean("tool_driving_mode", value).apply()
 
+    // Off by default until the user reviews the full-screen Notification Access disclosure & agrees
     var toolCallAnnounce: Boolean
-        get() = prefs.getBoolean("tool_call_announce", true)
+        get() = prefs.getBoolean("tool_call_announce", false)
         set(value) = prefs.edit().putBoolean("tool_call_announce", value).apply()
 
     var toolNotifications: Boolean
-        get() = prefs.getBoolean("tool_notifications", true)
+        get() = prefs.getBoolean("tool_notifications", false)
         set(value) = prefs.edit().putBoolean("tool_notifications", value).apply()
+
+    /** Explicit consent granted on full-screen Notification Access prominent disclosure */
+    var notificationConsentGranted: Boolean
+        get() = prefs.getBoolean("notification_consent_granted", false)
+        set(value) = prefs.edit().putBoolean("notification_consent_granted", value).apply()
+
+    var notificationConsentTimestampMs: Long
+        get() = prefs.getLong("notification_consent_timestamp_ms", 0L)
+        set(value) = prefs.edit().putLong("notification_consent_timestamp_ms", value).apply()
+
+    /** Explicit consent granted on full-screen Call Log prominent disclosure */
+    var callLogConsentGranted: Boolean
+        get() = prefs.getBoolean("call_log_consent_granted", false)
+        set(value) = prefs.edit().putBoolean("call_log_consent_granted", value).apply()
+
+    var callLogConsentTimestampMs: Long
+        get() = prefs.getLong("call_log_consent_timestamp_ms", 0L)
+        set(value) = prefs.edit().putLong("call_log_consent_timestamp_ms", value).apply()
+
+    /**
+     * Separate opt-in for sending message BODY text to Google Gemini to read aloud.
+     * OFF by default — only caller/sender name and app name are sent when false.
+     */
+    var readMessageTextAloud: Boolean
+        get() = prefs.getBoolean("read_message_text_aloud", false)
+        set(value) = prefs.edit().putBoolean("read_message_text_aloud", value).apply()
 
     var toolCamera: Boolean
         get() = prefs.getBoolean("tool_camera", true)
