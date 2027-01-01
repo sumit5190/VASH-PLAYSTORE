@@ -401,6 +401,7 @@ object ToolHandler {
                 t.startsWith("spotify_") ||
                 t.startsWith("youtube") ||
                 t == "get_weather" ||
+                t.startsWith("get_weather:") ||
                 t == "get_location" ||
                 t.startsWith("reminder:") ||
                 t.startsWith("set_reminder:") ||
@@ -809,7 +810,9 @@ object ToolHandler {
             tool == "read_screen" || tool == "screen_read" || tool == "screen_batao" ||
             tool.startsWith("read_app:") || tool.startsWith("analyze_scene") ||
             tool.startsWith("selfie_analyze") || tool == "photo_analyze" ||
-            tool == "analyze_last_photo"
+            tool == "analyze_last_photo" ||
+            tool.startsWith("find_photos:") || tool.startsWith("smart_gallery:") ||
+            tool.startsWith("gallery_search:") || tool.startsWith("photo_album:")
         if (needsGeminiDataConsent && !prefs.aiDataConsentGranted) {
             return "Please accept the AI Data Processing Consent in Vash AI before sending screen or camera data to Google Gemini."
         }
@@ -1256,6 +1259,16 @@ object ToolHandler {
                         Log.e(TAG, "Error starting ImageSearchActivity: ${e.message}")
                         "Gallery Activity open nahi ho payi Boss!"
                     }
+                }
+            }
+
+            tool.startsWith("find_photos:") || tool.startsWith("smart_gallery:") ||
+                tool.startsWith("gallery_search:") || tool.startsWith("photo_album:") -> {
+                if (!prefs.galleryConsentGranted) {
+                    "$callName, pehle Settings → Permissions → Photos / Smart Gallery Access mein disclosure accept karke Photos permission allow karo."
+                } else {
+                    val query = toolName.substringAfter(":").trim()
+                    SmartGalleryManager.findAndCreateAlbum(context, query)
                 }
             }
 
@@ -2171,13 +2184,21 @@ object ToolHandler {
             // WEATHER
             // ══════════════════════════════════════════════════════════
 
-            tool == "get_weather" || tool == "weather" || tool == "mausam" || tool == "mausam_batao" ||
+            tool == "get_weather" || tool.startsWith("get_weather:") ||
+                    tool == "weather" || tool.startsWith("weather:") ||
+                    tool == "mausam" || tool == "mausam_batao" ||
                     tool == "weather_here" || tool == "yahan_mausam" || tool == "current_weather" -> {
                 if (!prefs.toolWeather) {
                     "Weather info settings mein off hai Boss!"
                 } else {
+                    val arg = if (tool.contains(":")) tool.substringAfter(":").trim() else ""
+                    val daysAhead = when {
+                        arg.contains("kal") || arg.contains("tomorrow") -> 1
+                        arg.contains("parso") || arg.contains("day after") -> 2
+                        else -> arg.filter { it.isDigit() }.toIntOrNull()?.coerceIn(0, 15) ?: 0
+                    }
                     val deferred = CompletableDeferred<String>()
-                    WeatherManager.getCurrentLocationWeather(context) { result ->
+                    WeatherManager.getCurrentLocationWeather(context, daysAhead = daysAhead) { result ->
                         deferred.complete(result)
                     }
                     deferred.await()

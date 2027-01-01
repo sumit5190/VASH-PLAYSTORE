@@ -1276,9 +1276,19 @@ fun SettingsScreen(
     var showClearOnboardingConfirm by remember { mutableStateOf(false) }
     var showLogoutConfirm by remember { mutableStateOf(false) }
     var isLoggingOutDirect by remember { mutableStateOf(false) }
+    var showRemoveVoiceLockConfirm by remember { mutableStateOf(false) }
     var showAccessibilityDisclosure by remember { mutableStateOf(false) }
     var showNotificationDisclosure by remember { mutableStateOf(false) }
     var showCallLogDisclosure by remember { mutableStateOf(false) }
+    var showGalleryDisclosure by remember { mutableStateOf(false) }
+    var hasGalleryPermission by remember {
+        mutableStateOf(SmartGalleryManager.hasGalleryPermission(context))
+    }
+    val galleryPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasGalleryPermission = granted
+    }
     var pendingNotifAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var readMessageTextAloud by remember { mutableStateOf(prefs.readMessageTextAloud) }
     var hasCallLogPermission by remember {
@@ -2556,11 +2566,7 @@ fun SettingsScreen(
                                             modifier = Modifier
                                                 .align(Alignment.CenterHorizontally)
                                                 .clickable {
-                                                    VoiceAuthManager.clearProfile(context)
-                                                    isVoiceAuthEnrolled = false
-                                                    isVoiceAuthEnabled = false
-                                                    requireHelloWakePhrase = false
-                                                    voiceAuthSampleCount = 0
+                                                    showRemoveVoiceLockConfirm = true
                                                 }
                                                 .padding(vertical = 4.dp)
                                         )
@@ -4506,6 +4512,21 @@ fun SettingsScreen(
                                     }
                                 )
                                 PermissionShortcutRow(
+                                    title = "Photos / Smart Gallery Access",
+                                    subtitle = "Optional — search photos by description and create smart albums with Gemini Vision",
+                                    isGranted = hasGalleryPermission && prefs.galleryConsentGranted,
+                                    onClick = {
+                                        if (hasGalleryPermission && prefs.galleryConsentGranted) {
+                                            context.startActivity(
+                                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            )
+                                        } else {
+                                            showGalleryDisclosure = true
+                                        }
+                                    }
+                                )
+                                PermissionShortcutRow(
                                     title = "Display Over Other Apps",
                                     subtitle = "Required for Vash floating orb & lock-screen overlay",
                                     isGranted = isOverlayOn,
@@ -4666,6 +4687,41 @@ fun SettingsScreen(
                 onLanguageChanged(it)
                 OnboardingSyncManager.saveFullUserDetailsBackground(context)
                 showLanguageDialog = false
+            }
+        )
+    }
+
+    if (showRemoveVoiceLockConfirm) {
+        LiquidGlassDialog(
+            title = "Remove Voice Lock?",
+            icon = Icons.Outlined.Delete,
+            accentColor = Color(0xFFF87171),
+            message = "Kya aap sach mein apni saved voice profile delete karna chahte hain? Iske baad kisi ki bhi aawaaz se Max/Nova activate ho sakta hai.",
+            confirmText = "Delete",
+            cancelText = "Cancel",
+            onConfirm = {
+                showRemoveVoiceLockConfirm = false
+                VoiceAuthManager.clearProfile(context)
+                isVoiceAuthEnrolled = false
+                isVoiceAuthEnabled = false
+                requireHelloWakePhrase = false
+                voiceAuthSampleCount = 0
+            },
+            onDismiss = { showRemoveVoiceLockConfirm = false }
+        )
+    }
+
+    if (showGalleryDisclosure) {
+        GalleryDisclosureDialog(
+            onAgree = {
+                prefs.galleryConsentGranted = true
+                prefs.galleryConsentTimestampMs = System.currentTimeMillis()
+                showGalleryDisclosure = false
+                galleryPermissionLauncher.launch(SmartGalleryManager.requiredPermission())
+            },
+            onDecline = {
+                prefs.galleryConsentGranted = false
+                showGalleryDisclosure = false
             }
         )
     }

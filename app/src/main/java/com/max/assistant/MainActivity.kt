@@ -431,9 +431,17 @@ class MainActivity : ComponentActivity() {
                 else nextPermStep()
             }
 
-// 13 — STORAGE (Android 12 and below only; Android 13+ needs no READ_MEDIA_* permission for MediaStore saves)
+// 13 — STORAGE / GALLERY (READ_MEDIA_IMAGES on Android 13+ for Smart Gallery AI search & album creation)
             13 -> {
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_IMAGES)
+                        != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        storagePermLauncher.launch(arrayOf(Manifest.permission.READ_MEDIA_IMAGES))
+                    } else {
+                        nextPermStep()
+                    }
+                } else {
                     val needed = listOf(
                         Manifest.permission.WRITE_EXTERNAL_STORAGE,
                         Manifest.permission.READ_EXTERNAL_STORAGE
@@ -442,8 +450,6 @@ class MainActivity : ComponentActivity() {
                     }
                     if (needed.isNotEmpty()) storagePermLauncher.launch(needed.toTypedArray())
                     else nextPermStep()
-                } else {
-                    nextPermStep()
                 }
             }
 

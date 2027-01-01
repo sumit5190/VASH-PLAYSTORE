@@ -1323,6 +1323,14 @@ fun OnboardingScreen(
     val onboardingCallLogLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { _ ->
+        // Continue to next disclosure (Gallery) after Call Log result
+        val next = if (!prefs.galleryConsentGranted) 5 else 0
+        if (next == 0) finishOnboardingDisclosures() else activeDisclosureStep = next
+    }
+
+    val onboardingGalleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
         finishOnboardingDisclosures()
     }
 
@@ -1332,6 +1340,7 @@ fun OnboardingScreen(
             current < 2 && !prefs.accessibilityConsentGranted -> 2
             current < 3 && !prefs.notificationConsentGranted -> 3
             current < 4 && !prefs.callLogConsentGranted -> 4
+            current < 5 && !prefs.galleryConsentGranted -> 5
             else -> 0
         }
         if (next == 0) {
@@ -2769,6 +2778,19 @@ fun OnboardingScreen(
                     },
                     onDecline = {
                         prefs.callLogConsentGranted = false
+                        advanceDisclosureFrom(4)
+                    }
+                )
+            }
+            5 -> {
+                GalleryDisclosureDialog(
+                    onAgree = {
+                        prefs.galleryConsentGranted = true
+                        prefs.galleryConsentTimestampMs = System.currentTimeMillis()
+                        onboardingGalleryLauncher.launch(SmartGalleryManager.requiredPermission())
+                    },
+                    onDecline = {
+                        prefs.galleryConsentGranted = false
                         finishOnboardingDisclosures()
                     }
                 )

@@ -1,4 +1,4 @@
-﻿package com.max.assistant
+package com.max.assistant
 
 import android.Manifest
 import android.content.Context
@@ -21,47 +21,45 @@ object WeatherManager {
 
     private const val TAG = "WeatherManager"
     private const val BASE_URL = "https://api.openweathermap.org/data/2.5/weather"
+    private const val OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
+    private const val OPEN_METEO_GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
 
     // ══════════════════════════════════════════════════════
-    // WEATHER FETCH
+    // WEATHER FETCH (Open-Meteo — 100% Free, No API Key Required)
     // ══════════════════════════════════════════════════════
 
-    fun getWeather(context: Context, onResult: (String) -> Unit) {
+    fun getWeather(context: Context, daysAhead: Int = 0, onResult: (String) -> Unit) {
         val prefs = AppPreferences(context)
-        val apiKey = prefs.openWeatherApiKey.trim()
-
-        if (apiKey.isBlank()) {
-            onResult("Boss, weather ke liye OpenWeatherMap API key set karo Settings mein!")
-            return
-        }
+        val safeDays = daysAhead.coerceIn(0, 15)
 
         // Fresh location lo — cached nahi toh wait karo
         getFreshLocation(context) { location ->
             val executor = Executors.newSingleThreadExecutor()
             executor.execute {
                 try {
-                    val url = if (location != null) {
-                        Log.d(TAG, "📍 Using GPS location: ${location.latitude}, ${location.longitude}")
-                        "$BASE_URL?lat=${location.latitude}&lon=${location.longitude}&appid=$apiKey&units=metric&lang=en"
+                    val lat: Double
+                    val lon: Double
+                    val cityLabel: String
+
+                    if (location != null) {
+                        lat = location.latitude
+                        lon = location.longitude
+                        cityLabel = getCityNameFromLocation(context, lat, lon)
+                        Log.d(TAG, "📍 Using GPS location: $lat, $lon ($cityLabel) daysAhead=$safeDays")
                     } else {
-                        // Fallback: prefs city
-                        val city = prefs.weatherCity.ifBlank { "Ahmedabad,IN" }
-                        Log.d(TAG, "📍 No location — using city: $city")
-                        "$BASE_URL?q=$city&appid=$apiKey&units=metric&lang=en"
+                        val fallbackCity = prefs.weatherCity.substringBefore(",").trim().ifBlank { "Ahmedabad" }
+                        Log.d(TAG, "📍 No GPS location — geocoding city via Open-Meteo: $fallbackCity")
+                        val geo = geocodeCityOpenMeteo(fallbackCity)
+                        if (geo == null) {
+                            onResult("Boss, location nahi mili — GPS on karo ya Internet check karo!")
+                            return@execute
+                        }
+                        lat = geo.first
+                        lon = geo.second
+                        cityLabel = geo.third
                     }
 
-                    Log.d(TAG, "🌤 Fetching: $url")
-                    val response = URL(url).readText()
-                    val json = JSONObject(response)
-
-                    val cod = json.optInt("cod", 200)
-                    if (cod != 200) {
-                        val errMsg = json.optString("message", "unknown error")
-                        onResult("Boss, weather nahi mila — $errMsg")
-                        return@execute
-                    }
-
-                    onResult(parseWeather(json))
+                    onResult(fetchOpenMeteoWeather(lat, lon, cityLabel, safeDays))
                 } catch (e: Exception) {
                     Log.e(TAG, "❌ Weather fetch failed: ${e.message}")
                     onResult("Boss, weather abhi nahi mil raha — internet check karo!")
@@ -71,38 +69,138 @@ object WeatherManager {
     }
 
     // ══════════════════════════════════════════════════════
-    // CURRENT LOCATION WEATHER
+    // CURRENT LOCATION WEATHER (Open-Meteo — No API Key Required)
     // ══════════════════════════════════════════════════════
 
-    fun getCurrentLocationWeather(context: Context, onResult: (String) -> Unit) {
-        val prefs = AppPreferences(context)
-        val apiKey = prefs.openWeatherApiKey.trim()
-        if (apiKey.isBlank()) {
-            onResult("Boss, weather ke liye OpenWeatherMap API key set karo Settings mein!")
-            return
-        }
-
-        // Fresh location lo — cached nahi toh wait karo
+    fun getCurrentLocationWeather(context: Context, daysAhead: Int = 0, onResult: (String) -> Unit) {
+        val safeDays = daysAhead.coerceIn(0, 15)
         getFreshLocation(context) { location ->
             if (location == null) {
-                onResult("Boss, location nahi mili — GPS on hai? Ek baar Google Maps kholo phir try karo.")
+                // Fallback to saved city so forecast still works even if GPS is slow
+                getWeather(context, safeDays, onResult)
                 return@getFreshLocation
             }
 
             val executor = Executors.newSingleThreadExecutor()
             executor.execute {
                 try {
-                    val url = "$BASE_URL?lat=${location.latitude}&lon=${location.longitude}&appid=$apiKey&units=metric&lang=en"
-                    Log.d(TAG, "📍 Current location weather: $url")
-                    val response = URL(url).readText()
-                    val json = JSONObject(response)
-                    onResult(parseWeather(json))
+                    val cityLabel = getCityNameFromLocation(context, location.latitude, location.longitude)
+                    onResult(fetchOpenMeteoWeather(location.latitude, location.longitude, cityLabel, safeDays))
                 } catch (e: Exception) {
                     Log.e(TAG, "❌ Current location weather failed: ${e.message}")
                     onResult("Boss, weather nahi mila — internet check karo!")
                 }
             }
         }
+    }
+
+    private fun fetchOpenMeteoWeather(lat: Double, lon: Double, cityName: String, daysAhead: Int = 0): String {
+        val url = "$OPEN_METEO_URL?latitude=$lat&longitude=$lon" +
+            "&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m" +
+            "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max" +
+            "&timezone=auto&forecast_days=16"
+        Log.d(TAG, "🌤 Fetching Open-Meteo (daysAhead=$daysAhead): $url")
+        val response = URL(url).readText()
+        val json = JSONObject(response)
+        val cityPart = if (cityName.isNotBlank()) "$cityName mein " else ""
+
+        // Forecast for kal / parso / up to 15 days ahead
+        if (daysAhead in 1..15) {
+            val daily = json.optJSONObject("daily")
+                ?: throw IllegalStateException("Missing 'daily' field in Open-Meteo response")
+            val times = daily.optJSONArray("time")
+            val codes = daily.optJSONArray("weather_code")
+            val maxArr = daily.optJSONArray("temperature_2m_max")
+            val minArr = daily.optJSONArray("temperature_2m_min")
+            val rainArr = daily.optJSONArray("precipitation_probability_max")
+
+            val idx = daysAhead.coerceAtMost((times?.length() ?: 1) - 1)
+            val dateStr = times?.optString(idx, "") ?: ""
+            val maxTemp = maxArr?.optDouble(idx, 0.0)?.toInt() ?: 0
+            val minTemp = minArr?.optDouble(idx, 0.0)?.toInt() ?: 0
+            val code = codes?.optInt(idx, 0) ?: 0
+            val rainProb = rainArr?.optInt(idx, 0) ?: 0
+
+            val dayLabel = when (daysAhead) {
+                1 -> "kal ($dateStr)"
+                2 -> "parso ($dateStr)"
+                else -> "$daysAhead din baad ($dateStr)"
+            }
+            val desc = mapWmoCodeToHinglish(code)
+            val rainPart = if (rainProb >= 20) ", baarish ka chance $rainProb% hai" else ""
+            return "Boss, ${cityPart}$dayLabel ko max $maxTemp degree aur min $minTemp degree rahega, $desc$rainPart."
+        }
+
+        val current = json.optJSONObject("current")
+            ?: throw IllegalStateException("Missing 'current' field in Open-Meteo response")
+
+        val temp = current.optDouble("temperature_2m", 0.0).toInt()
+        val feelsLike = current.optDouble("apparent_temperature", temp.toDouble()).toInt()
+        val humidity = current.optInt("relative_humidity_2m", 0)
+        val weatherCode = current.optInt("weather_code", 0)
+        val windSpeed = current.optDouble("wind_speed_10m", 0.0).toInt()
+
+        val description = mapWmoCodeToHinglish(weatherCode)
+        val windPart = if (windSpeed > 15) ", hawa $windSpeed km/h chal rahi hai" else ""
+        val humidPart = when {
+            humidity > 75 -> ", umass bhi kaafi hai"
+            humidity < 30 -> ", hawa dry hai"
+            else -> ""
+        }
+        val feelsPart = if (Math.abs(feelsLike - temp) >= 3) " — feel hoga $feelsLike degree jaisa" else ""
+
+        // Add today's rain chance if significant
+        val todayRain = json.optJSONObject("daily")?.optJSONArray("precipitation_probability_max")?.optInt(0, 0) ?: 0
+        val rainPart = if (todayRain >= 30) ", aaj baarish ka chance $todayRain% hai" else ""
+
+        return "Boss, ${cityPart}abhi $temp degree hai, $description$feelsPart$windPart$humidPart$rainPart."
+    }
+
+    private fun geocodeCityOpenMeteo(city: String): Triple<Double, Double, String>? {
+        return try {
+            val encoded = java.net.URLEncoder.encode(city, "UTF-8")
+            val url = "$OPEN_METEO_GEOCODE_URL?name=$encoded&count=1&language=en&format=json"
+            val response = URL(url).readText()
+            val results = JSONObject(response).optJSONArray("results") ?: return null
+            if (results.length() == 0) return null
+            val first = results.getJSONObject(0)
+            Triple(
+                first.getDouble("latitude"),
+                first.getDouble("longitude"),
+                first.optString("name", city)
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Open-Meteo geocode failed: ${e.message}")
+            null
+        }
+    }
+
+    private fun getCityNameFromLocation(context: Context, lat: Double, lon: Double): String {
+        return try {
+            val geocoder = android.location.Geocoder(context, java.util.Locale.getDefault())
+            @Suppress("DEPRECATION")
+            val list = geocoder.getFromLocation(lat, lon, 1)
+            val addr = list?.firstOrNull()
+            addr?.locality ?: addr?.subAdminArea ?: addr?.adminArea ?: ""
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun mapWmoCodeToHinglish(code: Int): String = when (code) {
+        0 -> "aasmaan saaf hai"
+        1 -> "zyadatar saaf mausam hai"
+        2 -> "halke baadal hain"
+        3 -> "baadal chhaye hue hain"
+        45, 48 -> "kohra hai"
+        51, 53, 55, 56, 57 -> "halki boonda-baandi ho rahi hai"
+        61, 63, 66 -> "baarish ho rahi hai"
+        65, 67 -> "tez baarish ho rahi hai"
+        71, 73, 75, 77 -> "barf gir rahi hai"
+        80, 81, 82 -> "baarish ke chhinte pad rahe hain"
+        85, 86 -> "barf ki bauchhar hai"
+        95, 96, 99 -> "garaj aur bijli ke saath tez toofan hai"
+        else -> "normal mausam hai"
     }
 
     // ══════════════════════════════════════════════════════

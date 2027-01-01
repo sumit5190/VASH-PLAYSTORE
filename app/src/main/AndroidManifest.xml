@@ -54,8 +54,8 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
 
-    <!-- Media (Android 13+): READ_MEDIA_IMAGES / READ_MEDIA_VIDEO removed for Google Play compliance.
-         Camera captures save via MediaStore without requiring broad media read permissions. -->
+    <!-- Media (Android 13+): READ_MEDIA_IMAGES added for optional Smart Gallery AI photo search & album creation. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
 
     <uses-feature
         android:name="android.hardware.camera"

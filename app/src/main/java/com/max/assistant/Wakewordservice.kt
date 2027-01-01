@@ -861,12 +861,15 @@ class WakeWordService : Service(),
             return
         }
 
-        // Announce incoming WhatsApp call with Gemini Live voice model (fallback to OfflineTTS only if offline/no key)
-        if (prefs.googleApiKey.isNotBlank()) {
-            Log.d(TAG, "📞 Announcing WhatsApp call via Gemini Live: '$callerName' | control=$callControl")
+        // Announce incoming WhatsApp voice/video call with Gemini Live (fallback to OfflineTTS if offline/no key)
+        val safeCallerName = SensitiveNotificationFilter.sanitizeForPrompt(callerName, maxLength = 80).ifBlank { "kisi" }
+        val waCallLabel = "WhatsApp par $safeCallerName ka ${if (isVideo) "video call" else "voice call"}"
+        if (prefs.googleApiKey.isNotBlank() && isDeviceOnlineForGemini()) {
+            Log.d(TAG, "📞 Announcing $waCallLabel via Gemini Live | control=$callControl")
             startCallGemini(
-                callerName = "WhatsApp par $callerName ka $callTypeDesc",
-                callControl = callControl
+                callerName = waCallLabel,
+                callControl = callControl,
+                isWhatsApp = true
             )
             return
         }
@@ -1291,7 +1294,7 @@ class WakeWordService : Service(),
     // CALL GEMINI SESSION
     // ══════════════════════════════════════════════════════
 
-    private fun startCallGemini(callerName: String, callControl: Boolean) {
+    private fun startCallGemini(callerName: String, callControl: Boolean, isWhatsApp: Boolean = false) {
         if (notifSessionActive) {
             Log.d(TAG, "📞 Preempting active notif session for urgent incoming call: $callerName")
             notifGeminiSession?.disconnect()
@@ -1343,23 +1346,33 @@ class WakeWordService : Service(),
         }
 
         val callName = prefs.callName
+        val announceLine = if (isWhatsApp) {
+            "$callerName aa raha hai."
+        } else {
+            "$callerName ka call aa raha hai."
+        }
+        val questionLine = if (isWhatsApp) {
+            "$callName, $callerName aa raha hai — receive karein ya reject?"
+        } else {
+            "$callName, $callerName ka call aa raha hai — uthana hai ya cut karein?"
+        }
         val callMsg = if (callControl)
             """
-        $callerName ka call aa raha hai.
+        $announceLine
         
-        STEP 1: Clearly aur saaf bolo — "$callName, $callerName ka call aa raha hai — uthana hai ya cut karein?"
+        STEP 1: Clearly aur saaf bolo — "$questionLine"
         STEP 2: Phir chup ho jao aur user ka jawab suno.
         STEP 3: User jawab dega:
-           - Agar user bole 'haan', 'ha', 'uthao', 'receive', 'utha le', 'pick up', 'yes', 'le lo', 'haan haan', 'speaker', 'uthana' → 
+           - Agar user bole 'haan', 'ha', 'uthao', 'receive', 'accept', 'utha le', 'pick up', 'yes', 'le lo', 'haan haan', 'speaker', 'uthana' → 
              Sirf ek short word bolo "Theek hai" aur turant [TOOL:call_accept] use karo.
-           - Agar user bole 'nahi', 'na', 'mat uthao', 'reject', 'cut', 'kaat de', 'no', 'chhod', 'reject kar de', 'mat kar' → 
+           - Agar user bole 'nahi', 'na', 'mat uthao', 'reject', 'decline', 'cut', 'kaat de', 'no', 'chhod', 'reject kar de', 'mat kar' → 
              Sirf ek short word bolo "Ok" aur turant [TOOL:call_reject] use karo.
         
         VERY IMPORTANT: Tool tag ZAROORI hai — [TOOL:call_accept] ya [TOOL:call_reject] — bina iske action nahi hoga.
         Action ke baad bilkul chup ho jao.
         """.trimIndent()
         else
-            "Sirf ek baar bolo: '$callName, $callerName ka call aa raha hai!' phir bilkul chup."
+            "Sirf ek baar bolo: '$callName, $announceLine' phir bilkul chup."
 
         notifGeminiSession = GeminiLiveSession(
             apiKey = prefs.googleApiKey,

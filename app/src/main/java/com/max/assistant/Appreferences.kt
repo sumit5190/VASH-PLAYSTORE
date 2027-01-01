@@ -268,6 +268,15 @@ class AppPreferences(context: Context) {
         get() = prefs.getLong("call_log_consent_timestamp_ms", 0L)
         set(value) = prefs.edit().putLong("call_log_consent_timestamp_ms", value).apply()
 
+    /** Explicit consent granted on full-screen Gallery / Photos prominent disclosure */
+    var galleryConsentGranted: Boolean
+        get() = prefs.getBoolean("gallery_consent_granted", false)
+        set(value) = prefs.edit().putBoolean("gallery_consent_granted", value).apply()
+
+    var galleryConsentTimestampMs: Long
+        get() = prefs.getLong("gallery_consent_timestamp_ms", 0L)
+        set(value) = prefs.edit().putLong("gallery_consent_timestamp_ms", value).apply()
+
     /**
      * Separate opt-in for sending message BODY text to Google Gemini to read aloud.
      * OFF by default — only caller/sender name and app name are sent when false.

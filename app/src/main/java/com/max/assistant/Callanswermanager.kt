@@ -116,12 +116,19 @@ object CallAnswerManager {
     }
 
     fun isNormalCallRinging(context: Context): Boolean {
-        if (CallReceiver.isRingingOrOffhook() || CallReceiver.pendingCallNumber != null) return true
-        if (MJNotificationListener.activePhoneCallNotification != null) return true
-        return try {
+        // When a WhatsApp call notification is actively ringing, only treat as a normal call
+        // if TelephonyManager explicitly reports CALL_STATE_RINGING (prevents stale OFFHOOK from blocking WhatsApp).
+        val realTelephonyRinging = try {
             val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
             tm?.callState == TelephonyManager.CALL_STATE_RINGING
         } catch (_: Exception) { false }
+        if (MJNotificationListener.activeWhatsAppCallNotification != null) {
+            return realTelephonyRinging
+        }
+        if (realTelephonyRinging) return true
+        if (CallReceiver.isRingingOrOffhook() || CallReceiver.pendingCallNumber != null) return true
+        if (MJNotificationListener.activePhoneCallNotification != null) return true
+        return false
     }
 
     // ══════════════════════════════════════════════════════

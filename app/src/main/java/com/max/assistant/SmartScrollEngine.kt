@@ -145,19 +145,6 @@ object SmartScrollEngine {
         val detectedMode = detectContentMode(currentPkg, rootNode, command.mode)
         rootNode?.let { safeRecycle(it) }
 
-        // Feature on hold: Reels & Shorts scrolling disabled for now
-        if (command.mode == ScrollMode.REEL || command.mode == ScrollMode.SHORTS ||
-            detectedMode == ScrollMode.REEL || detectedMode == ScrollMode.SHORTS
-        ) {
-            isScrollingActive.set(false)
-            Log.i(TAG, "⏸️ [SMART_SCROLL_HOLD] Reels/Shorts scroll feature is currently on hold")
-            return@withContext ScrollExecutionResult(
-                success = false,
-                reason = "FEATURE_ON_HOLD",
-                spokenResponse = "Boss, Reels aur Shorts scroll feature abhi hold par hai."
-            )
-        }
-
         Log.d(TAG, "🎬 [SMART_SCROLL_START] pkg='$currentPkg' detectedMode=$detectedMode command=$command taskId=$taskId")
 
         val profile = PROFILES[currentPkg] ?: DEFAULT_PROFILE
@@ -328,7 +315,15 @@ object SmartScrollEngine {
         // Priority 2: Controlled gesture dispatch in safe content region
         val isReelOrShort = (mode == ScrollMode.REEL || mode == ScrollMode.SHORTS)
         val adjustedProfile = if (isReelOrShort) {
-            profile.copy(swipeDistanceRatio = 0.65f)
+            // Tuned for Instagram Reels & YouTube Shorts ViewPager2 snap:
+            // slightly left of center avoids right-side Like/Comment/Share buttons;
+            // 0.22..0.80 vertical span triggers a crisp snap without hitting top/bottom bars.
+            profile.copy(
+                defaultDurationMs = 230L,
+                settlingDelayMs = 520L,
+                safeRegion = SafeRegion(minXPercent = 0.38f, maxXPercent = 0.52f, minYPercent = 0.22f, maxYPercent = 0.80f),
+                swipeDistanceRatio = 0.58f
+            )
         } else {
             profile.copy(swipeDistanceRatio = maxOf(profile.swipeDistanceRatio, 0.48f))
         }

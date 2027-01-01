@@ -28,23 +28,23 @@ enum class VoiceAuthSensitivity(
     STRICT(
         id = "STRICT",
         label = "Strict",
-        sherpaMinFloor = 0.48f,
-        voskMinFloor = 0.34f,
-        fusedThreshold = 0.50f
+        sherpaMinFloor = 0.54f,
+        voskMinFloor = 0.40f,
+        fusedThreshold = 0.56f
     ),
     BALANCED(
         id = "BALANCED",
         label = "Balanced",
-        sherpaMinFloor = 0.40f,
-        voskMinFloor = 0.28f,
-        fusedThreshold = 0.43f
+        sherpaMinFloor = 0.45f,
+        voskMinFloor = 0.33f,
+        fusedThreshold = 0.48f
     ),
     RELAXED(
         id = "RELAXED",
         label = "Relaxed",
-        sherpaMinFloor = 0.32f,
-        voskMinFloor = 0.22f,
-        fusedThreshold = 0.36f
+        sherpaMinFloor = 0.36f,
+        voskMinFloor = 0.26f,
+        fusedThreshold = 0.40f
     );
 
     companion object {
@@ -511,6 +511,10 @@ object VoiceAuthManager {
             )
         }
 
+        val sherpaCentroidSim = if (sherpaOk) {
+            cosineSimilarity(probe.sherpa!!, activeSherpaCentroid!!).coerceIn(0f, 1f)
+        } else 0f
+
         val sherpaScore = if (sherpaOk) {
             hybridScore(probe.sherpa!!, activeSherpaCentroid!!, activeSherpaSamples)
         } else 0f
@@ -526,14 +530,17 @@ object VoiceAuthManager {
 
         when {
             sherpaOk && voskOk -> {
-                fusedScore = 0.70f * sherpaScore + 0.30f * voskScore
+                fusedScore = 0.72f * sherpaScore + 0.28f * voskScore
                 val passFused = fusedScore >= sensitivity.fusedThreshold
                 val passSherpaFloor = sherpaScore >= sensitivity.sherpaMinFloor
                 val passVoskFloor = voskScore >= sensitivity.voskMinFloor
-                verified = passFused && passSherpaFloor && passVoskFloor
+                // Anti-outlier centroid guard: prevents an impostor from passing via a single noisy enrolled sample
+                val passCentroid = activeSherpaSamples.size < 3 || sherpaCentroidSim >= (sensitivity.sherpaMinFloor - 0.04f)
+                verified = passFused && passSherpaFloor && passVoskFloor && passCentroid
                 enginesUsed = "CAM++ + Vosk"
                 reason = when {
                     verified -> "Dual-engine voice match confirmed"
+                    !passCentroid -> "Voice centroid mismatch (anti-spoof ${(sherpaCentroidSim * 100).toInt()}%)"
                     !passSherpaFloor -> "Neural voiceprint mismatch (CAM++ ${(sherpaScore * 100).toInt()}%)"
                     !passVoskFloor -> "x-vector mismatch (Vosk ${(voskScore * 100).toInt()}%)"
                     else -> "Combined score below threshold (${(fusedScore * 100).toInt()}%)"
@@ -541,15 +548,17 @@ object VoiceAuthManager {
             }
             sherpaOk -> {
                 fusedScore = sherpaScore
-                verified = sherpaScore >= sensitivity.sherpaMinFloor
-                enginesUsed = "CAM++ only"
-                reason = if (verified) "Neural voice match confirmed" else "Neural voiceprint mismatch"
+                val strictSingleFloor = sensitivity.sherpaMinFloor + 0.06f
+                verified = sherpaScore >= strictSingleFloor
+                enginesUsed = "CAM++ only (strict)"
+                reason = if (verified) "Neural voice match confirmed" else "Single-engine voiceprint below strict threshold"
             }
             else -> {
                 fusedScore = voskScore
-                verified = voskScore >= (sensitivity.voskMinFloor + 0.04f)
-                enginesUsed = "Vosk only"
-                reason = if (verified) "x-vector voice match confirmed" else "x-vector mismatch"
+                val strictSingleFloor = sensitivity.voskMinFloor + 0.06f
+                verified = voskScore >= strictSingleFloor
+                enginesUsed = "Vosk only (strict)"
+                reason = if (verified) "x-vector voice match confirmed" else "Single-engine x-vector below strict threshold"
             }
         }
 
@@ -568,7 +577,7 @@ object VoiceAuthManager {
             TAG,
             "🔐 [VOICE_AUTH] verified=$verified profile=$matchedLabel mode=${sensitivity.id} engines='$enginesUsed' " +
                 "fused=${"%.3f".format(fusedScore)} (thr=${sensitivity.fusedThreshold}) " +
-                "cam++=${"%.3f".format(sherpaScore)} (floor=${sensitivity.sherpaMinFloor}) " +
+                "cam++=${"%.3f".format(sherpaScore)} (centroid=${"%.3f".format(sherpaCentroidSim)}, floor=${sensitivity.sherpaMinFloor}) " +
                 "vosk=${"%.3f".format(voskScore)} (floor=${sensitivity.voskMinFloor}) " +
                 "voiced=${"%.2f".format(probe.voicedSeconds)}s time=${elapsedMs}ms reason='$reason'"
         )
@@ -672,14 +681,18 @@ object VoiceAuthManager {
         return cachedProfile?.sampleCount ?: 0
     }
 
+    /**
+     * Strong consensus hybrid score:
+     * combines centroid similarity (45%), top-2 sample average (35%), and median sample (20%).
+     * Prevents a single noisy/outlier enrollment sample from letting an impostor unlock the app.
+     */
     private fun hybridScore(probe: FloatArray, centroid: FloatArray, samples: List<FloatArray>): Float {
-        val centroidSim = cosineSimilarity(probe, centroid).coerceIn(-1f, 1f)
-        var bestSample = -1f
-        for (sample in samples) {
-            val s = cosineSimilarity(probe, sample)
-            if (s > bestSample) bestSample = s
-        }
-        return (0.55f * centroidSim + 0.45f * bestSample).coerceIn(0f, 1f)
+        val centroidSim = cosineSimilarity(probe, centroid).coerceIn(0f, 1f)
+        if (samples.isEmpty()) return centroidSim
+        val sims = samples.map { cosineSimilarity(probe, it).coerceIn(0f, 1f) }.sortedDescending()
+        val top2Mean = if (sims.size >= 2) (sims[0] + sims[1]) / 2f else sims[0]
+        val median = sims[sims.size / 2]
+        return (0.45f * centroidSim + 0.35f * top2Mean + 0.20f * median).coerceIn(0f, 1f)
     }
 
     private fun cosineSimilarity(a: FloatArray, b: FloatArray): Float {
