@@ -4402,10 +4402,11 @@ fun SettingsScreen(
                                 // Permission & System Shortcuts
                                 PermissionShortcutRow(
                                     title = "Accessibility Service",
-                                    subtitle = "Required for WhatsApp, Amazon, Rapido & YouTube",
+                                    subtitle = "Required for WhatsApp, YouTube, Spotify & screen reading",
                                     isGranted = isAccessibilityOn,
                                     onClick = {
-                                        if (isAccessibilityOn) {
+                                        // Always show full disclosure before opening Accessibility Settings if consent isn't saved
+                                        if (isAccessibilityOn && prefs.accessibilityConsentGranted) {
                                             context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                                         } else {
                                             showAccessibilityDisclosure = true
@@ -4432,15 +4433,22 @@ fun SettingsScreen(
                                     }
                                 )
                                 PermissionShortcutRow(
-                                    title = "Battery Unrestricted",
-                                    subtitle = "Prevents phone from killing Vash in background",
+                                    title = "Battery Settings (Optional)",
+                                    subtitle = "Open Android battery settings if voice service stops in background",
                                     isGranted = isBatteryUnrestricted,
+                                    actionLabel = "Open",
                                     onClick = {
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                        try {
                                             context.startActivity(
-                                                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
+                                                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
                                                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                             )
+                                        } catch (_: Exception) {
+                                            runCatching {
+                                                context.startActivity(
+                                                    Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                )
+                                            }
                                         }
                                     }
                                 )
@@ -4581,10 +4589,13 @@ fun SettingsScreen(
     if (showAccessibilityDisclosure) {
         AccessibilityProminentDisclosureDialog(
             onAgree = {
+                prefs.accessibilityConsentGranted = true
+                prefs.accessibilityConsentTimestampMs = System.currentTimeMillis()
                 showAccessibilityDisclosure = false
                 MJAccessibilityService.openAccessibilitySettings(context, skipDisclosure = true)
             },
             onDecline = {
+                prefs.accessibilityConsentGranted = false
                 showAccessibilityDisclosure = false
             }
         )

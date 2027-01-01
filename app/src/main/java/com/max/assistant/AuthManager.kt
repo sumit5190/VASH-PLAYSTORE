@@ -273,4 +273,91 @@ object AuthManager {
             Pair(false, resp.errorMessage ?: "Unable to delete account right now.")
         }
     }
+
+    /**
+     * Reviewer email login (validated strictly on backend; zero hardcoded credentials or OTP).
+     */
+    suspend fun signInWithReviewerEmail(
+        context: Context,
+        email: String,
+        password: String
+    ): AuthResult = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        _forcedLogoutReason.value = null
+
+        val body = JSONObject().apply {
+            put("email", email.trim().lowercase())
+            put("password", password)
+            put("device_id", ServerApiClient.getDeviceId(appCtx))
+            put("device_model", ServerApiClient.getDeviceModel())
+            put("app_version", ServerApiClient.getAppVersion(appCtx))
+            put("app_version_code", ServerApiClient.getAppVersionCode(appCtx))
+        }
+
+        val resp = ServerApiClient.post(
+            context = appCtx,
+            path = "/api/playstore/auth/email",
+            body = body,
+            authenticated = false
+        )
+        val json = resp.json
+        if (resp.ok && json != null) {
+            val prefs = AppPreferences(appCtx)
+            prefs.serverSessionToken = json.optString("sessionToken", "")
+            prefs.authProvider = "reviewer_email"
+            prefs.isReviewerAccount = true
+            val snapshot = json.optJSONObject("snapshot")
+            OnboardingSyncManager.applyServerPayload(
+                appCtx,
+                snapshot,
+                json.optJSONObject("appConfig")
+            )
+            AppControlManager.applyAppControlJson(appCtx, json.optJSONObject("appControl"))
+            startSessionMonitor(appCtx)
+            val subObj = snapshot?.optJSONObject("subscription")
+            return@withContext AuthResult(
+                success = true,
+                uid = snapshot?.optString("uid", "").orEmpty(),
+                name = snapshot?.optString("fullName", "Play Reviewer").orEmpty(),
+                email = snapshot?.optString("email", email.trim()).orEmpty(),
+                isSubscribed = subObj?.optBoolean("isSubscribed", true) ?: true
+            )
+        }
+        return@withContext AuthResult(
+            success = false,
+            errorMessage = resp.errorMessage ?: "Invalid email or password."
+        )
+    }
+
+    /**
+     * Submits a user report for an AI-generated reply (Google Play Generative AI policy).
+     */
+    suspend fun reportAiResponse(
+        context: Context,
+        aiMessage: String,
+        reason: String,
+        details: String = "",
+        userMessage: String = ""
+    ): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        val persona = if (AppPreferences.getInstance(appCtx).isNovaActive) "nova" else "max"
+        val body = JSONObject().apply {
+            put("ai_message", aiMessage.take(2000))
+            put("user_message", userMessage.take(1000))
+            put("reason", reason.take(80))
+            put("details", details.take(1000))
+            put("persona", persona)
+        }
+        val resp = ServerApiClient.post(
+            context = appCtx,
+            path = "/api/playstore/ai/report",
+            body = body,
+            authenticated = true
+        )
+        return@withContext if (resp.ok) {
+            Pair(true, resp.json?.optString("message", "Report submitted. Thank you!").orEmpty())
+        } else {
+            Pair(false, resp.errorMessage ?: "Could not submit report right now.")
+        }
+    }
 }

@@ -218,14 +218,11 @@ object ReminderManager {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        when {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-                if (am.canScheduleExactAlarms()) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi)
-                else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi)
-            }
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ->
-                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi)
-            else -> am.setExact(AlarmManager.RTC_WAKEUP, triggerMs, pi)
+        // Inexact alarm for Google Play policy compliance (no SCHEDULE_EXACT_ALARM)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMs, pi)
+        } else {
+            am.set(AlarmManager.RTC_WAKEUP, triggerMs, pi)
         }
 
         Log.d(TAG, "⏰ Alarm set for: $triggerMs (msg: $message)")

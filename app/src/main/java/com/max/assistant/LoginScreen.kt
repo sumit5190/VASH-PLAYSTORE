@@ -59,6 +59,10 @@ fun LoginScreen(
     var pendingConflictPhotoUrl by remember { mutableStateOf("") }
     var conflictEmail by remember { mutableStateOf("") }
     var conflictDeviceModel by remember { mutableStateOf("") }
+    var showEmailLoginDialog by remember { mutableStateOf(false) }
+    var emailInput by remember { mutableStateOf("") }
+    var passwordInput by remember { mutableStateOf("") }
+    var emailLoginError by remember { mutableStateOf<String?>(null) }
 
     val forcedLogoutReason by AuthManager.forcedLogoutReason.collectAsState()
     LaunchedEffect(forcedLogoutReason) {
@@ -271,6 +275,22 @@ fun LoginScreen(
                         onPrivacyClick = { runCatching { uriHandler.openUri(AppConfig.PRIVACY_POLICY_URL) } }
                     )
 
+                    TextButton(
+                        onClick = {
+                            emailLoginError = null
+                            showEmailLoginDialog = true
+                        },
+                        enabled = !isLoading
+                    ) {
+                        Text(
+                            text = "Sign in with email",
+                            fontFamily = AppFontFamily,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = VashAuthColors.Champagne
+                        )
+                    }
+
                     // Subtle Google Gemini trust line
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -287,6 +307,78 @@ fun LoginScreen(
                     }
                 }
             }
+        }
+
+        if (showEmailLoginDialog) {
+            AlertDialog(
+                onDismissRequest = { if (!isLoading) showEmailLoginDialog = false },
+                containerColor = Color(0xFF121826),
+                title = {
+                    Text(
+                        text = "Sign in with email",
+                        fontFamily = AppFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFF8FAFC)
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = emailInput,
+                            onValueChange = { emailInput = it },
+                            label = { Text("Email") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        androidx.compose.material3.OutlinedTextField(
+                            value = passwordInput,
+                            onValueChange = { passwordInput = it },
+                            label = { Text("Password") },
+                            singleLine = true,
+                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (!emailLoginError.isNullOrBlank()) {
+                            Text(
+                                text = emailLoginError.orEmpty(),
+                                color = Color(0xFFFCA5A5),
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        enabled = !isLoading && emailInput.isNotBlank() && passwordInput.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = VashAuthColors.Champagne,
+                            contentColor = Color(0xFF0A0E17)
+                        ),
+                        onClick = {
+                            isLoading = true
+                            emailLoginError = null
+                            scope.launch {
+                                val res = AuthManager.signInWithReviewerEmail(context, emailInput, passwordInput)
+                                isLoading = false
+                                if (res.success) {
+                                    passwordInput = ""
+                                    showEmailLoginDialog = false
+                                    onLoginSuccess()
+                                } else {
+                                    emailLoginError = res.errorMessage ?: "Invalid email or password."
+                                }
+                            }
+                        }
+                    ) {
+                        Text(if (isLoading) "Signing in..." else "Sign In", fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { if (!isLoading) showEmailLoginDialog = false }) {
+                        Text("Cancel", color = Color(0xFFCBD5E1))
+                    }
+                }
+            )
         }
 
         if (!pendingConflictIdToken.isNullOrBlank()) {

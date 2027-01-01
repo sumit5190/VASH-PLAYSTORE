@@ -15,11 +15,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.text.SimpleDateFormat
+import java.util.Collections
 import java.util.Date
 import java.util.Locale
+import kotlin.coroutines.resume
 import kotlin.math.max
 
 enum class PlanTier(
@@ -41,15 +44,15 @@ enum class PlanTier(
         priceDisplay = "0",
         period = "Forever Free",
         amountInr = 0,
-        tagline = "Daily Voice Credits • Calls, Torch & Search",
+        tagline = "100 Daily Credits • Calls, Torch, Screenshot & Search",
         badge = "STARTER",
         perks = listOf(
-            "100 daily voice credits (resets every night at 12 AM)",
-            "Essential tools: Phone Calls, Flashlight (Torch) & Web Search",
-            "Natural voice & text conversation until daily limit",
-            "Upgrade anytime for unlimited talk & all smart tools"
+            "100 daily Vash voice credits (resets every night at 12 AM IST)",
+            "Essential tools: Phone Calls, Flashlight (Torch), Screenshot & Web Search",
+            "Natural voice & text chat (requires your own Google Gemini API key)",
+            "Upgrade anytime to remove Vash's daily credit cap & unlock more tools"
         ),
-        unlockedSummary = "Your Free Plan is active with 100 daily talk credits and essential tools (Phone Calls, Torch & Web Search)."
+        unlockedSummary = "Your Free Plan is active with 100 daily Vash credits and essential tools (Phone Calls, Torch, Screenshot & Web Search)."
     ),
     BASIC(
         id = "basic_89",
@@ -58,15 +61,15 @@ enum class PlanTier(
         priceDisplay = "59",
         period = "/month",
         amountInr = 59,
-        tagline = "Unlimited Talk • 50% Max Tools Unlocked",
+        tagline = "No Vash Credit Cap • Core Phone, Apps & Media Tools",
         badge = null,
         perks = listOf(
-            "Unlimited daily voice & text talk with Max (no credit cap)",
-            "50% Max tools: Apps, Calls, SMS, Torch & Phone Controls",
-            "WhatsApp messaging/calls, Spotify & YouTube playback",
-            "Weather, Alarms, Reminders, News, Search & Smart Scroll"
+            "No daily Vash credit cap (uses your own Gemini API key; Google limits apply)",
+            "Apps, Home/Back/Notifications, Volume, Brightness, Call Controls & Torch",
+            "SMS draft composer (you tap Send), WhatsApp chat/calls, Spotify & YouTube",
+            "Weather, Location, Alarms, Reminders, News, Web Search & Smart Scroll"
         ),
-        unlockedSummary = "Unlimited Talk + 50% of Max's tools are now unlocked on your Basic Plan!"
+        unlockedSummary = "No daily Vash credit cap + core phone, apps, WhatsApp, Spotify & YouTube tools are now unlocked on your Basic Plan!"
     ),
     STANDARD(
         id = "standard_149",
@@ -75,15 +78,15 @@ enum class PlanTier(
         priceDisplay = "149",
         period = "/month",
         amountInr = 149,
-        tagline = "Unlimited Talk • 100% Max Features",
+        tagline = "All Active Max Features • No Vash Credit Cap",
         badge = "MOST POPULAR",
         perks = listOf(
-            "Unlimited talk + 100% of Max's features unlocked",
-            "Live Vision, Screen AI & Camera Scene analysis",
+            "No daily Vash credit cap (uses your own Gemini API key; Google limits apply)",
+            "All active Max tools including Live Vision, Screen AI & Camera Scene analysis",
             "2-Way Interpreter, WhatsApp, Spotify & YouTube",
-            "Amazon Shopping, Rapido, UPI QR Pay & Smart Security"
+            "Maps navigation, reminders, weather & persistent local memory"
         ),
-        unlockedSummary = "100% of Max's features and Unlimited Talk are now unlocked on your Standard Plan!"
+        unlockedSummary = "All active Max features are now unlocked on your Standard Plan (no daily Vash credit cap)!"
     ),
     MAX(
         id = "max_239",
@@ -92,16 +95,15 @@ enum class PlanTier(
         priceDisplay = "239",
         period = "/month",
         amountInr = 239,
-        tagline = "Max & Nova Full Features Together • Unlimited",
+        tagline = "Max + Nova + Voice Lock • No Vash Credit Cap",
         badge = "MAX + NOVA",
         perks = listOf(
-            "Unlock BOTH Max & Nova full features together",
-            "Voice Lock Authentication (Only your voice unlocks Hello Max / Nova)",
-            "Unlimited talk + 100% power on both assistants",
-            "Vision, Interpreter, Shopping, Safety & Persistent Memory",
-            "Switch between Max & Nova personalities anytime"
+            "Unlock BOTH Max & Nova personalities together",
+            "Voice Lock Authentication (only your voice unlocks Hello Max / Nova)",
+            "No daily Vash credit cap (uses your own Gemini API key; Google limits apply)",
+            "All active tools: Vision, Screen AI, Interpreter, Safety & Local Memory"
         ),
-        unlockedSummary = "Both Max & Nova are now unlocked at 100% full power with Unlimited Talk!"
+        unlockedSummary = "Both Max & Nova and Voice Lock are now unlocked with no daily Vash credit cap!"
     );
 
     val isPaid: Boolean get() = this != FREE
@@ -165,7 +167,13 @@ object SubscriptionManager : PurchasesUpdatedListener {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var billingClient: BillingClient? = null
     private var appContext: Context? = null
-    private var yearlyProductDetails: ProductDetails? = null
+    private val productDetailsMap = mutableMapOf<String, ProductDetails>()
+
+    private val _playFormattedPrices = MutableStateFlow<Map<String, String>>(emptyMap())
+    val playFormattedPrices: StateFlow<Map<String, String>> = _playFormattedPrices.asStateFlow()
+
+    private val _playBillingReady = MutableStateFlow(false)
+    val playBillingReady: StateFlow<Boolean> = _playBillingReady.asStateFlow()
 
     private val _activePlan = MutableStateFlow(PlanTier.FREE)
     val activePlan: StateFlow<PlanTier> = _activePlan.asStateFlow()
@@ -216,6 +224,7 @@ object SubscriptionManager : PurchasesUpdatedListener {
     @Volatile private var pendingLivePlan: PlanTier? = null
     @Volatile private var pendingLiveSubscriptionId: String = ""
     @Volatile private var pendingSpeechSecondsBucket: Int = 0
+    private val inFlightVerifyTokens = Collections.synchronizedSet(mutableSetOf<String>())
 
     fun clearPopupAlert() {
         _popupAlert.value = null
@@ -313,7 +322,7 @@ object SubscriptionManager : PurchasesUpdatedListener {
     }
 
     /**
-     * Checks if Free Plan daily talk credits are exhausted. Paid plans have unlimited talk.
+     * Checks if Free Plan daily Vash credits are exhausted. Paid plans have no daily Vash credit cap.
      */
     fun isFreeCreditExhausted(context: Context): Boolean {
         syncFromPrefs(context)
@@ -329,7 +338,7 @@ object SubscriptionManager : PurchasesUpdatedListener {
     /**
      * Consumes Free Plan daily credits at ~1 credit per 15 seconds of Max speaking
      * (100 credits ≈ 25 min of pure Max voice = 30–40+ min natural two-way conversation/day).
-     * No-op for Basic, Standard, and Max paid plans (unlimited talk).
+     * No-op for Basic, Standard, and Max paid plans (no daily Vash credit cap; own Gemini API key limits apply).
      */
     @Synchronized
     fun recordSpokenCredits(context: Context, spokenText: String = "", audioBytes: Int = 0) {
@@ -426,6 +435,10 @@ object SubscriptionManager : PurchasesUpdatedListener {
      * 3. App immediately shows live WAITING loading dialog & opens Chrome browser.
      * 4. 2-second poller unlocks plan on verified `paid` OR immediately shows Retry/Cancel on cancel/close/timeout.
      */
+    /**
+     * Launches Google Play Billing ONLY (basic_89 -> basic-89, standard_149 -> standard-149, max_239 -> max-239).
+     * Paid access is NEVER granted on the client alone — backend verifies purchaseToken first.
+     */
     fun startPaidPlanPurchase(activity: Activity, plan: PlanTier) {
         appContext = activity.applicationContext
         if (!plan.isPaid) {
@@ -433,88 +446,83 @@ object SubscriptionManager : PurchasesUpdatedListener {
             return
         }
 
-        checkoutPollJob?.cancel()
+        val client = billingClient
+        if (client == null || !client.isReady) {
+            _statusMessage.value = "Connecting to Google Play Billing... Please try again in a moment."
+            connectAndQuery()
+            return
+        }
+
+        val details = productDetailsMap[plan.id]
+        if (details == null) {
+            _statusMessage.value = "Plan price unavailable from Google Play right now. Please retry."
+            querySubscriptionProducts()
+            return
+        }
+
+        val expectedBasePlanId = AppConfig.getExpectedBasePlanId(plan.id)
+        if (expectedBasePlanId.isNullOrBlank()) {
+            val msg = "Unsupported Play subscription product ID: '${plan.id}'."
+            Log.e(TAG, msg)
+            _statusMessage.value = msg
+            _popupAlert.value = "Plan Configuration Error" to msg
+            return
+        }
+
+        val offers = details.subscriptionOfferDetails.orEmpty()
+        val matchedOffer = offers.firstOrNull { it.basePlanId == expectedBasePlanId }
+
+        if (matchedOffer == null) {
+            val foundIds = offers.map { it.basePlanId }.distinct().joinToString(", ").ifBlank { "none" }
+            val msg = "Base plan '$expectedBasePlanId' not found in Google Play for ${plan.title} (found: $foundIds)."
+            Log.e(TAG, msg)
+            _statusMessage.value = msg
+            _popupAlert.value = "Plan Configuration Error" to msg
+            return
+        }
+
         pendingLivePlan = plan
         _isLoading.value = true
         _loadingPlanId.value = plan.id
-        _browserCheckoutState.value = BrowserCheckoutState(
-            phase = BrowserCheckoutPhase.WAITING,
-            plan = plan,
-            message = "Opening secure checkout in Chrome..."
-        )
+        _statusMessage.value = "Opening Google Play checkout..."
 
-        scope.launch {
-            val body = JSONObject().apply { put("plan_id", plan.serverPlanId) }
-            val resp = ServerApiClient.post(
-                context = activity.applicationContext,
-                path = "/api/playstore/billing/create-checkout-link",
-                body = body,
-                authenticated = true
-            )
-            val json = resp.json
-            val checkoutUrl = json?.optString("checkout_url", "").orEmpty()
-            val sessionId = json?.optString("session_id", "").orEmpty()
+        val productDetailsParams = BillingFlowParams.ProductDetailsParams.newBuilder()
+            .setProductDetails(details)
+            .setOfferToken(matchedOffer.offerToken)
+            .build()
 
+        val flowParams = BillingFlowParams.newBuilder()
+            .setProductDetailsParamsList(listOf(productDetailsParams))
+            .build()
+
+        val result = client.launchBillingFlow(activity, flowParams)
+        if (result.responseCode != BillingClient.BillingResponseCode.OK) {
             _isLoading.value = false
             _loadingPlanId.value = null
-
-            if (!resp.ok || checkoutUrl.isBlank() || sessionId.isBlank()) {
-                val msg = resp.errorMessage ?: "Could not start secure checkout."
-                _browserCheckoutState.value = BrowserCheckoutState(
-                    phase = BrowserCheckoutPhase.FAILED,
-                    plan = plan,
-                    message = msg
-                )
-                return@launch
-            }
-
-            _browserCheckoutState.value = BrowserCheckoutState(
-                phase = BrowserCheckoutPhase.WAITING,
-                plan = plan,
-                sessionId = sessionId,
-                checkoutUrl = checkoutUrl,
-                message = "Waiting for payment in Chrome... Unlock happens automatically once verified."
-            )
-
-            withContext(Dispatchers.Main) {
-                openUrlInChrome(activity, checkoutUrl)
-            }
-
-            startCheckoutStatusPoller(activity.applicationContext, plan, sessionId, checkoutUrl)
+            _statusMessage.value = "Unable to open Google Play checkout (code ${result.responseCode})."
         }
     }
 
-    private fun openUrlInChrome(activity: Activity, url: String) {
-        val uri = Uri.parse(url)
-        val chromeIntent = Intent(Intent.ACTION_VIEW, uri).apply {
-            setPackage("com.android.chrome")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        try {
-            activity.startActivity(chromeIntent)
-        } catch (_: Exception) {
-            try {
-                activity.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to launch browser checkout: ${e.message}")
-            }
-        }
-    }
-
-    fun reopenBrowserCheckout(activity: Activity) {
-        val url = _browserCheckoutState.value.checkoutUrl
-        if (url.isNotBlank()) openUrlInChrome(activity, url)
-    }
-
+    fun reopenBrowserCheckout(activity: Activity) { /* Removed: Play Billing only */ }
     fun retryBrowserCheckout(activity: Activity) {
         val plan = _browserCheckoutState.value.plan ?: pendingLivePlan ?: PlanTier.STANDARD
         startPaidPlanPurchase(activity, plan)
     }
-
     fun cancelBrowserCheckout() {
         checkoutPollJob?.cancel()
         checkoutPollJob = null
         _browserCheckoutState.value = BrowserCheckoutState(phase = BrowserCheckoutPhase.IDLE)
+    }
+
+    fun getFormattedPlayPrice(plan: PlanTier): String? = _playFormattedPrices.value[plan.id]
+
+    fun openManageSubscriptions(context: Context) {
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(AppConfig.MANAGE_SUBSCRIPTIONS_URL)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }
     }
 
     private fun startCheckoutStatusPoller(
@@ -717,41 +725,58 @@ object SubscriptionManager : PurchasesUpdatedListener {
             override fun onBillingSetupFinished(billingResult: BillingResult) {
                 if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
                     Log.d(TAG, "Play Billing connected")
-                    querySubscriptionProduct()
+                    _playBillingReady.value = true
+                    querySubscriptionProducts()
                     queryActiveSubscriptions()
                 } else {
+                    _playBillingReady.value = false
                     Log.w(TAG, "Billing setup warning: ${billingResult.debugMessage}")
                 }
             }
 
             override fun onBillingServiceDisconnected() {
+                _playBillingReady.value = false
                 Log.w(TAG, "Play Billing disconnected")
             }
         })
     }
 
-    private fun querySubscriptionProduct() {
+    private fun querySubscriptionProducts() {
         val client = billingClient ?: return
-        val productList = listOf(
+        val productList = AppConfig.PLAY_PRODUCT_IDS.map { pid ->
             QueryProductDetailsParams.Product.newBuilder()
-                .setProductId(AppConfig.SUBSCRIPTION_PRODUCT_ID)
+                .setProductId(pid)
                 .setProductType(BillingClient.ProductType.SUBS)
                 .build()
-        )
+        }
         val params = QueryProductDetailsParams.newBuilder()
             .setProductList(productList)
             .build()
 
         client.queryProductDetailsAsync(params) { billingResult, productDetailsResult ->
-            val productDetailsList = productDetailsResult.productDetailsList
-            if (billingResult.responseCode == BillingClient.BillingResponseCode.OK && productDetailsList.isNotEmpty()) {
-                val details = productDetailsList.first()
-                yearlyProductDetails = details
-                val offer = details.subscriptionOfferDetails?.firstOrNull()
-                val formattedPrice = offer?.pricingPhases?.pricingPhaseList?.firstOrNull()?.formattedPrice
-                if (!formattedPrice.isNullOrBlank()) {
-                    _yearlyPrice.value = "$formattedPrice / year"
+            val list = productDetailsResult.productDetailsList
+            if (billingResult.responseCode == BillingClient.BillingResponseCode.OK && list.isNotEmpty()) {
+                val formattedMap = mutableMapOf<String, String>()
+                list.forEach { details ->
+                    productDetailsMap[details.productId] = details
+                    val expectedBasePlanId = AppConfig.getExpectedBasePlanId(details.productId)
+                    val offers = details.subscriptionOfferDetails.orEmpty()
+                    val offer = expectedBasePlanId?.let { target ->
+                        offers.firstOrNull { it.basePlanId == target }
+                    }
+                    if (offer == null) {
+                        val foundIds = offers.map { it.basePlanId }.distinct().joinToString(", ").ifBlank { "none" }
+                        Log.w(TAG, "Product ${details.productId} missing base plan '$expectedBasePlanId' (found: $foundIds)")
+                    }
+                    val price = offer?.pricingPhases?.pricingPhaseList?.lastOrNull()?.formattedPrice
+                    if (!price.isNullOrBlank()) {
+                        formattedMap[details.productId] = price
+                    }
                 }
+                _playFormattedPrices.value = formattedMap
+                Log.d(TAG, "Loaded Play subscription prices: $formattedMap")
+            } else {
+                Log.w(TAG, "querySubscriptionProducts empty/error: code=${billingResult.responseCode}")
             }
         }
     }
@@ -762,13 +787,16 @@ object SubscriptionManager : PurchasesUpdatedListener {
             connectAndQuery()
             return
         }
+        _statusMessage.value = "Checking Google Play purchases..."
         val params = QueryPurchasesParams.newBuilder()
             .setProductType(BillingClient.ProductType.SUBS)
             .build()
 
         client.queryPurchasesAsync(params) { billingResult, purchases ->
             if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
-                handlePurchasesList(purchases)
+                handlePurchasesList(purchases, fromRestore = true)
+            } else {
+                _statusMessage.value = "Could not restore purchases from Google Play."
             }
         }
     }
@@ -779,50 +807,173 @@ object SubscriptionManager : PurchasesUpdatedListener {
 
     override fun onPurchasesUpdated(billingResult: BillingResult, purchases: MutableList<Purchase>?) {
         _isLoading.value = false
+        _loadingPlanId.value = null
         when (billingResult.responseCode) {
             BillingClient.BillingResponseCode.OK -> {
                 if (!purchases.isNullOrEmpty()) {
-                    handlePurchasesList(purchases)
+                    handlePurchasesList(purchases, fromRestore = false)
                 }
             }
             BillingClient.BillingResponseCode.USER_CANCELED -> {
                 _statusMessage.value = "Purchase cancelled."
             }
+            BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED -> {
+                queryActiveSubscriptions()
+            }
             else -> {
-                _statusMessage.value = "Purchase failed: ${billingResult.debugMessage}"
+                _statusMessage.value = "Google Play purchase failed (code ${billingResult.responseCode})."
             }
         }
     }
 
-    private fun handlePurchasesList(purchases: List<Purchase>) {
+    private fun handlePurchasesList(purchases: List<Purchase>, fromRestore: Boolean = false) {
         val ctx = appContext ?: return
+        val pendingPurchase = purchases.firstOrNull {
+            it.purchaseState == Purchase.PurchaseState.PENDING &&
+                it.products.any { p -> p in AppConfig.PLAY_PRODUCT_IDS }
+        }
+        if (pendingPurchase != null) {
+            _statusMessage.value = "Payment pending in Google Play. Your plan will unlock automatically once confirmed."
+        }
+
         val activePurchase = purchases.firstOrNull {
             it.purchaseState == Purchase.PurchaseState.PURCHASED &&
-                it.products.contains(AppConfig.SUBSCRIPTION_PRODUCT_ID)
+                it.products.any { p -> p in AppConfig.PLAY_PRODUCT_IDS }
         }
 
-        if (activePurchase != null) {
-            if (!activePurchase.isAcknowledged) {
-                val ackParams = AcknowledgePurchaseParams.newBuilder()
-                    .setPurchaseToken(activePurchase.purchaseToken)
-                    .build()
-                billingClient?.acknowledgePurchase(ackParams) { ackResult ->
-                    Log.d(TAG, "Purchase acknowledged: ${ackResult.responseCode}")
+        if (activePurchase == null) {
+            if (fromRestore && pendingPurchase == null) {
+                // Keep existing server-side paid plans (e.g. legacy paid or reviewer) intact!
+                scope.launch {
+                    OnboardingSyncManager.syncUserProfileAndRestoreOnboarding(ctx)
                 }
+                _statusMessage.value = if (_isSubscribed.value) {
+                    "${_activePlan.value.title} is active on your account."
+                } else {
+                    "No active Google Play subscription found for this account."
+                }
+            } else {
+                syncFromPrefs(ctx)
             }
+            return
+        }
 
-            val expiryMs = activePurchase.purchaseTime + ONE_YEAR_MILLIS
-            val prefs = AppPreferences(ctx)
-            prefs.activePlanId = PlanTier.STANDARD.id
-            prefs.activePlanName = PlanTier.STANDARD.title
-            prefs.hasSelectedInitialPlan = true
-            _activePlan.value = PlanTier.STANDARD
-            _isSubscribed.value = true
-            _statusMessage.value = "Standard Plan is active!"
-        } else {
-            syncFromPrefs(ctx)
+        val productId = activePurchase.products.firstOrNull { it in AppConfig.PLAY_PRODUCT_IDS } ?: return
+        val expectedBasePlanId = AppConfig.getExpectedBasePlanId(productId)
+        if (expectedBasePlanId.isNullOrBlank()) {
+            val err = "Unsupported subscription product ID: '$productId'."
+            Log.e(TAG, err)
+            _statusMessage.value = err
+            _popupAlert.value = "Verification Failed" to err
+            return
+        }
+        val purchaseToken = activePurchase.purchaseToken
+        if (!inFlightVerifyTokens.add(purchaseToken)) {
+            Log.d(TAG, "Verification already in progress for token prefix=${purchaseToken.take(8)}")
+            return
+        }
+
+        val targetTier = PlanTier.fromId(productId)
+        _isLoading.value = true
+        _loadingPlanId.value = productId
+        _statusMessage.value = "Verifying Google Play purchase with server..."
+
+        scope.launch {
+            try {
+                val body = JSONObject().apply {
+                    put("product_id", productId)
+                    put("base_plan_id", expectedBasePlanId)
+                    put("purchase_token", purchaseToken)
+                    put("package_name", ctx.packageName)
+                }
+                val resp = ServerApiClient.post(
+                    context = ctx,
+                    path = "/api/playstore/billing/play/verify",
+                    body = body,
+                    authenticated = true
+                )
+                val json = resp.json
+                if (resp.ok && json != null && json.optBoolean("verified", false)) {
+                    val entitled = json.optBoolean("isEntitled", false)
+                    val serverAcked = json.optBoolean("acknowledged", false)
+                    val snapshot = json.optJSONObject("snapshot")
+                    val serverSubActive = snapshot?.optJSONObject("subscription")?.optBoolean("isSubscribed", false) ?: false
+
+                    // Acknowledge purchase only after server verification succeeds (await + retry once)
+                    var clientAcked = activePurchase.isAcknowledged || serverAcked
+                    if (entitled && !clientAcked) {
+                        clientAcked = acknowledgePurchaseWithRetry(purchaseToken)
+                        if (!clientAcked) {
+                            Log.e(TAG, "Failed to acknowledge Play purchase for $productId — Google Play may auto-refund if unacknowledged.")
+                        }
+                    }
+
+                    // Apply ONLY server-confirmed state — never grant paid access on client alone
+                    OnboardingSyncManager.applyServerPayload(
+                        context = ctx,
+                        snapshot = snapshot,
+                        appConfig = json.optJSONObject("appConfig")
+                    )
+                    syncFromPrefs(ctx)
+
+                    if (entitled && serverSubActive) {
+                        _statusMessage.value = if (clientAcked) {
+                            "${targetTier.title} verified and active!"
+                        } else {
+                            "${targetTier.title} verified! Finalizing Google Play confirmation..."
+                        }
+                        if (!fromRestore) {
+                            _unlockedCelebration.value = PlanUnlockCelebration(
+                                plan = _activePlan.value,
+                                paymentId = activePurchase.orderId.orEmpty(),
+                                email = AppPreferences(ctx).userEmail
+                            )
+                        }
+                    } else {
+                        _unlockedCelebration.value = null
+                        _statusMessage.value = "Subscription status: ${json.optString("status", "inactive")}."
+                    }
+                } else {
+                    // Never grant paid access on the client alone!
+                    _unlockedCelebration.value = null
+                    val err = resp.errorMessage ?: "Server could not verify your Google Play purchase."
+                    Log.e(TAG, "Play purchase verification rejected for $productId: $err")
+                    _statusMessage.value = err
+                    _popupAlert.value = "Verification Failed" to err
+                }
+            } finally {
+                inFlightVerifyTokens.remove(purchaseToken)
+                _isLoading.value = false
+                _loadingPlanId.value = null
+            }
         }
     }
+
+    private suspend fun acknowledgePurchaseWithRetry(purchaseToken: String): Boolean {
+        repeat(2) { attempt ->
+            val ok = acknowledgePurchaseOnce(purchaseToken)
+            if (ok) return true
+            if (attempt == 0) delay(1200L)
+        }
+        return false
+    }
+
+    private suspend fun acknowledgePurchaseOnce(purchaseToken: String): Boolean =
+        suspendCancellableCoroutine { cont ->
+            val client = billingClient
+            if (client == null || !client.isReady) {
+                cont.resume(false)
+                return@suspendCancellableCoroutine
+            }
+            val ackParams = AcknowledgePurchaseParams.newBuilder()
+                .setPurchaseToken(purchaseToken)
+                .build()
+            client.acknowledgePurchase(ackParams) { ackRes ->
+                val ok = ackRes.responseCode == BillingClient.BillingResponseCode.OK
+                Log.d(TAG, "Play purchase acknowledge result: code=${ackRes.responseCode} msg=${ackRes.debugMessage}")
+                if (cont.isActive) cont.resume(ok)
+            }
+        }
 
     fun clearStatusMessage() {
         _statusMessage.value = null

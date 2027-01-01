@@ -2963,8 +2963,7 @@ class WakeWordService : Service(),
     private fun showOverlay() {
         isNovaActiveState.value = prefs.isNovaActive
         if (!Settings.canDrawOverlays(this)) {
-            Log.e(TAG, "No overlay permission")
-            endConversation(caller = "showOverlay", reason = "No overlay permission")
+            Log.w(TAG, "Overlay permission not granted — continuing voice session without floating overlay")
             return
         }
 
@@ -3787,6 +3786,13 @@ class WakeWordService : Service(),
 
         pendingWakeCommand = initialCommand
 
+        if (!AppPreferences.getInstance(this).aiDataConsentGranted) {
+            Log.w(TAG, "🔒 AI Data Consent not granted — blocking Gemini Live connection")
+            showFriendlyConnectionToast("Please accept AI Data Consent in Vash AI before using voice AI.")
+            endConversation(caller = "connectGemini", reason = "AI data consent missing")
+            return
+        }
+
         if (SubscriptionManager.isFreeCreditExhausted(this)) {
             speakCreditExhaustedAndDisconnect(caller = "connectGemini")
             return
@@ -4161,34 +4167,28 @@ class WakeWordService : Service(),
         val hasRecordAudio = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            // Android 14/15 (API 34/35) targetSDK 35 requires eligible state for microphone FGS
-            if (hasRecordAudio) {
-                try {
-                    startForeground(
-                        NOTIFICATION_ID,
-                        notification,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-                    )
-                    Log.d(TAG, "🎙️ FGS started with FOREGROUND_SERVICE_TYPE_MICROPHONE")
-                    return
-                } catch (e: SecurityException) {
-                    Log.w(TAG, "⚠️ Background microphone FGS not allowed currently (${e.message}), falling back to specialUse")
-                }
+            // Only start microphone foreground service while mic permission is granted & active.
+            if (!hasRecordAudio) {
+                Log.w(TAG, "⚠️ RECORD_AUDIO not granted — stopping WakeWordService instead of starting background FGS")
+                MainActivity.activeInstance?.onServiceFailedToStart("Microphone permission is required to start the voice assistant.")
+                stopSelf()
+                return
             }
             try {
                 startForeground(
                     NOTIFICATION_ID,
                     notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
                 )
-                Log.d(TAG, "🛡️ FGS started with FOREGROUND_SERVICE_TYPE_SPECIAL_USE")
+                Log.d(TAG, "🎙️ FGS started with FOREGROUND_SERVICE_TYPE_MICROPHONE")
+            } catch (e: SecurityException) {
+                Log.w(TAG, "⚠️ Microphone FGS not allowed currently (${e.message}) — stopping service cleanly")
+                MainActivity.activeInstance?.onServiceFailedToStart("Microphone service blocked: ${e.message ?: "permission denied"}.")
+                stopSelf()
             } catch (e: Exception) {
-                Log.e(TAG, "❌ Failed to start specialUse FGS: ${e.message}")
-                try {
-                    startForeground(NOTIFICATION_ID, notification)
-                } catch (e2: Exception) {
-                    Log.e(TAG, "❌ Fallback startForeground failed: ${e2.message}")
-                }
+                Log.w(TAG, "⚠️ Microphone FGS start failed (${e.javaClass.simpleName}: ${e.message}) — stopping service cleanly")
+                MainActivity.activeInstance?.onServiceFailedToStart("Could not start microphone service: ${e.message ?: e.javaClass.simpleName}.")
+                stopSelf()
             }
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {

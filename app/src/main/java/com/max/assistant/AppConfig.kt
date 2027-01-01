@@ -19,16 +19,27 @@ object AppConfig {
     const val GEMINI_KEY_TUTORIAL_YOUTUBE_URL = "https://www.youtube.com/results?search_query=how+to+get+google+gemini+api+key+free"
     const val GOOGLE_AI_STUDIO_URL = "https://aistudio.google.com/apikey"
 
-    const val RAZORPAY_MERCHANT_NAME = "Vash AI Technologies"
+    // Google Play Console -> Monetize -> Subscriptions (Play Billing ONLY)
+    // Product ID -> Base Plan ID mapping (exact Play Console IDs)
+    val PLAY_PRODUCT_BASE_PLANS = mapOf(
+        "basic_89" to "basic-89",
+        "standard_149" to "standard-149",
+        "max_239" to "max-239"
+    )
+    val PLAY_PRODUCT_IDS = PLAY_PRODUCT_BASE_PLANS.keys.toList()
+    const val MANAGE_SUBSCRIPTIONS_URL = "https://play.google.com/store/account/subscriptions?package=com.max.assistant"
 
-    // Google Play Console -> Monetize -> Subscriptions fallback metadata
-    const val SUBSCRIPTION_PRODUCT_ID = "max_pro_yearly"
-    const val SUBSCRIPTION_BASE_PLAN_ID = "yearly-plan"
-    const val DEFAULT_YEARLY_PRICE_DISPLAY = "499 / year"
+    fun getExpectedBasePlanId(productId: String): String? = PLAY_PRODUCT_BASE_PLANS[productId]
 
-    // Privacy Policy & Terms URLs (required for Google Play Store)
+    // Legacy fallback alias retained only for compatibility checks
+    const val SUBSCRIPTION_PRODUCT_ID = "max_239"
+    const val SUBSCRIPTION_BASE_PLAN_ID = "max-239"
+    const val DEFAULT_YEARLY_PRICE_DISPLAY = ""
+
+    // Privacy Policy, Terms & Web Account Deletion URLs (required for Google Play Store)
     const val PRIVACY_POLICY_URL = "https://novavoiceassistant.com/privacy-policy"
     const val TERMS_OF_SERVICE_URL = "https://novavoiceassistant.com/terms"
+    const val DELETE_ACCOUNT_URL = "https://novavoiceassistant.com/delete-account"
 
     fun getWebClientId(context: Context): String {
         val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)

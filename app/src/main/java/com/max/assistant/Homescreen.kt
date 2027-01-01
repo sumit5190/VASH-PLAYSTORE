@@ -1082,7 +1082,7 @@ fun FreePlanUpgradePromptModal(
                                 .padding(horizontal = 13.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(9.dp)
                         ) {
-                            UpgradeFeatureRow(Icons.Outlined.Bolt, "Unlimited Voice & Text Talk", brightGold)
+                            UpgradeFeatureRow(Icons.Outlined.Bolt, "No Daily Vash Credit Cap (Own Gemini Key)", brightGold)
                             UpgradeFeatureRow(Icons.Outlined.PhoneAndroid, "WhatsApp, Calls, Apps & Spotify", brightGold)
                             UpgradeFeatureRow(Icons.Outlined.Visibility, "Live Camera, Translate & Search", brightGold)
                         }

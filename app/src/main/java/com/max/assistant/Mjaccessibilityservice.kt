@@ -29,7 +29,28 @@ class MJAccessibilityService : AccessibilityService() {
     companion object {
         const val TAG = "MJAccessibilityService"
         @Volatile
-        var instance: MJAccessibilityService? = null
+        private var rawInstance: MJAccessibilityService? = null
+
+        /**
+         * Returns the active AccessibilityService ONLY when the user has explicitly
+         * saved consent in the prominent disclosure screen. Without saved consent,
+         * callers see null so the service reads and does NOTHING.
+         */
+        var instance: MJAccessibilityService?
+            get() {
+                val svc = rawInstance ?: return null
+                return if (hasConsent(svc.applicationContext)) svc else null
+            }
+            set(value) {
+                rawInstance = value
+            }
+
+        fun hasConsent(context: Context): Boolean = runCatching {
+            AppPreferences.getInstance(context).accessibilityConsentGranted
+        }.getOrDefault(false)
+
+        fun isEnabledInSystemSettings(context: Context): Boolean = rawInstance != null
+
         @Volatile
         var isSpeakerEnforcerRunning = false
         private var lastUnlockNotifyTime = 0L
@@ -77,12 +98,13 @@ class MJAccessibilityService : AccessibilityService() {
 
         // Show prominent disclosure inside Vash AI before launching Android Accessibility Settings
         fun openAccessibilitySettings(context: Context, skipDisclosure: Boolean = false) {
-            if (!skipDisclosure) {
+            if (!skipDisclosure || !hasConsent(context)) {
                 try {
                     InAppNavigator.navigate(context, "accessibility")
                     return
                 } catch (e: Exception) {
                     Log.w(TAG, "Failed to open in-app accessibility disclosure: ${e.message}")
+                    return
                 }
             }
 
@@ -194,8 +216,8 @@ class MJAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         try {
             super.onServiceConnected()
-            instance = this
-            Log.d(TAG, "✅ Accessibility Service connected")
+            rawInstance = this
+            Log.d(TAG, "✅ Accessibility Service connected (consentGranted=${hasConsent(applicationContext)})")
         } catch (e: Exception) {
             Log.e(TAG, "onServiceConnected error: ${e.message}", e)
         }
@@ -203,12 +225,13 @@ class MJAccessibilityService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         Log.w(TAG, "⚠️ MJAccessibilityService onUnbind called!")
-        instance = null
+        rawInstance = null
         return super.onUnbind(intent)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Intentionally lightweight to prevent binder/IPC overload and OS malfunction flags.
+        // Without explicit saved consent, service reads and does nothing.
+        if (!hasConsent(applicationContext)) return
     }
 
     override fun onInterrupt() {
@@ -221,7 +244,7 @@ class MJAccessibilityService : AccessibilityService() {
         } catch (e: Exception) {
             Log.w(TAG, "onDestroy error: ${e.message}")
         } finally {
-            instance = null
+            rawInstance = null
             scope.cancel()
         }
     }
@@ -428,6 +451,10 @@ class MJAccessibilityService : AccessibilityService() {
     }
 
     fun captureScreen(onResult: (Bitmap?) -> Unit) {
+        if (!hasConsent(applicationContext)) {
+            onResult(null)
+            return
+        }
         if (isPhoneLocked()) {
             notifyUnlockRequired("Screen Capture")
             onResult(null)
@@ -466,6 +493,7 @@ class MJAccessibilityService : AccessibilityService() {
     }
 
     fun getVisibleScreenTextSummary(maxChars: Int = 1200): String {
+        if (!hasConsent(applicationContext)) return ""
         val root = rootInActiveWindow ?: return ""
         val textSnippets = mutableListOf<String>()
         val currentPkg = root.packageName?.toString() ?: ""

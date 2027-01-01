@@ -36,15 +36,9 @@ object AutoTyper {
 
         val service = MJAccessibilityService.instance
         if (service == null) {
-            Log.e(TAG, "❌ Accessibility service not available")
-            runCatching {
-                context.startActivity(
-                    android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                )
-            }
-            onResult(false, "Accessibility service nahi chal rahi Boss!")
+            Log.e(TAG, "❌ Accessibility service not available or consent missing")
+            MJAccessibilityService.openAccessibilitySettings(context)
+            onResult(false, "Please review and accept the Accessibility disclosure to use hands-free typing.")
             return
         }
 

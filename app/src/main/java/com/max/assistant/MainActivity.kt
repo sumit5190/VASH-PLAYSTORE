@@ -103,6 +103,8 @@ class MainActivity : ComponentActivity() {
     private val isProcessingCommandState = mutableStateOf(false)
     private val redirectToInfoTrigger = mutableIntStateOf(0)
     private val appOpenTrigger = mutableIntStateOf(0)
+    private val showOverlayExplainDialogState = mutableStateOf(false)
+    private var overlayPromptDismissedThisSession = false
 
     // ✅ Permission tracking (SharedPreferences)
     private val permPrefs by lazy {
@@ -112,12 +114,31 @@ class MainActivity : ComponentActivity() {
     // Permission step counter for chained requests
     private var permStep = 0
     private var runPostChainExtras = false
+    private var pendingStartAfterPermission = false
+    private var pendingStartAfterOverlay = false
 
     /** Triggered only after the user taps "Allow" on the Onboarding Permissions & Privacy page. */
     fun requestAllPermissionsFromOnboarding() {
         runPostChainExtras = true
         startPermissionChain()
     }
+
+    /** Called by WakeWordService if foreground service startup fails or is stopped due to permissions. */
+    fun onServiceFailedToStart(reason: String) {
+        runOnUiThread {
+            isRunningState.value = false
+            prefs.isServiceEnabled = false
+            Toast.makeText(
+                this,
+                reason.ifBlank { "Unable to start voice assistant." },
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    fun isOverlayPromptVisible(): Boolean = showOverlayExplainDialogState.value
+    fun onOverlayPromptAllow() = openOverlayPermissionSettingsForStart()
+    fun onOverlayPromptSkip() = continueWithoutOverlay()
 
     // ══════════════════════════════════════════════════════════════════════════
     // Permission Launchers
@@ -127,6 +148,19 @@ class MainActivity : ComponentActivity() {
     private val audioPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
+        if (pendingStartAfterPermission) {
+            pendingStartAfterPermission = false
+            if (granted) {
+                maybePromptOverlayOrStart()
+            } else {
+                Toast.makeText(
+                    this,
+                    "Microphone permission is required to start the voice assistant. Enable it in App Settings.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+            return@registerForActivityResult
+        }
         if (granted) {
             WakeWordService.activeInstance?.startRecordingIfPermitted()
         }
@@ -148,10 +182,70 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestMultiplePermissions()
     ) { _ -> nextPermStep() }
 
-    /** Step 4 — SYSTEM_ALERT_WINDOW overlay */
+    /** Step 4 — SYSTEM_ALERT_WINDOW overlay (optional, explained first) */
     private val overlayPermLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
-    ) { nextPermStep() }
+    ) {
+        if (pendingStartAfterOverlay) {
+            pendingStartAfterOverlay = false
+            val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
+            prefs.overlayFeatureOptIn = granted
+            Toast.makeText(
+                this,
+                if (granted) "Display over apps enabled. Starting voice assistant."
+                else "Display over apps not enabled. Starting voice assistant without floating overlay.",
+                Toast.LENGTH_LONG
+            ).show()
+            startWakeWord()
+            return@registerForActivityResult
+        }
+        nextPermStep()
+    }
+
+    private fun openOverlayPermissionSettingsForStart() {
+        overlayPromptDismissedThisSession = true
+        showOverlayExplainDialogState.value = false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)) {
+            startWakeWord()
+            return
+        }
+        try {
+            pendingStartAfterOverlay = true
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+            overlayPermLauncher.launch(intent)
+        } catch (e: Exception) {
+            pendingStartAfterOverlay = false
+            Toast.makeText(
+                this,
+                "Could not open Overlay Settings (${e.message ?: "error"}). Starting voice assistant without floating overlay.",
+                Toast.LENGTH_LONG
+            ).show()
+            startWakeWord()
+        }
+    }
+
+    private fun continueWithoutOverlay() {
+        overlayPromptDismissedThisSession = true
+        showOverlayExplainDialogState.value = false
+        Toast.makeText(
+            this,
+            "Starting voice assistant without floating overlay. You can enable it anytime in Settings.",
+            Toast.LENGTH_SHORT
+        ).show()
+        startWakeWord()
+    }
+
+    private fun maybePromptOverlayOrStart() {
+        val needsOverlay = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)
+        if (needsOverlay && !overlayPromptDismissedThisSession) {
+            showOverlayExplainDialogState.value = true
+            return
+        }
+        startWakeWord()
+    }
 
     /** Step 5 — WRITE_SETTINGS (brightness control) */
     private val writeSettingsLauncher = registerForActivityResult(
@@ -200,15 +294,7 @@ class MainActivity : ComponentActivity() {
     // ══════════════════════════════════════════════════════════════════════════
 
     private fun checkNotificationListenerPermission() {
-        val cn      = ComponentName(this, MJNotificationListener::class.java)
-        val flat    = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
-        val enabled = flat?.contains(cn.flattenToString()) == true
-
-        if (!enabled) {
-            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            })
-        }
+        // Notification Listener service removed from manifest in Play Store release.
     }
 
     /**
@@ -225,20 +311,8 @@ class MainActivity : ComponentActivity() {
             }
 
             // Already asked? Skip!
-            if (permPrefs.getBoolean(KEY_BATTERY_ASKED, false)) {
-                return
-            }
-
-            // First time - ask once and remember
-            runCatching {
-                startActivity(
-                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                        data = Uri.parse("package:$packageName")
-                    }
-                )
-                // Mark as asked
-                permPrefs.edit().putBoolean(KEY_BATTERY_ASKED, true).apply()
-            }
+            // Battery optimization request removed for Google Play compliance.
+            return
         }
     }
 
@@ -287,45 +361,14 @@ class MainActivity : ComponentActivity() {
                 else nextPermStep()
             }
 
-            // 4 — SYSTEM_ALERT_WINDOW (overlay)
-            4 -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-                    !Settings.canDrawOverlays(this)
-                ) {
-                    overlayPermLauncher.launch(
-                        Intent(
-                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                            Uri.parse("package:$packageName")
-                        )
-                    )
-                } else nextPermStep()
-            }
+            // 4 — SYSTEM_ALERT_WINDOW (optional, off by default; explained & enabled manually in Settings)
+            4 -> nextPermStep()
 
-            // 5 — WRITE_SETTINGS (brightness)
-            5 -> {
-                if (!Settings.System.canWrite(this)) {
-                    writeSettingsLauncher.launch(
-                        Intent(
-                            Settings.ACTION_MANAGE_WRITE_SETTINGS,
-                            Uri.parse("package:$packageName")
-                        )
-                    )
-                } else nextPermStep()
-            }
+            // 5 — WRITE_SETTINGS (optional, off by default; explained & enabled manually in Settings)
+            5 -> nextPermStep()
 
-            // 6 — SCHEDULE_EXACT_ALARM (Android 12+)
-            6 -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val am = getSystemService(ALARM_SERVICE) as AlarmManager
-                    if (!am.canScheduleExactAlarms()) {
-                        exactAlarmLauncher.launch(
-                            Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
-                                data = Uri.parse("package:$packageName")
-                            }
-                        )
-                    } else nextPermStep()
-                } else nextPermStep()
-            }
+            // 6 — SCHEDULE_EXACT_ALARM removed for Play policy compliance (reminders use inexact alarms)
+            6 -> nextPermStep()
 
             // 7 — SMS REMOVED (SEND_SMS, RECEIVE_SMS, READ_SMS all removed for Play policy compliance)
             7 -> nextPermStep()
@@ -426,44 +469,94 @@ class MainActivity : ComponentActivity() {
 
     private fun handleStartStop() {
         if (isRunningState.value) {
-            stopService(Intent(this, WakeWordService::class.java))
+            runCatching { stopService(Intent(this, WakeWordService::class.java)) }
             isRunningState.value   = false
             prefs.isServiceEnabled = false
-        } else {
-            if (prefs.googleApiKey.isBlank()) {
-                Toast.makeText(
-                    this,
-                    "Please add your Gemini API key in Settings to start Vash.",
-                    Toast.LENGTH_LONG
-                ).show()
-                redirectToInfoTrigger.intValue += 1
-                return
-            }
-
-            if (!allCorePermsGranted()) {
-                startPermissionChain()
-                return
-            }
-
-            startWakeWord()
+            return
         }
+
+        if (!prefs.aiDataConsentGranted) {
+            Toast.makeText(
+                this,
+                "Please review and accept the AI Data Processing Consent first.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
+        if (prefs.googleApiKey.isBlank()) {
+            val apiMsg = if (prefs.isReviewerAccount) {
+                "Reviewer Gemini API key is not configured on the server yet (REVIEWER_GEMINI_API_KEY). Add a key in Settings to test voice."
+            } else {
+                "Please add your Gemini API key in Settings to start Vash."
+            }
+            Toast.makeText(this, apiMsg, Toast.LENGTH_LONG).show()
+            redirectToInfoTrigger.intValue += 1
+            return
+        }
+
+        if (!allCorePermsGranted()) {
+            Toast.makeText(
+                this,
+                "Microphone permission is required to start the voice assistant.",
+                Toast.LENGTH_SHORT
+            ).show()
+            pendingStartAfterPermission = true
+            audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+
+        maybePromptOverlayOrStart()
     }
 
     private fun allCorePermsGranted(): Boolean {
-        val audio   = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        val overlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
-        return audio && overlay
+        // Overlay (SYSTEM_ALERT_WINDOW) is optional and OFF by default in Play Store builds.
+        // Only RECORD_AUDIO is required to start the voice assistant.
+        return ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     }
 
     private fun startWakeWord() {
-        val intent = Intent(this, WakeWordService::class.java).apply {
-            putExtra("START_IMMEDIATELY", false)
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            Toast.makeText(
+                this,
+                "Microphone permission is required to start the voice assistant.",
+                Toast.LENGTH_LONG
+            ).show()
+            pendingStartAfterPermission = true
+            audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent)
-        else startService(intent)
-        isRunningState.value   = true
-        prefs.isServiceEnabled = true
-        WakeWordService.activeInstance?.startRecordingIfPermitted()
+
+        try {
+            val intent = Intent(this, WakeWordService::class.java).apply {
+                putExtra("START_IMMEDIATELY", false)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
+            isRunningState.value   = true
+            prefs.isServiceEnabled = true
+            WakeWordService.activeInstance?.startRecordingIfPermitted()
+            Toast.makeText(this, "Vash voice assistant started.", Toast.LENGTH_SHORT).show()
+        } catch (e: SecurityException) {
+            isRunningState.value   = false
+            prefs.isServiceEnabled = false
+            Toast.makeText(
+                this,
+                "Unable to start microphone service: ${e.message ?: "permission denied"}.",
+                Toast.LENGTH_LONG
+            ).show()
+        } catch (e: Exception) {
+            isRunningState.value   = false
+            prefs.isServiceEnabled = false
+            Toast.makeText(
+                this,
+                "Could not start voice assistant: ${e.message ?: e.javaClass.simpleName}.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     // ══════════════════════════════════════════════════════════════════════════
@@ -654,6 +747,15 @@ class MainActivity : ComponentActivity() {
     fun handleSendChatMessage(userText: String) {
         val trimmed = userText.trim()
         if (trimmed.isEmpty()) return
+
+        if (!prefs.aiDataConsentGranted) {
+            Toast.makeText(
+                this,
+                "Please review and accept the AI Data Processing Consent first.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
 
         if (prefs.googleApiKey.isBlank()) {
             Toast.makeText(
@@ -1109,12 +1211,29 @@ fun MainShell(
         InAppNavigator.consumeTabCommand(cmd.id)
     }
 
+    var showAiConsentDialog by remember { mutableStateOf(!prefs.aiDataConsentGranted) }
+    var pendingStartAfterConsent by remember { mutableStateOf(false) }
     val handleHomeStartStop: () -> Unit = {
-        if (!isRunning && activePlan == PlanTier.MAX && isSubscribed && !prefs.hideNovaMaxActivatedPopup) {
-            onStartStop()
-            showNovaMaxPickerDialog = true
-        } else {
-            onStartStop()
+        when {
+            !prefs.aiDataConsentGranted -> {
+                pendingStartAfterConsent = true
+                showAiConsentDialog = true
+            }
+            prefs.googleApiKey.isBlank() -> {
+                val apiMsg = if (prefs.isReviewerAccount) {
+                    "Reviewer Gemini API key is not configured on the server yet (REVIEWER_GEMINI_API_KEY). Add a key in Settings to test voice."
+                } else {
+                    "Please add your Gemini API key in Settings to start Vash."
+                }
+                Toast.makeText(context, apiMsg, Toast.LENGTH_LONG).show()
+                highlightGeminiGuide = true
+                navigateToTab(2)
+            }
+            !isRunning && activePlan == PlanTier.MAX && isSubscribed && !prefs.hideNovaMaxActivatedPopup -> {
+                onStartStop()
+                showNovaMaxPickerDialog = true
+            }
+            else -> onStartStop()
         }
     }
 
@@ -1223,8 +1342,76 @@ fun MainShell(
         }
         }
 
+        if (showAiConsentDialog) {
+            AiDataConsentDialog(
+                onAgree = {
+                    prefs.aiDataConsentGranted = true
+                    showAiConsentDialog = false
+                    if (pendingStartAfterConsent) {
+                        pendingStartAfterConsent = false
+                        if (prefs.googleApiKey.isBlank()) {
+                            Toast.makeText(
+                                context,
+                                if (prefs.isReviewerAccount) {
+                                    "Reviewer Gemini API key is not configured on the server yet (REVIEWER_GEMINI_API_KEY)."
+                                } else {
+                                    "Please add your Gemini API key in Settings to start Vash."
+                                },
+                                Toast.LENGTH_LONG
+                            ).show()
+                            highlightGeminiGuide = true
+                            navigateToTab(2)
+                        } else {
+                            onStartStop()
+                        }
+                    }
+                },
+                onDecline = {
+                    prefs.aiDataConsentGranted = false
+                    pendingStartAfterConsent = false
+                    showAiConsentDialog = false
+                    Toast.makeText(
+                        context,
+                        "AI Data Consent declined. Voice and screen AI stay off until accepted.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            )
+        }
+
         if (showSubscriptionDialog) {
             SubscriptionPaywallDialog(onDismiss = { showSubscriptionDialog = false })
+        }
+
+        // Global mandatory on-screen confirmation for sensitive actions (send, delete, call)
+        val pendingConfirm by ActionConfirmationManager.pending.collectAsState()
+        pendingConfirm?.let { req ->
+            LiquidGlassDialog(
+                title = req.title,
+                icon = Icons.Outlined.Info,
+                accentColor = Color(0xFFF3C64F),
+                message = req.details,
+                confirmText = req.confirmLabel,
+                cancelText = req.cancelLabel,
+                onConfirm = { ActionConfirmationManager.respond(true) },
+                onDismiss = { ActionConfirmationManager.respond(false) }
+            )
+        }
+
+        val showOverlayExplain = MainActivity.activeInstance?.let { act ->
+            act.isOverlayPromptVisible()
+        } ?: false
+        if (showOverlayExplain) {
+            LiquidGlassDialog(
+                title = "Display Over Other Apps (Optional)",
+                icon = Icons.Outlined.Info,
+                accentColor = Color(0xFFF3C64F),
+                message = "Allow \"Display over other apps\" so Vash AI can show its floating listening wave and status bar over other apps.\n\nYou can also tap \"Not Now\" — voice chat still works inside the app without overlay.",
+                confirmText = "Allow Overlay",
+                cancelText = "Not Now",
+                onConfirm = { MainActivity.activeInstance?.onOverlayPromptAllow() },
+                onDismiss = { MainActivity.activeInstance?.onOverlayPromptSkip() }
+            )
         }
 
         if (showFreeLaunchUpgradePopup && !showSubscriptionDialog && !askNicknameAfterLogin && planExpiredNotice == null) {
@@ -1275,7 +1462,7 @@ fun MainShell(
                     color = colors.textDark
                 )
                 Text(
-                    text = "Aapka $stoppedName band ho gaya hai. Max & Nova ke saare features aur unlimited talk wapis unlock karne ke liye abhi re-activate karein.",
+                    text = "Aapka $stoppedName band ho gaya hai. Active features aur no daily Vash credit cap wapis pane ke liye Google Play par re-activate karein (aapki apni Gemini API key ki Google limits apply hoti hain).",
                     fontSize = 13.sp,
                     lineHeight = 19.sp,
                     color = colors.textMuted

@@ -759,6 +759,30 @@ class AppPreferences(context: Context) {
         get() = prefs.getBoolean("hide_nova_max_activated_popup", false)
         set(value) = prefs.edit().putBoolean("hide_nova_max_activated_popup", value).apply()
 
+    /** Explicit user consent for AccessibilityService API prominent disclosure. Off by default. */
+    var accessibilityConsentGranted: Boolean
+        get() = prefs.getBoolean("accessibility_consent_granted", false)
+        set(value) = prefs.edit().putBoolean("accessibility_consent_granted", value).apply()
+
+    var accessibilityConsentTimestampMs: Long
+        get() = prefs.getLong("accessibility_consent_ts", 0L)
+        set(value) = prefs.edit().putLong("accessibility_consent_ts", value).apply()
+
+    /** Explicit user consent for sending voice, camera, screen, and memory context to Google Gemini APIs. */
+    var aiDataConsentGranted: Boolean
+        get() = prefs.getBoolean("ai_data_consent_granted", false)
+        set(value) = prefs.edit().putBoolean("ai_data_consent_granted", value).apply()
+
+    /** Reviewer login flag (from server snapshot; never bypasses disclosure or offer visibility). */
+    var isReviewerAccount: Boolean
+        get() = prefs.getBoolean("is_reviewer_account", false)
+        set(value) = prefs.edit().putBoolean("is_reviewer_account", value).apply()
+
+    /** Optional user-facing preferences (off by default for Play compliance). */
+    var overlayFeatureOptIn: Boolean
+        get() = prefs.getBoolean("overlay_feature_opt_in", false)
+        set(value) = prefs.edit().putBoolean("overlay_feature_opt_in", value).apply()
+
     fun hasActiveSubscription(): Boolean {
         if (!isSubscribed) return false
         val expiry = subscriptionExpiryMs

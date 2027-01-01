@@ -105,6 +105,9 @@ fun ProfileScreen(
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val colors = LocalAppColors.current
+    val deleteScope = rememberCoroutineScope()
+    var showDeleteAccountDialog by remember { mutableStateOf(false) }
+    var isDeletingAccount by remember { mutableStateOf(false) }
     val isDark = colors.isDark
     val goldAccent = if (isDark) Color(0xFFF3C64F) else colors.glowColor
     val proGreen = goldAccent
@@ -935,9 +938,9 @@ private fun ProfileUpgradeHeroCard(
                 ) {
                     if (activePlan == PlanTier.MAX) {
                         ProPerkPill(Modifier.weight(1f), Icons.Outlined.AutoAwesome, "Nova × Max Live", goldAccent)
-                        ProPerkPill(Modifier.weight(1f), Icons.Outlined.Bolt, "Unlimited Talk", goldAccent)
+                        ProPerkPill(Modifier.weight(1f), Icons.Outlined.Bolt, "No Vash Credit Cap", goldAccent)
                     } else {
-                        ProPerkPill(Modifier.weight(1f), Icons.Outlined.Bolt, "Unlimited Talk", goldAccent)
+                        ProPerkPill(Modifier.weight(1f), Icons.Outlined.Bolt, "No Vash Credit Cap", goldAccent)
                         ProPerkPill(Modifier.weight(1f), Icons.Outlined.Verified, "${activePlan.title} Active", goldAccent)
                     }
                 }
@@ -990,6 +993,9 @@ private fun ProfileBottomSections(
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val colors = LocalAppColors.current
+    val deleteScope = rememberCoroutineScope()
+    var showDeleteAccountDialog by remember { mutableStateOf(false) }
+    var isDeletingAccount by remember { mutableStateOf(false) }
 
     SectionLabel(text = "ACCOUNT", color = colors.textMuted)
     Column(
@@ -1001,9 +1007,39 @@ private fun ProfileBottomSections(
         ProfileRowItem(
             icon = Icons.Outlined.Restore,
             title = "Restore Purchase",
-            subtitle = "Sync your Google Play Pro plan",
+            subtitle = "Sync your Google Play subscription",
             iconTint = goldAccent,
             onClick = { SubscriptionManager.queryActiveSubscriptions() }
+        )
+        ProfileDivider()
+        ProfileRowItem(
+            icon = Icons.Outlined.OpenInNew,
+            title = "Manage subscription",
+            subtitle = "Cancel or update in Google Play → Subscriptions",
+            iconTint = goldAccent,
+            onClick = {
+                runCatching { uriHandler.openUri(AppConfig.MANAGE_SUBSCRIPTIONS_URL) }
+                    .onFailure { Toast.makeText(context, "Unable to open Google Play.", Toast.LENGTH_SHORT).show() }
+            }
+        )
+        ProfileDivider()
+        ProfileRowItem(
+            icon = Icons.Outlined.Delete,
+            title = "Delete Account",
+            subtitle = "Permanently delete your account & server data",
+            iconTint = Color(0xFFEF4444),
+            onClick = { showDeleteAccountDialog = true }
+        )
+        ProfileDivider()
+        ProfileRowItem(
+            icon = Icons.Outlined.OpenInNew,
+            title = "Web Account Deletion",
+            subtitle = "Request deletion online anytime",
+            iconTint = silverAccent,
+            onClick = {
+                runCatching { uriHandler.openUri(AppConfig.DELETE_ACCOUNT_URL) }
+                    .onFailure { Toast.makeText(context, "Unable to open browser.", Toast.LENGTH_SHORT).show() }
+            }
         )
         ProfileDivider()
         ProfileRowItem(
@@ -1123,6 +1159,94 @@ private fun ProfileBottomSections(
             iconTint = proGreen,
             onClick = onOpenSecurity
         )
+
+    if (showDeleteAccountDialog) {
+        val profilePrefs = remember { AppPreferences(context) }
+        val isReviewer = profilePrefs.isReviewerAccount
+        val isPaidUser by SubscriptionManager.isSubscribed.collectAsState()
+        AlertDialog(
+            onDismissRequest = { if (!isDeletingAccount) showDeleteAccountDialog = false },
+            containerColor = Color(0xFF121826),
+            title = {
+                Text(
+                    text = if (isReviewer) "Protected Reviewer Account" else "Delete Account?",
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFFF8FAFC)
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (isReviewer) {
+                        Text(
+                            text = "The shared Google Play reviewer account cannot be deleted. Please use a disposable Google account to test account deletion.",
+                            fontSize = 13.5.sp,
+                            color = Color(0xFFCBD5E1),
+                            lineHeight = 19.sp
+                        )
+                    } else {
+                        if (isPaidUser) {
+                            Text(
+                                text = "WARNING: Deleting your Vash AI account does NOT cancel your Google Play subscription. Cancel it first in Google Play → Subscriptions to avoid future charges.",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFFBBF24),
+                                lineHeight = 18.5.sp
+                            )
+                            TextButton(
+                                onClick = {
+                                    runCatching { uriHandler.openUri(AppConfig.MANAGE_SUBSCRIPTIONS_URL) }
+                                }
+                            ) {
+                                Text("Open Google Play Subscriptions →", color = Color(0xFFF3C64F), fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Text(
+                            text = "This permanently deletes your Vash AI account, Firebase Auth profile, saved preferences, credit counters, linked reports, and local session data.",
+                            fontSize = 13.sp,
+                            color = Color(0xFFCBD5E1),
+                            lineHeight = 18.5.sp
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                if (isReviewer) {
+                    TextButton(onClick = { showDeleteAccountDialog = false }) {
+                        Text("OK", color = Color(0xFFF3C64F), fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    TextButton(
+                        enabled = !isDeletingAccount,
+                        onClick = {
+                            isDeletingAccount = true
+                            deleteScope.launch {
+                                val (ok, msg) = AuthManager.deleteAccount(context)
+                                isDeletingAccount = false
+                                showDeleteAccountDialog = false
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                if (ok) {
+                                    onLogoutClick()
+                                }
+                            }
+                        }
+                    ) {
+                        Text(
+                            if (isDeletingAccount) "Deleting..." else "Delete Permanently",
+                            color = Color(0xFFF87171),
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            },
+            dismissButton = {
+                if (!isReviewer) {
+                    TextButton(onClick = { if (!isDeletingAccount) showDeleteAccountDialog = false }) {
+                        Text("Cancel", color = Color(0xFFCBD5E1))
+                    }
+                }
+            }
+        )
+    }
     }
 
     Row(
@@ -1761,7 +1885,7 @@ private fun ProfileFreeCreditsCard(
                         color = colors.textDark
                     )
                     Text(
-                        text = if (isExhausted) "Upgrade for Unlimited" else "Out of $freeCreditsLimit daily",
+                        text = if (isExhausted) "Upgrade (No Credit Cap)" else "Out of $freeCreditsLimit daily",
                         fontSize = 10.5.sp,
                         color = if (isExhausted) Color(0xFFF87171) else colors.textMuted
                     )
@@ -2080,8 +2204,8 @@ private fun ProfileFaqPage(
     val colors = LocalAppColors.current
     val faqs = remember {
         listOf(
-            "1. Free Plan Credits" to "Roz 100 voice credits milte hain jo midnight par automatic reset hote hain. Paid plans par Unlimited talk milta hai.",
-            "2. Gemini API Key" to "Settings se apni Google Gemini API key add karke Max & Nova ki full voice power chalayein.",
+            "1. Free Plan Credits" to "Roz 100 Vash voice credits milte hain jo midnight IST par automatic reset hote hain. Paid plans par Vash ka daily credit cap hat jata hai (aapki apni Gemini API key ki Google limits apply hoti hain).",
+            "2. Gemini API Key" to "Saare plans (Free aur Paid) ke liye apni Google Gemini API key (Google AI Studio se) Settings mein add karni hoti hai. Voice, chat, screen AI aur camera direct Google Gemini se connect hote hain.",
             "3. Single-Device Login" to "Ek Google email ek time par 1 phone mein active rehta hai. Naye phone mein login karne par purana phone auto-logout ho jata hai.",
             "4. Need More Help?" to "Profile > Send a Help Request use karein, hamari team 24 hrs mein contact karegi."
         )

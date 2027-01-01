@@ -182,9 +182,10 @@ fun SubscriptionPaywallDialog(
                             color = colors.textDark
                         )
                         Text(
-                            text = "Switch or upgrade anytime via Razorpay.",
-                            fontSize = 11.5.sp,
-                            color = colors.textMuted
+                            text = "Subscription is optional. Manage or cancel anytime in Google Play.",
+                            fontSize = 12.5.sp,
+                            lineHeight = 17.sp,
+                            color = colors.textDark.copy(alpha = 0.90f)
                         )
                     }
 
@@ -246,12 +247,15 @@ fun SubscriptionPaywallDialog(
                         PlanTier.MAX -> Icons.Outlined.Stars
                     }
                     val isCurrent = activePlan == plan
+                    val playPricesMap by SubscriptionManager.playFormattedPrices.collectAsState()
+                    val formattedPlayPrice = playPricesMap[plan.id]
                     val effectiveAmount = (remotePlanPrices[plan.id] ?: remotePlanPrices[plan.name.lowercase()])
                         ?.takeIf { it > 0 } ?: plan.amountInr
 
                     PaywallPlanCard(
                         plan = plan,
                         effectiveAmount = effectiveAmount,
+                        formattedPlayPrice = formattedPlayPrice,
                         accent = accent,
                         proGreen = proGreen,
                         icon = icon,
@@ -280,24 +284,24 @@ fun SubscriptionPaywallDialog(
                         .clip(RoundedCornerShape(14.dp))
                         .background(colors.inputBg)
                         .border(0.7.dp, colors.lineCol, RoundedCornerShape(14.dp))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Subscription Terms: No subscription is required — Free Plan (₹0) stays free forever. Paid plans (Basic ₹59/mo, Standard ₹149/mo, Max ₹239/mo) are billed monthly in INR and renew automatically each month unless cancelled before the renewal date. Cancel or switch anytime. Secured by Razorpay.",
-                        fontSize = 9.8.sp,
-                        lineHeight = 14.sp,
-                        color = colors.textMuted
+                        text = "Subscription is optional — Free Plan (₹0) stays free forever with 100 daily Vash credits (Calls, Torch, Screenshot & Web Search). All plans require your own Google Gemini API key from Google AI Studio (Google quotas/billing apply). Paid plan prices come from Google Play Billing and renew automatically each month until cancelled. Cancel anytime in Google Play → Subscriptions.",
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = colors.textDark.copy(alpha = 0.92f)
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                             Text(
                                 text = "Terms",
-                                fontSize = 10.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = goldAccent,
                                 modifier = Modifier.clickable {
@@ -306,7 +310,7 @@ fun SubscriptionPaywallDialog(
                             )
                             Text(
                                 text = "Privacy Policy",
-                                fontSize = 10.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = goldAccent,
                                 modifier = Modifier.clickable {
@@ -316,7 +320,7 @@ fun SubscriptionPaywallDialog(
                         }
                         Text(
                             text = "Restore Purchase",
-                            fontSize = 10.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = goldAccent,
                             modifier = Modifier.clickable {
@@ -324,6 +328,15 @@ fun SubscriptionPaywallDialog(
                             }
                         )
                     }
+                    Text(
+                        text = "Manage subscription in Google Play",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = goldAccent,
+                        modifier = Modifier.clickable {
+                            runCatching { uriHandler.openUri(AppConfig.MANAGE_SUBSCRIPTIONS_URL) }
+                        }
+                    )
                 }
                 }
             }
@@ -363,6 +376,7 @@ fun SubscriptionPaywallDialog(
 private fun PaywallPlanCard(
     plan: PlanTier,
     effectiveAmount: Int,
+    formattedPlayPrice: String? = null,
     accent: Color,
     proGreen: Color,
     icon: ImageVector,
@@ -512,13 +526,17 @@ private fun PaywallPlanCard(
             Spacer(Modifier.width(8.dp))
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = if (plan == PlanTier.FREE) "₹0" else "₹$effectiveAmount",
-                    fontSize = 18.sp,
+                    text = when {
+                        plan == PlanTier.FREE -> "₹0"
+                        !formattedPlayPrice.isNullOrBlank() -> formattedPlayPrice
+                        else -> "Play price"
+                    },
+                    fontSize = if (plan == PlanTier.FREE || !formattedPlayPrice.isNullOrBlank()) 18.sp else 12.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = accent
                 )
                 Text(
-                    text = plan.period,
+                    text = if (plan == PlanTier.FREE) plan.period else if (!formattedPlayPrice.isNullOrBlank()) plan.period else "loading…",
                     fontSize = 10.sp,
                     color = colors.textMuted
                 )
@@ -566,30 +584,29 @@ private fun PaywallPlanCard(
             if (plan == PlanTier.FREE) {
                 Text(
                     text = "₹0 • Forever Free • No Card Required",
-                    fontSize = 10.2.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = accent
                 )
                 Text(
-                    text = "No subscription required to use Vash AI. Credits reset daily at 12:00 AM IST.",
-                    fontSize = 9.5.sp,
-                    lineHeight = 13.5.sp,
-                    color = colors.textMuted
+                    text = "Subscription is optional. Includes 100 daily Vash credits (resets 12:00 AM IST), Calls, Torch, Screenshot & Web Search. Requires your own Google Gemini API key.",
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = colors.textDark.copy(alpha = 0.90f)
                 )
             } else {
+                val priceLabel = if (!formattedPlayPrice.isNullOrBlank()) "$formattedPlayPrice per month" else "Monthly price from Google Play"
                 Text(
-                    text = "Auto-Billing Schedule • Monthly in INR (₹)",
-                    fontSize = 10.2.sp,
+                    text = "Google Play Billing • $priceLabel",
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = accent
                 )
                 Text(
-                    text = "• Charged today: ₹$effectiveAmount, then ₹$effectiveAmount every month on the same date.\n" +
-                        "• Ongoing monthly plan until you cancel (no lock-in, no fixed years).\n" +
-                        "• Cancel anytime before renewal date — keep access until period ends.",
-                    fontSize = 9.5.sp,
-                    lineHeight = 13.5.sp,
-                    color = colors.textMuted
+                    text = "Auto-renews monthly until cancelled. Cancel anytime in Google Play → Subscriptions.",
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = colors.textDark.copy(alpha = 0.90f)
                 )
             }
         }
@@ -679,8 +696,11 @@ private fun PaywallPlanCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = if (plan == PlanTier.FREE) "Continue with Free Plan (₹0)"
-                            else "Subscribe • ₹$effectiveAmount${plan.period}",
+                            text = when {
+                                plan == PlanTier.FREE -> "Continue with Free Plan (₹0)"
+                                !formattedPlayPrice.isNullOrBlank() -> "Subscribe • $formattedPlayPrice/month"
+                                else -> "Load Price from Google Play"
+                            },
                             fontSize = 13.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = if (plan == PlanTier.FREE) Color.White else Color(0xFF0A0B10)

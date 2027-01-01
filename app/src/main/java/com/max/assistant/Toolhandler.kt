@@ -336,7 +336,7 @@ object ToolHandler {
     }
 
     /**
-     * Basic Plan (59/mo): Unlimited talk + 50% of Max's tools unlocked.
+     * Basic Plan (basic_89): No daily Vash credit cap + core phone, apps & media tools (own Gemini key required).
      */
     fun isBasicTierTool(tool: String): Boolean {
         if (isFreeTierTool(tool)) return true
@@ -751,15 +751,95 @@ object ToolHandler {
         val callName = prefs.callName
 
         // ══════════════════════════════════════════════════════════════
+        // 0A. PLAY RELEASE DISABLED AUTOMATIONS
+        // Amazon ordering, Rapido booking, UPI/QR payment, and Power Menu
+        // automation are disabled in this Play Store release.
+        // ══════════════════════════════════════════════════════════════
+        if (tool.startsWith("amazon") || tool.startsWith("rapido") ||
+            tool == "qr_pay" || tool.startsWith("qr_pay:") ||
+            tool == "phone_off" || tool == "phone_off_confirm" ||
+            tool == "switch_off" || tool == "power_off" || tool == "shutdown" ||
+            tool == "power_menu" || tool == "power_dialog" ||
+            tool == "screen_off" || tool == "lock_screen"
+        ) {
+            return "$callName, yeh automation feature is Play Store release mein disabled hai. Kripya woh kaam manually karein."
+        }
+
+        // ══════════════════════════════════════════════════════════════
+        // 0B. MANDATORY ON-SCREEN CONFIRMATION FOR SENSITIVE ACTIONS
+        // (Send, Delete, Call) — never execute without explicit tap!
+        // ══════════════════════════════════════════════════════════════
+        val confirmPrompt: Triple<String, String, String>? = when {
+            tool.startsWith("call:") || tool.startsWith("call ") ||
+                tool.startsWith("call_speaker:") || tool.startsWith("call_speaker ") ||
+                tool.startsWith("phone_call:") || tool.startsWith("phone_call ") ||
+                tool.startsWith("dial:") || tool.startsWith("dial ") ||
+                tool.startsWith("make_call:") || tool.startsWith("make_call ") -> {
+                val target = toolName.substringAfter(":").substringAfter(" ").trim().ifBlank { "this number" }
+                Triple("Confirm Phone Call", "Place a phone call to: $target?", "Call")
+            }
+            tool.startsWith("whatsapp_call:") || tool == "whatsapp_voice_call_current" -> {
+                val target = if (tool.contains(":")) toolName.substringAfter(":").trim() else "current chat"
+                Triple("Confirm WhatsApp Voice Call", "Start a WhatsApp voice call to: $target?", "Call")
+            }
+            tool.startsWith("whatsapp_video:") || tool == "whatsapp_video_call_current" -> {
+                val target = if (tool.contains(":")) toolName.substringAfter(":").trim() else "current chat"
+                Triple("Confirm WhatsApp Video Call", "Start a WhatsApp video call to: $target?", "Call")
+            }
+            tool.startsWith("whatsapp:") || tool.startsWith("whatsapp_business:") -> {
+                val payload = toolName.substringAfter(":")
+                val parts = payload.split(":", limit = 2)
+                val target = parts.getOrNull(0)?.trim().orEmpty().ifBlank { "current open chat" }
+                val msg = parts.getOrNull(1)?.trim().orEmpty()
+                Triple("Confirm Send Message", "Send on WhatsApp to \"$target\":\n\"$msg\"", "Send")
+            }
+            tool == "clear_memories" -> {
+                Triple("Confirm Delete Memories", "Delete all saved local memories on this device?", "Delete")
+            }
+            tool.startsWith("forget_memory:") -> {
+                val fact = toolName.substringAfter(":").trim()
+                Triple("Confirm Delete Memory", "Remove saved memory: \"$fact\"?", "Delete")
+            }
+            else -> null
+        }
+
+        if (confirmPrompt != null) {
+            val (cTitle, cDetails, cLabel) = confirmPrompt
+            val userConfirmed = ActionConfirmationManager.requestConfirmation(
+                context = context,
+                title = cTitle,
+                details = cDetails,
+                confirmLabel = cLabel,
+                cancelLabel = "Cancel"
+            )
+            if (!userConfirmed) {
+                return "Action cancelled by user."
+            }
+        }
+
+        // ══════════════════════════════════════════════════════════════
+        // 0C. AI DATA CONSENT GATE (screen/camera/vision sent to Gemini)
+        // ══════════════════════════════════════════════════════════════
+        val needsGeminiDataConsent = tool == "analyze_screen" || tool.startsWith("analyze_screen:") ||
+            tool == "screen_summary" || tool.startsWith("screen_summary:") ||
+            tool == "read_screen" || tool == "screen_read" || tool == "screen_batao" ||
+            tool.startsWith("read_app:") || tool.startsWith("analyze_scene") ||
+            tool.startsWith("selfie_analyze") || tool == "photo_analyze" ||
+            tool == "analyze_last_photo"
+        if (needsGeminiDataConsent && !prefs.aiDataConsentGranted) {
+            return "Please accept the AI Data Processing Consent in Vash AI before sending screen or camera data to Google Gemini."
+        }
+
+        // ══════════════════════════════════════════════════════════════
         // 0. PLAY STORE PLAN-TIER GATE (Free / Basic / Standard / Max)
         // ══════════════════════════════════════════════════════════════
         val activePlan = getActivePlanTier(context)
         if (!isToolAllowedForPlan(tool, activePlan)) {
             Log.d(TAG, "🔒 Tool '$tool' locked for plan ${activePlan.title}.")
             val rawMsg = if (activePlan == PlanTier.BASIC) {
-                "$callName, yeh feature abhi Basic Plan mein locked hai. Sirf ₹149/month ke Standard Plan mein saare smart features unlock ho jaate hain — Camera/Screen AI, Translate, Amazon, Rapido, UPI aur zyada! Upgrade kar lo, main aapka personal assistant 10x better ban jaungi. Plans page khol doon?"
+                "$callName, yeh feature abhi Basic Plan mein locked hai. Standard Plan mein sab active smart features unlock ho jaate hain — Camera/Screen AI, Translate, Maps aur local memory (aapki apni Gemini API key use hoti hai). Upgrade karne ke liye Plans page khol doon?"
             } else {
-                "$callName, yeh feature Free Plan mein available nahi hai — Free mein sirf Torch, Screenshot, Web Search aur Phone Calls milte hain. Sirf ₹59/month ke Basic Plan mein unlimited talk ke saath WhatsApp, apps, call accept/reject, alarms aur controls sab unlock ho jaate hain! Aur ₹149 Standard mein poora AI magic milta hai. Abhi upgrade kar lo, Plans page khol doon?"
+                "$callName, yeh feature Free Plan mein available nahi hai — Free mein Torch, Screenshot, Web Search aur Phone Calls milte hain. Basic Plan mein Vash ka daily credit cap hat jata hai aur WhatsApp, apps, call controls, alarms aur media controls unlock ho jaate hain; Standard mein sab active AI tools milte hain (apni Gemini API key lagti hai). Plans page khol doon?"
             }
             val finalMsg = if (userLang.lowercase() == "hinglish" || userLang.lowercase() == "hindi") {
                 rawMsg
@@ -768,9 +848,9 @@ object ToolHandler {
                     TranslationManager.translateToUserLanguage(rawMsg, userLang)
                 } catch (e: Exception) {
                     if (activePlan == PlanTier.BASIC) {
-                        "$callName, this feature is locked on the Basic Plan. Upgrading to Standard (₹149/month) unlocks Camera & Screen AI, Translate, Amazon, Rapido, UPI and more — making me far more useful every day! Shall I open the Plans page for you?"
+                        "$callName, this feature is locked on the Basic Plan. Upgrading to Standard unlocks all active features including Camera & Screen AI, Translate, Maps, and local memory (uses your own Gemini API key). Shall I open the Plans page for you?"
                     } else {
-                        "$callName, this feature isn't included in the Free Plan — Free only covers Torch, Screenshot, Web Search, and Phone Calls. For just ₹59/month, Basic unlocks unlimited talk plus WhatsApp, apps, call accept/reject, alarms, and device controls, and Standard (₹149) unlocks everything! Want me to open the Plans page?"
+                        "$callName, this feature isn't included in the Free Plan — Free covers Torch, Screenshot, Web Search, and Phone Calls. Basic removes Vash's daily credit cap and unlocks WhatsApp, apps, call controls, alarms, and media controls; Standard unlocks all active AI tools (uses your own Gemini API key). Want me to open the Plans page?"
                     }
                 }
             }
@@ -1048,14 +1128,8 @@ object ToolHandler {
                     val service = MJAccessibilityService.instance
                     val wakeService = WakeWordService.activeInstance
                     if (service == null) {
-                        runCatching {
-                            context.startActivity(
-                                Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                }
-                            )
-                        }
-                        "Boss, screen dekhne ke liye settings mein MAX ki Accessibility ON karein."
+                        MJAccessibilityService.openAccessibilitySettings(context)
+                        "Boss, screen dekhne ke liye pehle Accessibility disclosure review aur accept karein."
                     } else {
                         val question = if (toolName.contains(":")) toolName.substringAfter(":").trim() else ""
                         val deferred = CompletableDeferred<String>()
@@ -3585,24 +3659,8 @@ object ToolHandler {
     }
 
     private fun lockOrPowerOff(context: Context): String {
-        val dpm = devicePolicyManager
-        val admin = adminComponent
-        if (dpm != null && admin != null && dpm.isAdminActive(admin)) {
-            dpm.lockNow()
-            return "Phone lock kar diya Boss!"
-        }
-        MJAccessibilityService.instance?.let {
-            it.performGlobalAction(AccessibilityService.GLOBAL_ACTION_POWER_DIALOG)
-            return "Power menu khol diya Boss!"
-        }
-        context.startActivity(Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
-            putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)
-            putExtra(
-                DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                "Phone lock karne ke liye permission chahiye Boss!")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        })
-        return "Permission chahiye Boss! Ek baar de do."
+        // Device Admin & power menu automation disabled for Google Play compliance.
+        return "Screen lock / power menu automation is release mein disabled hai. Kripya device power button use karein."
     }
 
     private fun buildDrivingModeSummary(context: Context, logJson: String): String {

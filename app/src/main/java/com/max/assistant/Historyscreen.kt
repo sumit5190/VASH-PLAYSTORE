@@ -396,6 +396,108 @@ private fun ChatGlassBubble(
                     fontWeight = FontWeight.Normal,
                     color = bodyTextColor
                 )
+
+                if (!isUser && msg.content.isNotBlank()) {
+                    var showReportDialog by remember(msg.id) { mutableStateOf(false) }
+                    var selectedReason by remember(msg.id) { mutableStateOf("Inappropriate or offensive") }
+                    var reportSubmitting by remember(msg.id) { mutableStateOf(false) }
+                    val reportScope = rememberCoroutineScope()
+                    val reportContext = androidx.compose.ui.platform.LocalContext.current
+
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Report response",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isDark) Color(0xFFF3C64F) else Color(0xFF9A7200),
+                        modifier = Modifier
+                            .clickable { showReportDialog = true }
+                            .padding(vertical = 2.dp)
+                    )
+
+                    if (showReportDialog) {
+                        val reasons = listOf(
+                            "Inappropriate or offensive",
+                            "Harmful or unsafe advice",
+                            "Incorrect or misleading",
+                            "Privacy concern"
+                        )
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { if (!reportSubmitting) showReportDialog = false },
+                            containerColor = Color(0xFF121826),
+                            title = {
+                                Text(
+                                    text = "Report AI Response",
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFF8FAFC)
+                                )
+                            },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = "Help us keep Vash AI safe. Choose a reason:",
+                                        fontSize = 13.sp,
+                                        color = Color(0xFFCBD5E1)
+                                    )
+                                    reasons.forEach { reason ->
+                                        val isSelected = selectedReason == reason
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(
+                                                    if (isSelected) Color(0x33F3C64F) else Color(0x14FFFFFF)
+                                                )
+                                                .clickable { selectedReason = reason }
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = reason,
+                                                fontSize = 13.sp,
+                                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = Color(0xFFF8FAFC)
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                androidx.compose.material3.TextButton(
+                                    enabled = !reportSubmitting,
+                                    onClick = {
+                                        reportSubmitting = true
+                                        reportScope.launch {
+                                            val (ok, resultMsg) = AuthManager.reportAiResponse(
+                                                context = reportContext,
+                                                aiMessage = msg.content,
+                                                reason = selectedReason
+                                            )
+                                            reportSubmitting = false
+                                            showReportDialog = false
+                                            android.widget.Toast.makeText(
+                                                reportContext,
+                                                resultMsg.ifBlank { if (ok) "Report submitted." else "Could not submit report." },
+                                                android.widget.Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    }
+                                ) {
+                                    Text(
+                                        text = if (reportSubmitting) "Submitting..." else "Submit Report",
+                                        color = Color(0xFFF3C64F),
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            },
+                            dismissButton = {
+                                androidx.compose.material3.TextButton(onClick = { if (!reportSubmitting) showReportDialog = false }) {
+                                    Text("Cancel", color = Color(0xFFCBD5E1))
+                                }
+                            }
+                        )
+                    }
+                }
             }
         }
     }

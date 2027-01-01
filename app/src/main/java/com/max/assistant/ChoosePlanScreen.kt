@@ -63,6 +63,7 @@ fun ChoosePlanScreen(
     val isLoading by SubscriptionManager.isLoading.collectAsState()
     val loadingPlanId by SubscriptionManager.loadingPlanId.collectAsState()
     val statusMsg by SubscriptionManager.statusMessage.collectAsState()
+    val playPrices by SubscriptionManager.playFormattedPrices.collectAsState()
     val remotePlanPrices by SubscriptionManager.remotePlanPrices.collectAsState()
     val unlockedCelebration by SubscriptionManager.unlockedCelebration.collectAsState()
     val popupAlert by SubscriptionManager.popupAlert.collectAsState()
@@ -235,6 +236,17 @@ fun ChoosePlanScreen(
                     VashStatusMessage(errorMsg = null, infoMsg = statusMsg)
 
                     // 4 Plan Cards in cohesive Obsidian + Champagne Gold palette
+                    Text(
+                        text = "Subscription is optional. Free Plan (₹0) stays free forever with 100 daily Vash credits (Calls, Torch, Screenshot & Web Search).\n" +
+                            "Bring your own AI key: All plans require your own Google Gemini API key from Google AI Studio (free or paid tier). Google's own rate limits & quotas apply.",
+                        fontFamily = AppFontFamily,
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = VashAuthColors.Ivory,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
                     PlanTier.entries.forEach { plan ->
                         val buttonBusy = (plan == PlanTier.FREE && activatingFree) ||
                             (isLoading && loadingPlanId == plan.id)
@@ -244,17 +256,17 @@ fun ChoosePlanScreen(
                             PlanTier.STANDARD -> Icons.Outlined.WorkspacePremium
                             PlanTier.MAX -> Icons.Outlined.Stars
                         }
-                        val effectiveAmount = (remotePlanPrices[plan.id] ?: remotePlanPrices[plan.name.lowercase()])
-                            ?.takeIf { it > 0 } ?: plan.amountInr
-                        val ctaLabel = if (plan == PlanTier.FREE) {
-                            "Continue with Free Plan (₹0)"
-                        } else {
-                            "Subscribe • ₹${effectiveAmount}${plan.period}"
+                        val playPrice = playPrices[plan.id]
+                        val ctaLabel = when {
+                            plan == PlanTier.FREE -> "Continue with Free Plan (₹0)"
+                            !playPrice.isNullOrBlank() -> "Subscribe • $playPrice/month"
+                            else -> "Load Price from Google Play"
                         }
 
                         VashPlanCard(
                             plan = plan,
-                            effectiveAmount = effectiveAmount,
+                            effectiveAmount = 0,
+                            formattedPlayPrice = playPrice,
                             icon = icon,
                             ctaLabel = ctaLabel,
                             isBusy = buttonBusy,
@@ -268,12 +280,7 @@ fun ChoosePlanScreen(
                                         onPlanSelectedAndReady()
                                     }
                                 } else {
-                                    // AI Call Screening add-on paused for Play Store release; proceed straight to checkout
-                                    if (CallScreeningManager.FEATURE_ENABLED_FOR_RELEASE) {
-                                        pendingAddonPlan = plan
-                                    } else {
-                                        activity?.let { SubscriptionManager.startPaidPlanPurchase(it, plan) }
-                                    }
+                                    activity?.let { SubscriptionManager.startPaidPlanPurchase(it, plan) }
                                 }
                             }
                         )
@@ -289,7 +296,7 @@ fun ChoosePlanScreen(
                             .background(Color(0xFF121722))
                             .border(0.8.dp, VashAuthColors.Hairline, RoundedCornerShape(18.dp))
                             .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -299,35 +306,35 @@ fun ChoosePlanScreen(
                                 imageVector = Icons.Outlined.Lock,
                                 contentDescription = null,
                                 tint = VashAuthColors.Champagne,
-                                modifier = Modifier.size(13.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                             Text(
                                 text = "Subscription Terms & Billing Information",
                                 fontFamily = AppFontFamily,
-                                fontSize = 11.5.sp,
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = VashAuthColors.Ivory
                             )
                         }
                         Text(
-                            text = "• No subscription required: You can use Vash AI forever on the Free Plan (₹0) with 100 daily voice credits.\n" +
-                                "• Pricing & billing cycle: Basic (₹59/month), Standard (₹149/month), and Max (₹239/month) are billed monthly in INR (₹).\n" +
-                                "• Renewal & cancellation: Paid plans renew automatically each month unless cancelled before the next billing date. You can manage or cancel your subscription anytime before renewal — you will keep access until the end of your current billing period.\n" +
-                                "• Payments are processed securely via Razorpay. No hidden fees.",
+                            text = "• Subscription is optional: You can continue forever on the Free Plan (₹0) with 100 daily Vash credits (resets 12 AM IST).\n" +
+                                "• Own Google Gemini API key required: Voice, chat, screen AI & camera features connect directly to Google Gemini using your own API key from Google AI Studio. \"No daily Vash credit cap\" removes Vash's app limit only — Google's own quotas/billing apply.\n" +
+                                "• Google Play Billing: Paid plan prices come directly from Google Play and renew automatically every month until cancelled.\n" +
+                                "• Manage or cancel anytime in Google Play → Subscriptions. Access stays active until the current billing period ends.",
                             fontFamily = AppFontFamily,
-                            fontSize = 10.5.sp,
-                            lineHeight = 15.5.sp,
-                            color = VashAuthColors.SoftGrey
+                            fontSize = 12.sp,
+                            lineHeight = 17.5.sp,
+                            color = VashAuthColors.Ivory.copy(alpha = 0.90f)
                         )
                         Row(
-                            modifier = Modifier.padding(top = 2.dp),
+                            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Terms of Service",
+                                text = "Terms",
                                 fontFamily = AppFontFamily,
-                                fontSize = 10.5.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = VashAuthColors.Champagne,
                                 modifier = Modifier.clickable {
@@ -337,14 +344,34 @@ fun ChoosePlanScreen(
                             Text(
                                 text = "Privacy Policy",
                                 fontFamily = AppFontFamily,
-                                fontSize = 10.5.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = VashAuthColors.Champagne,
                                 modifier = Modifier.clickable {
                                     runCatching { uriHandler.openUri(AppConfig.PRIVACY_POLICY_URL) }
                                 }
                             )
+                            Text(
+                                text = "Restore",
+                                fontFamily = AppFontFamily,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = VashAuthColors.Champagne,
+                                modifier = Modifier.clickable {
+                                    SubscriptionManager.queryActiveSubscriptions()
+                                }
+                            )
                         }
+                        Text(
+                            text = "Manage subscription in Google Play",
+                            fontFamily = AppFontFamily,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = VashAuthColors.Champagne,
+                            modifier = Modifier.clickable {
+                                runCatching { uriHandler.openUri(AppConfig.MANAGE_SUBSCRIPTIONS_URL) }
+                            }
+                        )
                     }
                 }
             }
@@ -594,6 +621,7 @@ fun PlanPopupAlertDialog(
 private fun VashPlanCard(
     plan: PlanTier,
     effectiveAmount: Int,
+    formattedPlayPrice: String? = null,
     icon: ImageVector,
     ctaLabel: String,
     isBusy: Boolean,
@@ -737,14 +765,18 @@ private fun VashPlanCard(
 
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = if (plan == PlanTier.FREE) "₹0" else "₹$effectiveAmount",
+                    text = when {
+                        plan == PlanTier.FREE -> "₹0"
+                        !formattedPlayPrice.isNullOrBlank() -> formattedPlayPrice
+                        else -> "Play price"
+                    },
                     fontFamily = AppFontFamily,
-                    fontSize = 21.sp,
+                    fontSize = if (plan == PlanTier.FREE || !formattedPlayPrice.isNullOrBlank()) 21.sp else 13.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = if (plan == PlanTier.FREE) VashAuthColors.Ivory else accentTint
                 )
                 Text(
-                    text = plan.period,
+                    text = if (plan == PlanTier.FREE) plan.period else if (!formattedPlayPrice.isNullOrBlank()) plan.period else "loading…",
                     fontFamily = AppFontFamily,
                     fontSize = 10.sp,
                     color = VashAuthColors.SoftGrey
@@ -813,33 +845,32 @@ private fun VashPlanCard(
                 Text(
                     text = "₹0 • Forever Free • No Card Required",
                     fontFamily = AppFontFamily,
-                    fontSize = 10.8.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = VashAuthColors.Champagne
                 )
                 Text(
-                    text = "No subscription required to use Vash AI. Credits reset daily at 12:00 AM IST. Upgrade only if you want more tools.",
+                    text = "Subscription is optional. Free Plan includes 100 daily Vash credits (resets 12:00 AM IST), Calls, Torch, Screenshot & Web Search. Requires your own Google Gemini API key.",
                     fontFamily = AppFontFamily,
-                    fontSize = 10.sp,
-                    lineHeight = 14.sp,
-                    color = VashAuthColors.SoftGrey
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = VashAuthColors.Ivory.copy(alpha = 0.90f)
                 )
             } else {
+                val priceLabel = if (!formattedPlayPrice.isNullOrBlank()) "$formattedPlayPrice per month" else "Monthly price loaded from Google Play"
                 Text(
-                    text = "Auto-Billing Schedule • Monthly in INR (₹)",
+                    text = "Google Play Billing • $priceLabel",
                     fontFamily = AppFontFamily,
-                    fontSize = 10.8.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = accentTint
                 )
                 Text(
-                    text = "• Charged today: ₹$effectiveAmount, then ₹$effectiveAmount every month on the same date.\n" +
-                        "• Duration: Ongoing monthly subscription until you cancel (no lock-in, no fixed years).\n" +
-                        "• Cancel anytime before the next billing date — access stays active until period ends.",
+                    text = "Auto-renews monthly until cancelled. Cancel anytime in Google Play → Subscriptions.",
                     fontFamily = AppFontFamily,
-                    fontSize = 10.sp,
-                    lineHeight = 14.sp,
-                    color = VashAuthColors.SoftGrey
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = VashAuthColors.Ivory.copy(alpha = 0.90f)
                 )
             }
         }
@@ -1116,186 +1147,6 @@ private fun VashGlassObsidianPlanButton(
                     tint = if (highlightRim) VashAuthColors.Champagne else VashAuthColors.SoftGrey,
                     modifier = Modifier.size(17.dp)
                 )
-            }
-        }
-    }
-}
-
-/**
- * Interactive Razorpay Test Checkout Dialog styled in cohesive Obsidian & Champagne Gold.
- */
-@Composable
-fun RazorpayTestCheckoutDialog(
-    request: RazorpayTestCheckoutRequest,
-    onPaySuccess: (String) -> Unit,
-    onCancel: () -> Unit
-) {
-    var selectedMethod by remember { mutableStateOf("UPI") }
-    val methods = listOf("UPI", "Card", "Netbanking")
-
-    Dialog(
-        onDismissRequest = onCancel,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.80f))
-                .padding(horizontal = 18.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            val shape = RoundedCornerShape(28.dp)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(shape)
-                    .background(
-                        Brush.verticalGradient(listOf(Color(0xFF141822), Color(0xFF0A0D14))),
-                        shape
-                    )
-                    .border(
-                        1.1.dp,
-                        Brush.verticalGradient(listOf(VashAuthColors.Champagne.copy(alpha = 0.78f), VashAuthColors.Hairline)),
-                        shape
-                    )
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Razorpay Checkout",
-                            fontFamily = AppFontFamily,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = VashAuthColors.Ivory
-                        )
-                        Text(
-                            text = AppConfig.RAZORPAY_MERCHANT_NAME,
-                            fontFamily = AppFontFamily,
-                            fontSize = 11.5.sp,
-                            color = VashAuthColors.SoftGrey
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .background(VashAuthColors.Champagne.copy(alpha = 0.14f), RoundedCornerShape(100.dp))
-                            .border(0.7.dp, VashAuthColors.Champagne.copy(alpha = 0.55f), RoundedCornerShape(100.dp))
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = "TEST MODE",
-                            fontFamily = AppFontFamily,
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = VashAuthColors.Champagne,
-                            letterSpacing = 0.8.sp
-                        )
-                    }
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(VashAuthColors.GlassField)
-                        .border(0.8.dp, VashAuthColors.Hairline, RoundedCornerShape(18.dp))
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Selected Plan", fontSize = 12.sp, color = VashAuthColors.SoftGrey, fontFamily = AppFontFamily)
-                        Text(request.plan.title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = VashAuthColors.Ivory, fontFamily = AppFontFamily)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Account Email", fontSize = 12.sp, color = VashAuthColors.SoftGrey, fontFamily = AppFontFamily)
-                        Text(request.email, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = VashAuthColors.Champagne, fontFamily = AppFontFamily)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text("Order Ref", fontSize = 12.sp, color = VashAuthColors.SoftGrey, fontFamily = AppFontFamily)
-                        Text(request.orderId, fontSize = 11.sp, color = VashAuthColors.SoftGrey, fontFamily = AppFontFamily)
-                    }
-                    Box(Modifier.fillMaxWidth().height(0.6.dp).background(VashAuthColors.Hairline))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Payable Amount", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = VashAuthColors.Ivory, fontFamily = AppFontFamily)
-                        Text("${request.amountInr}.00", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = VashAuthColors.Gold, fontFamily = AppFontFamily)
-                    }
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Test Payment Method",
-                        fontFamily = AppFontFamily,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = VashAuthColors.SoftGrey
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        methods.forEach { method ->
-                            val selected = selectedMethod == method
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (selected) VashAuthColors.Champagne.copy(alpha = 0.16f) else VashAuthColors.GlassField)
-                                    .border(
-                                        0.9.dp,
-                                        if (selected) VashAuthColors.Champagne else VashAuthColors.Hairline,
-                                        RoundedCornerShape(12.dp)
-                                    )
-                                    .clickable { selectedMethod = method }
-                                    .padding(vertical = 10.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = method,
-                                    fontFamily = AppFontFamily,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) VashAuthColors.Champagne else VashAuthColors.Ivory
-                                )
-                            }
-                        }
-                    }
-                }
-
-                VashMetallicGoldPlanButton(
-                    label = "Pay ${request.amountInr} Now (Test)",
-                    isLoading = false,
-                    onClick = { onPaySuccess(selectedMethod) }
-                )
-
-                TextButton(
-                    onClick = onCancel,
-                    modifier = Modifier.align(Alignment.CenterHorizontally)
-                ) {
-                    Text(
-                        text = "Cancel Payment",
-                        fontFamily = AppFontFamily,
-                        fontSize = 12.5.sp,
-                        color = VashAuthColors.SoftGrey
-                    )
-                }
             }
         }
     }

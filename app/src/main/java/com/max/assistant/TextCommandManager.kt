@@ -75,7 +75,7 @@ object TextCommandManager {
             return@withContext if (isHinglish) {
                 "Credit limit reached ($dailyLimit/$dailyLimit). Come after 24 hrs — credits daily night 12 baje reset ho jaate hain! Please upgrade kar lo, mujhe bhi aapse baatein karne ka mann hai."
             } else {
-                "Credit limit reached ($dailyLimit/$dailyLimit). Come after 24 hrs — credits reset daily at 12:00 AM midnight, or upgrade anytime for unlimited conversations!"
+                "Credit limit reached ($dailyLimit/$dailyLimit). Come after 24 hrs — credits reset daily at 12:00 AM midnight, or upgrade anytime to remove Vash's daily credit cap (own Gemini API key limits apply)."
             }
         }
 
@@ -135,7 +135,7 @@ object TextCommandManager {
             val limitMsg = if (isHinglish) {
                 "Credit limit reached ($dailyLimit/$dailyLimit). Come after 24 hrs — credits daily night 12 baje reset ho jaate hain! Please upgrade kar lo, mujhe bhi aapse baatein karne ka mann hai."
             } else {
-                "Credit limit reached ($dailyLimit/$dailyLimit). Come after 24 hrs — credits reset daily at 12:00 AM midnight, or upgrade anytime for unlimited conversations!"
+                "Credit limit reached ($dailyLimit/$dailyLimit). Come after 24 hrs — credits reset daily at 12:00 AM midnight, or upgrade anytime to remove Vash's daily credit cap (own Gemini API key limits apply)."
             }
             return@withContext limitMsg
         }
